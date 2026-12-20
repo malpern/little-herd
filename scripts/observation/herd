@@ -656,15 +656,18 @@ def historical(raw):
     return record
 
 
-def report(root, now):
+def report(root, now, start=None, end=None):
     with sqlite3.connect(
         (root / "history.sqlite").as_uri() + "?mode=ro", uri=True
     ) as db:
         records = [
             historical(x[0])
             for x in db.execute(
-                "SELECT body FROM observations WHERE at >= ? ORDER BY at",
-                (now - 86400,),
+                "SELECT body FROM observations WHERE at >= ? AND at < ? ORDER BY at",
+                (
+                    now - 86400 if start is None else start,
+                    min(now + 1, end) if end is not None else now + 1,
+                ),
             )
         ]
     db.close()

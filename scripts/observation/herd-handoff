@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -IB
 """Little Herd Mac handoffs. Only foreground sessions started here can move."""
-import argparse
+import argparse, math, statistics
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 import contextlib
 import sqlite3
 import json
@@ -256,9 +258,11 @@ def suggestions(payload, profiles, rows, now, plan):
     cwd = Path(payload.get("cwd", ""))
     if not cwd.is_absolute():
         return []
+    # Mac worktree aliases often differ only in capitalization. Advisory only.
+    cwd = Path(str(cwd).casefold())
     picks = []
     for key, spec in profiles.items():
-        root = Path(spec["root"]).expanduser()
+        root = Path(str(Path(spec["root"]).expanduser()).casefold())
         if not (
             cwd == root
             or root in cwd.parents
@@ -307,7 +311,7 @@ def decide(root, token, choice, now):
     require(choice in CHOICES, "Invalid response")
     with ledger(root, now) as db:
         count = db.execute(
-            "UPDATE hints SET choice=? WHERE id=? AND choice='unknown' AND at BETWEEN ? AND ?",
+            "UPDATE hints SET choice=? WHERE id=? AND choice='unknown' AND at >= ? AND at < ?",
             (choice, token, now - WEEK, now),
         ).rowcount
         require(
@@ -316,21 +320,23 @@ def decide(root, token, choice, now):
     return dict(recorded=choice)
 
 
-def summary(root, now, jobs):
+def summary(root, now, jobs, start=None, stop=None):
+    first = now - WEEK if start is None else start
+    last = now + 1 if stop is None else min(now + 1, stop)
     with ledger(root, now) as db:
         db.row_factory = sqlite3.Row
         hints = [
             dict(row)
             for row in db.execute(
-                "SELECT * FROM hints WHERE at BETWEEN ? AND ? ORDER BY at DESC, rowid DESC",
-                (now - WEEK, now),
+                "SELECT * FROM hints WHERE at >= ? AND at < ? ORDER BY at DESC, rowid DESC",
+                (first, last),
             )
         ]
     actual = (
         [
             r
             for r in jobs or []
-            if now - WEEK <= r.get("finished", 0) <= now
+            if first <= r.get("finished", 0) < last
             and not r.get("sharedWith")
             and r["lane"] != "warm"
         ]
@@ -361,7 +367,7 @@ def summary(root, now, jobs):
             sum(
                 bool(r.get("sharedWith"))
                 and r.get("sharedState") == "passed"
-                and now - WEEK <= r.get("sharedResult", {}).get("finished", 0) <= now
+                and first <= r.get("sharedResult", {}).get("finished", 0) < last
                 for r in jobs
             )
             if jobs is not None
@@ -371,7 +377,80 @@ def summary(root, now, jobs):
     )
 
 
-def effectiveness(role, now):
+def timing(rows):
+    elapsed = sorted(x[0] for x in rows)
+    waits = [x[1] for x in rows if x[1] is not None]
+    return dict(
+        n=len(rows),
+        failed=sum(bool(x[2]) for x in rows),
+        median=statistics.median(elapsed) if elapsed else None,
+        p95=elapsed[math.ceil(len(rows) * 0.95) - 1] if elapsed else None,
+        waitMedian=statistics.median(waits) if waits else None,
+    )
+
+
+def slots(path, start, end):
+    rows = []
+    try:
+        with path.open("rb") as f:
+            for line in f:
+                try:
+                    fields = line.split(b"\t", 7)[:7]
+                    at, wait, run = map(int, fields[:3])
+                    if start <= at < end and min(wait, run) >= 0:
+                        rows.append((wait + run, wait, int(fields[6])))
+                except (IndexError, ValueError):
+                    continue
+    except OSError:
+        return None
+    return timing(rows)
+
+
+def fleet(path, start, end):
+    groups = {}
+    try:
+        with path.open("rb") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                    if (
+                        r["stage"] != "finished"
+                        or not start <= r["at"] < end
+                        or r["job"] not in ("full", "portable")
+                    ):
+                        continue
+                    host = (
+                        r["host"]
+                        if r["host"] in ("mini", "air", "linux")
+                        else "unplaced"
+                    )
+                    key = r["job"] + " / " + host
+                    duration = float(r["elapsed"])
+                    if math.isfinite(duration):
+                        groups.setdefault(key, []).append(
+                            (duration, None, int(r["exit"]))
+                        )
+                except (ValueError, TypeError, KeyError):
+                    continue
+    except OSError:
+        return None
+    return {k: timing(v) for k, v in groups.items()}
+
+
+def bounds(day):
+    zone = ZoneInfo("America/Los_Angeles")
+    return [
+        int(
+            datetime.combine(
+                day + timedelta(days=i), datetime.min.time(), zone
+            ).timestamp()
+        )
+        for i in (-7, -2, 0, 5)
+    ]
+
+
+def effectiveness(role, now, week=None):
+
     try:
         jobs = json.loads(
             sp.check_output(
@@ -380,13 +459,35 @@ def effectiveness(role, now):
         )
     except (OSError, ValueError, sp.SubprocessError):
         jobs = None
-    data = summary(ROOT, now, jobs)
+    state = Path.home() / ".local/state"
+    if week:
+        day = date.fromisoformat(week)
+        require(day.weekday() == 0, "Choose a Monday")
+        before, prior, start, end = bounds(day)
+    else:
+        start, end = now - WEEK, now + 1
+        before, prior = start - WEEK, start
+    data = summary(ROOT, now, jobs, start, end)
+    data.update(
+        start=start,
+        end=end,
+        complete=now >= end,
+        baseline=slots(state / "build-slot/usage.log", before, min(prior, now + 1)),
+        current=slots(state / "build-slot/usage.log", start, min(end, now + 1)),
+    )
+    if jobs is not None:
+        data["lanes"] = J["report"](
+            [r for r in jobs if start <= r.get("finished", 0) < min(end, now + 1)]
+        )
+    if role == "air":
+        for key, a, b in (("keypath", start, end), ("priorKeypath", before, prior)):
+            data[key] = fleet(state / "keypath-fleet/runs.jsonl", a, min(b, now + 1))
     data.update(
         role=role,
         hooks={p: configure(hook_path(p), ROOT, p, "status") for p in PROVIDERS},
     )
     try:
-        report = H["report"](H["ROOT"], now)
+        report = H["report"](H["ROOT"], now, start, end)
         air = report["hosts"]["air"]
         data.update(
             pressure=air["pressure"], samples=report["samples"] - air["missing"]
@@ -579,8 +680,8 @@ def main():
         return serve(ROOT, "air", json.load(sys.stdin), int(time.time()))
     p = argparse.ArgumentParser(prog="herd " + sys.argv[1], description=__doc__)
     if sys.argv[1] == "effectiveness":
-        p.parse_args(sys.argv[2:])
-        return effectiveness(role, int(time.time()))
+        p.add_argument("--week", help="Monday YYYY-MM-DD for five Pacific weekdays")
+        return effectiveness(role, int(time.time()), p.parse_args(sys.argv[2:]).week)
     if sys.argv[1] == "decision":
         p.add_argument("id")
         p.add_argument("choice", choices=CHOICES)

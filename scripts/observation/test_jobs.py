@@ -231,6 +231,27 @@ def test(i):
 
             if i == 27:
                 assert count() == 10
+
+                def suite():
+                    return h["test_count"](dict(testNodes=cases), True)
+
+                reject(suite)
+                cases.extend(
+                    dict(
+                        nodeIdentifier=f"Other/test{n}",
+                        nodeType="Test Case",
+                        result="Passed",
+                    )
+                    for n in range(590)
+                )
+                assert suite() == 600
+                reject(count)
+                cases[-1]["result"] = "Failed"
+                reject(suite)
+                assert not any(
+                    str(a).startswith("-only-testing")
+                    for a in h["herd_command"]("suite", root)
+                )
                 return
             if i == 28:
                 cases.pop()

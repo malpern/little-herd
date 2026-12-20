@@ -2365,22 +2365,42 @@ opt-in. Production app, CI account and Linux are unchanged.
 
 #### Phase 5 — Everyday agent adoption
 
-Planned. Roll out cached hints one provider and one Mac at a time. Verify
-Codex and Claude Code actually receive them. Coordinate shared guidance
-and command wrappers with project owners. Make the recommended route easy
-to accept, retain This Mac and test independent rollback. Show participation
-in Work and the CLI. Distinguish accepted, declined and observably bypassed
-recommendations from unknown activity. Never infer adoption from CPU samples.
+**Active cycle · adoption and measurement.** Little Herd owns the pilot,
+project owners keep their verification and approval rules. Hold wider routing
+and cloud experiments until the working-week review.
 
-Collect a matched working week including CI and lab peaks. Report sample
-sizes, median and p95 time to verification, interactive Air pressure minutes
-per hour, offload rate, duplicate work avoided, preparation, failures and
-CI/lab impact. Show measured savings separately from estimates. Review
-with the operator before widening defaults.
+1. Enable cached prompt suggestions in malpern on Mini, then Air. Check
+   Codex and Claude Code separately. Configuration and a successful fixture
+   do not prove delivery in a fresh trusted session. Never auto-approve trust.
+2. Shared dotfiles agent/ACCESS.md directs both agents to check placement,
+   keep local edits local, and record actual decisions once. Unknown stays
+   unknown. Hooks save no prompts, source, paths or command arguments.
+3. Bring two costly checks forward. On Air use KeyPath’s existing
+   `python3 -B Scripts/fleet/fleet.py verify` from a clean pushed worktree.
+   Keep its evaluator independent. For Little Herd use Checks → Full Mac suite
+   or `herd job plan suite --project little-herd --agent codex` (or claude).
+   Review host and pinned main revision before approval. Never substitute
+   this result for branch verification. This Mac / --local remains available.
+4. Observe ordinary work Mon–Fri Dec 21–25 2026 Pacific. No synthetic runs
+   for adoption. Read Work → Effectiveness and `herd effectiveness --week
+   2026-12-21` on both Macs. Count the shared queue once and local suggestions
+   separately. Review Dec 26. If holiday coverage is thin, repeat a normal
+   week before drawing conclusions.
+5. Compare with Dec 14–18 and same-week local work. Slot logs mix projects
+   and include worker builds. Only compare speed on matching task, revision,
+   environment and cache state. Report samples, median/p95, queue, setup,
+   failures, reuse, offload, pressure coverage and CI/lab impact where known.
+   Missing evidence cannot establish savings or reliability. Keep local
+   suggestion history for 14 days. Review with Micah before changing defaults.
+
+Rollback per Mac with `herd hook codex disable` or `herd hook claude disable`.
+Stop requesting suite plans, reconcile outstanding IDs, restore the previous
+Work pilot and helpers together, and revert only the placement guidance in
+dotfiles if needed. Leave CI, Linux and the production app alone.
 
 #### Phase 6 — Cover everyday development work
 
-Planned. Expand KeyPath and Little Herd to representative suites, Xcode
+Planned. Extend the pilot beyond the two full checks to more Xcode
 builds, booted simulator tests and proven portable checks. Record each
 task’s required tools, operating system, data access and verification steps
 without hardcoding a destination. Keep signing and devices on authorized

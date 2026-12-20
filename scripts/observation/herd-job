@@ -128,6 +128,7 @@ SIM = {
 }
 HERD = {
     "workload": "HerdWorkloadTests",
+    "suite": "Full Mac test suite",
     "ios": "iOS shared Swift build",
     "tvos": "tvOS shared Swift build",
     "warm": "Prepare source cache",
@@ -234,7 +235,7 @@ def herd_tools(lane, work):
     return env
 
 
-def test_count(tree):
+def test_count(tree, suite=False):
     def cases(node):
         if node.get("nodeType") == "Test Case":
             require(node["result"] == "Passed", "test failed or skipped")
@@ -243,6 +244,13 @@ def test_count(tree):
             yield from cases(child)
 
     names = [n for root in tree["testNodes"] for n in cases(root)]
+    if suite:
+        required = {"HerdWorkloadTests/" + n + "()" for n in TEST_NAMES}
+        require(
+            len(set(names)) >= 600 and required.issubset(names),
+            "Full suite missing expected tests",
+        )
+        return len(set(names))
     require(
         sorted(names) == sorted("HerdWorkloadTests/" + n + "()" for n in TEST_NAMES),
         "expected ten named workload tests",
@@ -251,7 +259,7 @@ def test_count(tree):
 
 
 def herd_command(lane, work):
-    if lane == "workload":
+    if lane in ("workload", "suite"):
         return [
             "/usr/bin/xcodebuild",
             "test",
@@ -268,7 +276,11 @@ def herd_command(lane, work):
             "YES",
             "-maximum-parallel-testing-workers",
             "2",
-            "-only-testing:LittleHerdTests/HerdWorkloadTests",
+            *(
+                ["-only-testing:LittleHerdTests/HerdWorkloadTests"]
+                if lane == "workload"
+                else []
+            ),
             "CODE_SIGNING_ALLOWED=NO",
         ]
     _, sdk, _, _ = SIM[lane]
@@ -294,7 +306,7 @@ def herd_command(lane, work):
 
 
 def herd_verify(lane, work, read=output, location=cache_dir):
-    if lane == "workload":
+    if lane in ("workload", "suite"):
         raw = read(
             "/usr/bin/xcrun",
             "xcresulttool",
@@ -305,7 +317,7 @@ def herd_verify(lane, work, read=output, location=cache_dir):
             work / "Tests.xcresult",
             timeout=30,
         )
-        return test_count(json.loads(raw)), digest(raw.encode())
+        return test_count(json.loads(raw), lane == "suite"), digest(raw.encode())
     if lane == "warm":
         size = int(read("/usr/bin/du", "-sk", work).split()[0])
         require(size < 512 * 1024, "cache exceeds 512 MiB budget")
@@ -929,23 +941,31 @@ def sync(root, rid, operation, call=contact, pinned=policy):
                 and (
                     receipt["count"] == 5
                     if request["lane"] == "mac"
-                    else receipt["count"] > 0
-                    if request["lane"] == "portable"
-                    else receipt["count"]
-                    == (10 if request["lane"] == "workload" else 1)
-                    and (
-                        receipt["artifact"] == request["sha"]
-                        if request["lane"] == "warm"
-                        else re.fullmatch("[0-9a-f]{64}", receipt["artifact"])
+                    else (
+                        receipt["count"] > 0
+                        if request["lane"] == "portable"
+                        else (
+                            receipt["count"] >= 600
+                            if request["lane"] == "suite"
+                            else receipt["count"]
+                            == (10 if request["lane"] == "workload" else 1)
+                        )
+                        and (
+                            receipt["artifact"] == request["sha"]
+                            if request["lane"] == "warm"
+                            else re.fullmatch("[0-9a-f]{64}", receipt["artifact"])
+                        )
                     )
                 )
                 and receipt["cache"]
                 == identity(
                     [
                         receipt["environment"],
-                        manifest(request["lane"])
-                        if request["lane"] in HERD
-                        else pinned(),
+                        (
+                            manifest(request["lane"])
+                            if request["lane"] in HERD
+                            else pinned()
+                        ),
                         request["lane"],
                     ]
                 )
@@ -1043,11 +1063,11 @@ def events(rows):
                 at=row["finished"],
                 elapsed=round(row["finished"] - row["sent"], 3),
                 slotWait=row.get("queue"),
-                exit=0
-                if row["state"] == "passed"
-                else 75
-                if row["state"] == "refused"
-                else 1,
+                exit=(
+                    0
+                    if row["state"] == "passed"
+                    else 75 if row["state"] == "refused" else 1
+                ),
                 resamples=int(bool(row.get("interrupted") or row.get("retryOf"))),
             )
 
@@ -1197,7 +1217,12 @@ def destination_cost(lane, host, sample, previous, rows, now, owner, local, pin)
         setup=cost("setup", 2 if warm else 8),
         transfer=cost("transfer", 0.2 if host == owner else 1),
         execution=cost(
-            "execution", 60 if lane == "workload" else 1 if lane == "warm" else 12
+            "execution",
+            (
+                180
+                if lane == "suite"
+                else 60 if lane == "workload" else 1 if lane == "warm" else 12
+            ),
         ),
         verification=cost("verification", 1),
         receipt=0.2 if host == owner else 1,
@@ -1210,14 +1235,16 @@ def destination_cost(lane, host, sample, previous, rows, now, owner, local, pin)
         parts=parts,
         n=len(history),
         warm=warm,
-        wait=30
-        if reason
-        in (
-            "Waiting for two healthy readings",
-            "slot reserve",
-            "Keep a free build slot",
-        )
-        else 0,
+        wait=(
+            30
+            if reason
+            in (
+                "Waiting for two healthy readings",
+                "slot reserve",
+                "Keep a free build slot",
+            )
+            else 0
+        ),
         margin=round(seconds * (0.25 if len(history) < 3 else 0.1), 1),
     )
 
@@ -1287,13 +1314,19 @@ def observed_placement(lane, owner, local, pin, rows):
         reason=why or "Ready to run",
         state="blocked" if why else "planned",
         readiness="blocked" if why else "safely preparable",
-        route="Waiting for capacity."
-        if why
-        else "This Mac only."
-        if local
-        else "Keeping the Air free for editing."
-        if host == "mini"
-        else "The Air can finish sooner or is the only available Mac.",
+        route=(
+            "Waiting for capacity."
+            if why
+            else (
+                "This Mac only."
+                if local
+                else (
+                    "Keeping the Air free for editing."
+                    if host == "mini"
+                    else "The Air can finish sooner or is the only available Mac."
+                )
+            )
+        ),
     )
 
 
@@ -1396,12 +1429,13 @@ def coordinator(
     if action == "plan" and project == "little-herd":
         lane = {
             "mac": "workload",
+            "suite": "suite",
             "simulator": next((k for k, v in SIM.items() if v[0] == runtime), None),
             "warm": "warm",
         }.get(arg)
         require(
             lane in HERD and (lane in SIM or runtime is None),
-            "choose mac, warm or simulator with exact approved runtime",
+            "choose mac, suite, warm or simulator with exact approved runtime",
         )
         pin = manifest(lane)
         rid = uuid.uuid4().hex
@@ -1464,25 +1498,29 @@ def coordinator(
                 project="keypath",
                 estimate=estimate,
                 expectedFinish=time.time() + estimate if estimate and not why else None,
-                choices=[
-                    dict(
-                        host=TARGET[arg],
-                        reason=why,
-                        parts=costs,
-                        n=len(history),
-                        warm=False,
-                        seconds=estimate,
-                    )
-                ]
-                if estimate
-                else [],
+                choices=(
+                    [
+                        dict(
+                            host=TARGET[arg],
+                            reason=why,
+                            parts=costs,
+                            n=len(history),
+                            warm=False,
+                            seconds=estimate,
+                        )
+                    ]
+                    if estimate
+                    else []
+                ),
                 implemented=p.get("implemented"),
-                retryOf=prior[-1]["id"]
-                if prior and prior[-1]["state"] == "refused"
-                else None,
-                estimatedSetup=sorted(durations)[len(durations) // 2]
-                if durations
-                else None,
+                retryOf=(
+                    prior[-1]["id"]
+                    if prior and prior[-1]["state"] == "refused"
+                    else None
+                ),
+                estimatedSetup=(
+                    sorted(durations)[len(durations) // 2] if durations else None
+                ),
                 resourceClass="unsigned-swift" if arg == "mac" else "portable-rust",
                 remedy=(
                     "Refresh fleet readings and review capacity before planning again."
@@ -1495,9 +1533,11 @@ def coordinator(
                 owner=owner,
                 agent=agent,
                 evidence=evidence,
-                route="Unsigned Swift requires the approved Mini. The Air is reserved for interactive work."
-                if arg == "mac"
-                else "The portable verifier needs the approved Linux Rust environment. Both Macs stay available.",
+                route=(
+                    "Unsigned Swift requires the approved Mini. The Air is reserved for interactive work."
+                    if arg == "mac"
+                    else "The portable verifier needs the approved Linux Rust environment. Both Macs stay available."
+                ),
                 sha=p["sha"],
                 kanata=p["kanata"],
                 policy=identity(p),
@@ -1506,11 +1546,11 @@ def coordinator(
                 state="blocked" if why else "planned",
                 reason=why or "capacity available, exact checkout required",
                 job=FILTER if arg == "mac" else "portable.py",
-                readiness="unknown"
-                if "unknown" in why
-                else "blocked"
-                if why
-                else "safely preparable",
+                readiness=(
+                    "unknown"
+                    if "unknown" in why
+                    else "blocked" if why else "safely preparable"
+                ),
             )
             return row
     if action in ("list", "report", "events", "activity"):
@@ -1731,9 +1771,11 @@ if __name__ == "__main__":
         print(
             json.dumps(
                 dict(
-                    error=str(exc)
-                    if type(exc) is ValueError
-                    else "Unavailable. Check request status before retrying."
+                    error=(
+                        str(exc)
+                        if type(exc) is ValueError
+                        else "Unavailable. Check request status before retrying."
+                    )
                 )
             )
         )

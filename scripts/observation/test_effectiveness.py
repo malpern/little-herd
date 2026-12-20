@@ -10,6 +10,35 @@ h = runpy.run_path(str(Path(__file__).with_name("herd-handoff")))
 def scenario(provider):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        log = root / "usage.log"
+        log.write_text(
+            "10\t2\t3\t6\t1\t80\t0\tPRIVATE\n11\t1\t8\t6\t1\t80\t1\n12\t1\t8\t6\t1\t80\t1\n"
+        )
+        stats = h["slots"](log, 10, 12)
+        assert stats == dict(n=2, failed=1, median=7, p95=9, waitMedian=1.5)
+        assert h["slots"](log, 13, 14)["median"] is None
+        assert h["slots"](root / "absent", 1, 9) is None
+        a, b, c, d = h["bounds"](h["date"](2026, 12, 21))
+        assert d - c == b - a == 5 * 86400 and c - a == 7 * 86400
+        assert h["summary"](root, d, None, c, d)["recent"] == []
+        log.write_text(
+            json.dumps(
+                dict(
+                    stage="finished",
+                    at=c,
+                    job="full",
+                    host="mini",
+                    elapsed=31,
+                    exit=0,
+                    filter="PRIVATE",
+                )
+            )
+            + "\n"
+        )
+        assert h["fleet"](log, c, d) == {
+            "full / mini": dict(n=1, failed=0, median=31, p95=31, waitMedian=None)
+        }
+        assert not h["fleet"](log, a, b)
         profiles = {
             "sample": dict(
                 root=str(root / "sample"),
@@ -19,7 +48,7 @@ def scenario(provider):
         }
         payload = dict(
             hook_event_name="UserPromptSubmit",
-            cwd=str(root / "sample-worktrees" / "one"),
+            cwd=str(root / "Sample-worktrees" / "one"),
             prompt="PRIVATE",
         )
 
