@@ -132,6 +132,12 @@ struct LittleHerdApp: App {
             DashboardCommands(model: model)
         }
 
+        Window("Work Placement", id: "placement") {
+            WorkPlacementView(monitor: model)
+        }
+        .defaultSize(width: 920, height: 650)
+        .defaultLaunchBehavior(.suppressed)
+
         Window("Add Machines", id: LittleHerdWindowID.addMachines) {
             AddMachinesSceneView(
                 store: machineStore,
@@ -431,6 +437,13 @@ private struct MenuBarPanel: View {
                 .buttonStyle(.plain)
 
                 Spacer(minLength: 8)
+
+                Button("Work") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: "placement")
+                }
+                .buttonStyle(.plain)
+                .help("Work Placement")
 
                 SettingsLink()
                     .buttonStyle(.plain)

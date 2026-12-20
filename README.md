@@ -24,6 +24,11 @@
 your NAS and the AI sessions running on them — from the menu bar. Little Herd
 watches; choosing the machine is still yours.
 
+The optional [Work Placement pilot](scripts/observation/README.md) compares
+development machines and shows where a check can run. Open Checks or use
+`herd job` to review and approve a supported Little Herd or KeyPath check.
+The background observer never launches builds.
+
 It is a compact, native macOS system monitor for a configurable group of Macs,
 Linux computers, GPU workstations, and mounted network storage. A new install
 begins with the current Mac and can discover or manually add several machines

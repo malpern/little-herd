@@ -1,0 +1,34 @@
+#!/bin/bash
+# Optional pilot with its own identity, so an installed monitor can keep running.
+set -eu
+cd "$(dirname "$0")"
+app="$HOME/Applications/Little Herd Work.app"
+mkdir -p "$HOME/Applications"
+if test -e "$app"; then
+    echo "Existing app at $app. Move it aside before installing." >&2
+    exit 1
+fi
+temp=$(mktemp -d "$HOME/Applications/.work.XXXXXXXX")
+bundle="$temp/Little Herd Work.app"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+"$HOME/.local/bin/build-slot" xcrun swiftc -parse-as-library -D HERD_WORK -swift-version 6 ../../LittleHerd/WorkPlacementView.swift -o "$bundle/Contents/MacOS/Little Herd Work"
+cat >"$bundle/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.malpern.LittleHerd.WorkPilot</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>littleherd-work</string></array></dict></array>
+<key>CFBundleName</key><string>Little Herd Work</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleExecutable</key><string>Little Herd Work</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+</dict></plist>
+PLIST
+icons="$temp/AppIcon.iconset"
+mkdir "$icons"
+cp ../../LittleHerd/Assets.xcassets/AppIcon.appiconset/*.png "$icons/"
+iconutil -c icns "$icons" -o "$bundle/Contents/Resources/AppIcon.icns"
+codesign --sign - "$bundle"
+codesign --verify --strict "$bundle"
+mv "$bundle" "$app"
