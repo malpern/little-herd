@@ -170,9 +170,96 @@ def check(i):
                 return
             raise AssertionError("unexpected process field")
 
+        elif i >= 27:
+            spec = dict(
+                id="example",
+                root=str(root),
+                lanes=["full"],
+                requires={"rust": "1.96.0", "cargo": "1.96.0"},
+            )
+            for r in rows.values():
+                r["tools"] = dict(
+                    row["tools"], projects={"example": dict(spec["requires"])}
+                )
+
+            def selected():
+                return h["plan"](rows, "full", 100, {"rust": "1.96.0"}, spec)[
+                    "inspectNext"
+                ]
+
+            tools = rows["mini"]["tools"]
+            if i == 27:
+                assert selected() == "mini"
+                tools["projects"]["example"]["rust"] = "1.99.1"
+                assert selected() == "air"
+                assert h["comparison"](rows, spec, 100, {})[0]["action"]
+            elif i == 28:
+                tools["projects"]["example"] = {}
+                assert selected() == "air"
+                del rows["air"]["tools"]["projects"]
+                assert selected() == "wait"
+            elif i == 29:
+                tools["at"] = -1900
+                assert selected() == "air"
+            elif i == 30:
+                obj = h["snapshot"](rows, 100)
+                assert "projects" not in h["mirror"](obj, "linux")
+                assert h["decode"](h["mirror"](obj, "air")) == obj
+            elif i == 31:
+                tools["projects"]["example"]["rust"] = "/private/path"
+                try:
+                    h["validate"](rows["mini"])
+                except ValueError:
+                    return
+                raise AssertionError("unfiltered tool output")
+            elif i == 32:
+                (root / ".git").mkdir()
+                (root / "sub").mkdir()
+                spec["rustDirs"] = ["sub"]
+                assert (
+                    h["project_versions"](
+                        spec, lambda cwd, key: "1.96.0" if cwd == root else "1.95.0"
+                    )["rust"]
+                    is None
+                )
+            elif i == 33:
+                assert (
+                    h["plan"](rows, "portable", 100, {}, spec)["inspectNext"] == "wait"
+                )
+                assert h["comparison"](rows, spec, 100, {})[0]["values"] == {
+                    "mini": "1.96.0",
+                    "air": "1.96.0",
+                }
+            elif i == 34:
+
+                def fake(cmd, **options):
+                    assert options["cwd"] == root
+                    return "rustc 1.96.0 (abc)"
+
+                assert h["probe_version"](root, "rust", fake) == "1.96.0"
+
+            elif i == 35:
+                rows["air"]["tools"]["runtimes"] = []
+                spec.update(lanes=["simulator"], platform="iOS")
+                needs = {"runtime": "iOS-27.3@24C64"}
+                assert not h["comparison"](rows, spec, 100, needs)[-1]["action"]
+                assert (
+                    h["plan"](rows, "simulator", 100, needs, spec)["inspectNext"]
+                    == "mini"
+                )
+                rows["mini"]["pressure"] = 2
+                assert (
+                    h["plan"](rows, "simulator", 100, needs, spec)["inspectNext"]
+                    == "wait"
+                )
+            elif i == 36:
+                tools["projects"]["example"]["rust"] = None
+                assert not h["comparison"](rows, spec, 100, {})[0]["action"]
+                assert selected() == "air"
+
 
 if __name__ == "__main__":
-    cases = list(range(27))
+    cases = list(range(37))
     random.shuffle(cases)
     with concurrent.futures.ThreadPoolExecutor(6) as executor:
         list(executor.map(check, cases))

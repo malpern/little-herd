@@ -165,8 +165,192 @@ def sample(role):
     return data
 
 
+PROJECT_FILE = CONFIG.with_name("projects.json")
+NAMES = {
+    "xcode": "Xcode build",
+    "swift": "Swift",
+    "macsdk": "macOS SDK",
+    "sdk": "iOS SDK",
+    "tvsdk": "tvOS SDK",
+    "rust": "Rust",
+    "cargo": "Cargo",
+    "swiftformat": "SwiftFormat",
+    "xcodegen": "XcodeGen",
+}
+VERSION_RE = r"[0-9]{1,4}(?:[.][0-9]{1,4}){1,3}"
+PROJECT_TTL = 1800
+
+
+def project_id(name):
+    return re.fullmatch(r"[a-z][a-z0-9-]{0,31}", name)
+
+
+def validate_projects(projects):
+    if not isinstance(projects, dict) or len(projects) > 12:
+        raise ValueError("invalid projects")
+    for name, values in projects.items():
+        if (
+            not project_id(name)
+            or not isinstance(values, dict)
+            or set(values) - NAMES.keys()
+        ):
+            raise ValueError("invalid project inventory")
+        for key, value in values.items():
+            if value is not None and not re.fullmatch(
+                r"[0-9]{1,3}[A-Z][0-9]{1,6}[a-z]?" if key == "xcode" else VERSION_RE,
+                value,
+            ):
+                raise ValueError("invalid project version")
+    return projects
+
+
+def profiles():
+    if not PROJECT_FILE.exists():
+        return {}
+    specs = json.loads(PROJECT_FILE.read_text())
+    validate_projects({k: v["requires"] for k, v in specs.items()})
+    for spec in specs.values():
+        if not spec["requires"] or not spec["lanes"] or set(spec["lanes"]) - set(LANES):
+            raise ValueError("invalid project policy")
+    return specs
+
+
+def probe_version(cwd, key, invoke=subprocess.check_output):
+    command = {
+        "xcode": ["/usr/bin/xcodebuild", "-version"],
+        "swift": ["/usr/bin/swift", "--version"],
+        "rust": ["rustc", "--version"],
+        "cargo": ["cargo", "--version"],
+        "xcodegen": ["xcodegen", "--version"],
+        "swiftformat": ["swiftformat", "--version"],
+    }.get(key)
+    try:
+        if not command:
+            sdk = {
+                "sdk": "iphonesimulator",
+                "macsdk": "macosx",
+                "tvsdk": "appletvsimulator",
+            }[key]
+            command = ["/usr/bin/xcrun", "--sdk", sdk, "--show-sdk-version"]
+        if key == "swiftformat" and (cwd / "mise.toml").is_file():
+            pin = re.search(
+                r'(?m)^swiftformat\s*=\s*"(' + VERSION_RE + r')"',
+                (cwd / "mise.toml").read_text(),
+            )
+            if not pin:
+                return None
+            base = Path.home() / ".local/share/mise/installs/swiftformat" / pin[1]
+            command[0] = str(
+                next(
+                    p
+                    for p in (base / "swiftformat", base / "bin/swiftformat")
+                    if p.is_file()
+                )
+            )
+        raw = invoke(command, cwd=cwd, text=True, timeout=3, stderr=subprocess.DEVNULL)
+        pattern = {
+            "xcode": r"Build version ([A-Za-z0-9]+)",
+            "swift": r"Swift version (" + VERSION_RE + r")",
+        }.get(key, r"(?:^|\s)(" + VERSION_RE + r")(?=\s|$)")
+        match = re.search(pattern, raw)
+        return match[1] if match else None
+    except (OSError, subprocess.SubprocessError, StopIteration, UnicodeError):
+        return None
+
+
+def project_versions(spec, probe=probe_version):
+    root = Path(spec["root"]).expanduser()
+    if not root.is_absolute() or not (root / ".git").exists():
+        return {}
+    result = {}
+    for key in spec["requires"]:
+        dirs = [root]
+        if key in ("rust", "cargo"):
+            dirs.extend(root / sub for sub in spec.get("rustDirs", []))
+        values = {probe(path, key) if path.is_dir() else None for path in dirs}
+        result[key] = values.pop() if len(values) == 1 else None
+    return result
+
+
+def project_issues(row, spec, now):
+    tools = row.get("tools", {})
+    if "projects" not in tools:
+        return ["project inventory unknown"]
+    if not 0 <= now - tools["at"] <= PROJECT_TTL:
+        return ["project inventory expired"]
+    values = tools["projects"].get(spec["id"])
+    if values is None:
+        return ["project not configured"]
+    if not values:
+        return ["checkout missing"]
+    return [
+        NAMES[k] + " requires " + (v or "a working installation")
+        for k, v in spec["requires"].items()
+        if not values.get(k) or v and values[k] != v
+    ]
+
+
+def comparison(rows, spec, now, needs):
+    result = []
+    for key in dict.fromkeys([*spec["requires"], *needs]):
+        expected = spec["requires"].get(key) or needs.get(key)
+        values = {}
+        for r, row in rows.items():
+            if not any(
+                (r == "linux") == (lane == "portable") for lane in spec["lanes"]
+            ):
+                continue
+            tools = row.get("tools", {})
+            if (
+                "error" in row
+                or "projects" not in tools
+                or not 0 <= now - row.get("at", 0) <= TTL
+                or not 0 <= now - tools.get("at", 0) <= PROJECT_TTL
+            ):
+                continue
+            if key == "runtime":
+                values[r] = next(
+                    (v for v in tools["runtimes"] if expected in (v, v.split("@")[0])),
+                    None,
+                )
+            else:
+                values[r] = tools.get("projects", {}).get(spec["id"], {}).get(key)
+        bad = any(
+            v
+            and expected
+            and v != expected
+            and not (key == "runtime" and v.split("@")[0] == expected)
+            for v in values.values()
+        )
+        differs = len(set(filter(None, values.values()))) > 1
+        action = ""
+        if bad or differs or (values and not any(values.values())):
+            action = (
+                "Check the project rustup override and installed components."
+                if key in ("rust", "cargo")
+                else "Check the pinned mise installation."
+                if key == "swiftformat"
+                else "Verify the project’s XcodeGen installation."
+                if key == "xcodegen"
+                else "Match the runtime build in Xcode Settings → Components."
+                if key == "runtime"
+                else "Check the worker’s selected Xcode and installed SDKs."
+            )
+        result.append(
+            dict(
+                tool=NAMES.get(key, "Simulator"),
+                expected=expected,
+                values=values,
+                action=action,
+            )
+        )
+    return result
+
+
 def check_tools(tools):
-    if not isinstance(tools, dict) or set(tools) != {
+    if isinstance(tools, dict) and "projects" in tools:
+        validate_projects(tools["projects"])
+    if not isinstance(tools, dict) or set(tools) - {"projects"} != {
         "at",
         "xcode",
         "sdk",
@@ -253,7 +437,7 @@ def interval(row, old):
     return row
 
 
-def exclusions(role, row, lane, now, needs=None):
+def exclusions(role, row, lane, now, needs=None, spec=None):
     if (role == "linux") != (lane == "portable"):
         return ["outside lane"]
     if "error" in row:
@@ -261,6 +445,10 @@ def exclusions(role, row, lane, now, needs=None):
     if not 0 <= now - row["at"] <= TTL:
         return ["stale or clock skew"]
     reasons = []
+    if spec:
+        if lane not in spec["lanes"]:
+            return ["outside project scope"]
+        reasons.extend(project_issues(row, spec, now))
     if row["pressure"] != 1:
         reasons.append("memory pressure")
     if row["load"] >= 1.5:
@@ -288,17 +476,30 @@ def exclusions(role, row, lane, now, needs=None):
     if "tools" in row and not 0 <= now - tools["at"] <= TOOLS_TTL:
         reasons.append("tool inventory expired")
     elif tools:
-        if role != "linux" and not all(tools[k] for k in ("wrapper", "xcode", "swift")):
+        if role != "linux" and (
+            not tools["wrapper"]
+            or (not spec and not (tools["xcode"] and tools["swift"]))
+        ):
             reasons.append("Mac build tools incomplete")
-        if role == "linux" and not tools["rust"]:
+        if not spec and role == "linux" and not tools["rust"]:
             reasons.append("portable Rust toolchain missing")
         for k, v in (needs or {}).items():
             if k == "runtime":
+                if (
+                    spec
+                    and spec.get("platform")
+                    and not v.startswith(spec["platform"] + "-")
+                ):
+                    reasons.append("requires " + spec["platform"] + " runtime")
                 if not any(
                     rt == v or rt.split("@")[0] == v for rt in tools["runtimes"]
                 ):
                     reasons.append("missing " + v)
-            elif tools[k] != v:
+            elif (
+                tools.get("projects", {}).get(spec["id"], {}).get(k)
+                if spec
+                else tools.get(k)
+            ) != v:
                 reasons.append("requires " + k + " " + v)
     else:
         reasons.append("tool inventory unknown")
@@ -307,20 +508,20 @@ def exclusions(role, row, lane, now, needs=None):
     return reasons
 
 
-def plan(rows, lane, now, needs=None):
+def plan(rows, lane, now, needs=None, spec=None):
     order = ("air", "mini", "linux") if lane == "focused" else ("mini", "air", "linux")
-    reasons = {r: exclusions(r, rows[r], lane, now, needs) for r in order}
+    reasons = {r: exclusions(r, rows[r], lane, now, needs, spec) for r in order}
     pick = next((r for r in order if not reasons[r]), "wait")
     return dict(inspectNext=pick, reasons=reasons)
 
 
-def snapshot(rows, now, needs=None):
+def snapshot(rows, now, needs=None, spec=None):
     return dict(
         version=VERSION,
         at=now,
         mode="observe",
         hosts=rows,
-        plans={lane: plan(rows, lane, now, needs) for lane in LANES},
+        plans={lane: plan(rows, lane, now, needs, spec) for lane in LANES},
     )
 
 
@@ -486,8 +687,8 @@ def refresh_due(row, now, attempted):
     return (
         row.get("pressure") == 1
         and row["load"] < 1.5
-        and (age >= 86400 or age < 0)
-        and now - attempted >= 3600
+        and (age >= (900 if "projects" in row.get("tools", {}) else 86400) or age < 0)
+        and now - attempted >= (600 if "projects" in row.get("tools", {}) else 3600)
     )
 
 
@@ -498,6 +699,15 @@ def refresh_local():
         check=True,
         stdout=subprocess.DEVNULL,
     )
+
+
+def mirror(obj, role):
+    if role == "air":
+        return json.dumps(obj)
+    legacy = json.loads(json.dumps(obj))
+    for row in legacy["hosts"].values():
+        row.get("tools", {}).pop("projects", None)
+    return json.dumps(legacy)
 
 
 def collect(root, aliases):
@@ -512,7 +722,7 @@ def collect(root, aliases):
         save(root, obj)
         history(root, obj)
         copies = [
-            pool.submit(remote, aliases[r], "receive", json.dumps(obj))
+            pool.submit(remote, aliases[r], "receive", mirror(obj, r))
             for r in ("air", "linux")
             if "error" not in rows[r]
         ]
@@ -545,13 +755,16 @@ def capabilities(info):
     runtime = []
     sdk = None
     if sys.platform == "darwin":
-        sdk = run("/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-version")
-        raw = subprocess.check_output(
-            ["/usr/bin/xcrun", "simctl", "list", "runtimes", "-j"],
-            timeout=15,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
+        sdk = probe_version(Path.home(), "sdk")
+        try:
+            raw = subprocess.check_output(
+                ["/usr/bin/xcrun", "simctl", "list", "runtimes", "-j"],
+                timeout=15,
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raw = '{"runtimes":[]}'
         for item in json.loads(raw)["runtimes"]:
             family = item["name"].split()[0]
             if family in ("iOS", "tvOS", "watchOS", "visionOS") and item.get(
@@ -637,6 +850,8 @@ def main():
     p.add_argument(
         "action",
         choices=(
+            "dashboard",
+            "window",
             "status",
             "plan",
             "report",
@@ -651,16 +866,25 @@ def main():
         default="status",
     )
     p.add_argument("lane", choices=LANES, nargs="?")
+    p.add_argument("--project")
     p.add_argument("--json", action="store_true")
     for key in ("rust", "swift", "xcode", "sdk", "runtime"):
         p.add_argument("--" + key)
     args = p.parse_args()
+    if args.action == "window":
+        subprocess.run(
+            ["/usr/bin/open", str(Path.home() / "Applications/Little Herd Work.app")],
+            check=True,
+        )
+        return
+    if args.project and args.action not in ("plan", "dashboard", "status"):
+        p.error("use --project with plan, dashboard or status")
     needs = {
         k: getattr(args, k)
         for k in ("rust", "swift", "xcode", "sdk", "runtime")
         if getattr(args, k)
     }
-    if needs and args.action != "plan":
+    if needs and args.action not in ("plan", "dashboard"):
         p.error("use version constraints with plan")
     if "runtime" in needs and args.lane != "simulator":
         p.error("use plan simulator --runtime iOS-27.3")
@@ -672,13 +896,16 @@ def main():
             str(Path.home() / ".local/bin")
             + ":"
             + str(Path.home() / ".cargo/bin")
-            + ":/opt/homebrew/bin:"
-            + os.environ["PATH"]
+            + ":/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         )
     os.umask(0o077)
     if args.action == "refresh":
         os.chdir(Path.home())
         tools = capabilities(inventory())
+        if PROJECT_FILE.exists():
+            tools["projects"] = validate_projects(
+                {k: project_versions(v) for k, v in profiles().items()}
+            )
         save(ROOT, tools, "tools.json")
         print(json.dumps(tools, indent=2))
         return
@@ -698,7 +925,7 @@ def main():
     if args.action == "receive":
         if role == "mini":
             p.error("collector cannot receive mirrors")
-        obj = decode(sys.stdin.read(16384))
+        obj = decode(sys.stdin.read(65536))
         if not 0 <= int(time.time()) - obj["at"] <= TTL:
             p.error("expired mirror or clock skew")
         save(ROOT, obj)
@@ -722,16 +949,56 @@ def main():
             json.dumps({k: v.get("tools") for k, v in obj["hosts"].items()}, indent=2)
         )
         return
-    current = snapshot(obj["hosts"], now, needs)
+    specs = profiles() if args.project or args.action == "dashboard" else {}
+    project = args.project or next(iter(specs), None)
+    if project and project not in specs:
+        p.error("unknown project")
+    spec = dict(specs[project], id=project) if project else None
+    if spec and any(k != "runtime" and k not in spec["requires"] for k in needs):
+        p.error("tool not configured for project")
+    current = snapshot(obj["hosts"], now, needs, spec)
+    if spec:
+        current["project"] = project
+        current["comparison"] = comparison(obj["hosts"], spec, now, needs)
+    if args.action == "dashboard":
+        current["projects"] = list(specs)
+        current["platform"] = spec.get("platform") if spec else None
+        current["alerts"] = {
+            name: [
+                x["tool"]
+                for x in comparison(obj["hosts"], dict(profile, id=name), now, {})
+                if x["action"]
+            ]
+            for name, profile in specs.items()
+        }
+        current["lanes"] = spec["lanes"] if spec else LANES
+        current["runtimes"] = sorted(
+            {
+                rt
+                for row in obj["hosts"].values()
+                for rt in row.get("tools", {}).get("runtimes", [])
+            }
+        )
+        args.json = True
     current["collectedAt"] = obj["at"]
     if needs:
         current["requirements"] = needs
     if args.json:
-        if args.lane:
+        if args.lane and args.action != "dashboard":
             current["plans"] = {args.lane: current["plans"][args.lane]}
         print(json.dumps(current, indent=2))
     else:
         show(current, args.lane)
+        if spec:
+            print(project)
+            for item in current["comparison"]:
+                print(
+                    item["tool"],
+                    " ".join(
+                        r + " " + (v or "unknown") for r, v in item["values"].items()
+                    ),
+                    item["action"],
+                )
 
 
 if __name__ == "__main__":
