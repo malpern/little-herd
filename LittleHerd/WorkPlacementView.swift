@@ -1,9 +1,8 @@
 import SwiftUI
 
-#if HERD_WORK
-    import UserNotifications
+import UserNotifications
 
-    private final class PickupAlerts: NSObject, UNUserNotificationCenterDelegate {
+    final class PickupAlerts: NSObject, UNUserNotificationCenterDelegate {
         nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
             let id = response.notification.request.identifier
             guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
@@ -13,6 +12,7 @@ import SwiftUI
         }
     }
 
+#if HERD_WORK
     @main
     struct WorkPilot: App {
         private let alerts = PickupAlerts()
@@ -102,10 +102,8 @@ struct WorkPlacementView: View {
     @State private var moves: HandoffFeed?
     @State private var offline = false
     @State private var reloadMoves = 0
-    #if HERD_WORK
         @AppStorage("handoffAlerts") private var alertsEnabled = false
         @AppStorage("lastPickup") private var lastPickup = ""
-    #endif
     private var incoming: HandoffFeed.Move? {
         guard let moves, !offline else { return nil }
         return moves.rows.first { ($0.target == moves.role && $0.state == "offered") || ($0.source == moves.role && $0.state == "review") }
@@ -123,7 +121,7 @@ struct WorkPlacementView: View {
                           "full": "Full build", "focused": "Focused check", "simulator": "Simulator", "portable": "Portable check"]
     private var history: Bool { selection == ".history" }
     private var query: [String] {
-        if selection == ".live" { return [] }
+        if selection == ".live" || selection == ".updates" { return [] }
         if selection == ".impact" || selection == ".moves" || selection == ".jobs" { return ["dashboard", "--fleet"] }
         if history { return ["report"] }
         var args = ["dashboard"]
@@ -153,6 +151,7 @@ struct WorkPlacementView: View {
             List(selection: $selection) {
                 Section {
                     Label("Live", systemImage: "waveform.path.ecg").tag(".live")
+                    Label("Updates", systemImage: "arrow.down.circle").tag(".updates")
                     Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
                     Label("Handoffs", systemImage: "arrow.right.arrow.left").badge(incoming == nil ? 0 : 1).tag(".moves")
                     Label("Effectiveness", systemImage: "chart.line.uptrend.xyaxis").tag(".impact")
@@ -169,7 +168,9 @@ struct WorkPlacementView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 250)
         } detail: {
             Group {
-                if selection == ".live" {
+                if selection == ".updates" {
+                    PlacementUpdates(revision: revision)
+                } else if selection == ".live" {
                     LiveWorkPane(revision: revision) { selection = ".jobs" }
                 } else if selection == ".impact" {
                     EffectivenessPane(revision: revision)
@@ -213,6 +214,8 @@ struct WorkPlacementView: View {
         }
         .frame(minWidth: 840, minHeight: 620)
         .onOpenURL { url in
+            if url.scheme == "littleherd-work", url.host == "live" { selection = ".live"; return }
+            if url.scheme == "littleherd-work", url.host == "updates" { selection = ".updates"; return }
             guard url.scheme == "littleherd-work", url.host == "handoff", url.path.range(of: "^/[a-f0-9]{32}$", options: .regularExpression) != nil else { return }
             chosenMove = url.lastPathComponent
             selection = ".moves"
@@ -234,7 +237,6 @@ struct WorkPlacementView: View {
                     guard !Task.isCancelled else { return }
                     moves = try JSONDecoder().decode(HandoffFeed.self, from: data)
                     offline = false
-                    #if HERD_WORK
                         if alertsEnabled, let incoming, incoming.id != lastPickup {
                             let content = UNMutableNotificationContent()
                             content.title = incoming.state == "review" ? "Ready to hand off" : "Ready to pick up"
@@ -244,7 +246,6 @@ struct WorkPlacementView: View {
                                 lastPickup = incoming.id
                             } catch { alertsEnabled = false }
                         }
-                    #endif
                 } catch { if !Task.isCancelled { offline = true } }
                 try? await Task.sleep(for: .seconds(selection == ".moves" ? 5 : 45))
             }
@@ -1012,6 +1013,7 @@ private struct HandoffFeed: Decodable {
     let hosts: [String: Host]
     let role, sha: String
     let hooks: [String: Bool]
+    let completion: [String: Bool]?
 }
 
 private struct HandoffPane: View {
@@ -1022,9 +1024,7 @@ private struct HandoffPane: View {
     @State private var purpose = "review"
     @State private var sending = false
     @State private var error = ""
-    #if HERD_WORK
         @AppStorage("handoffAlerts") private var alertsEnabled = false
-    #endif
     @State private var confirmation: HandoffFeed.Move?
     @State private var note = ""
     private let titles = ["starting": "Preparing the project", "working": "In Terminal", "review": "Ready to hand off", "offered": "Waiting for pickup", "preparing": "Opening on the other Mac", "waiting": "Confirm the new session", "accepted": "Picked up", "finished": "Finished", "stopped": "Stopped", "cancelled": "Cancelled"]
@@ -1195,7 +1195,6 @@ private struct HandoffPane: View {
                         }.buttonStyle(.plain)
                     }
                 }
-                #if HERD_WORK
                     Toggle("Notify me when a handoff needs review", isOn: Binding(get: { alertsEnabled }, set: { value in
                         if !value { alertsEnabled = false; return }
                         Task {
@@ -1204,10 +1203,10 @@ private struct HandoffPane: View {
                             refresh()
                         }
                     }))
-                #endif
                 DisclosureGroup("Build suggestions on this Mac") {
                     Text("Adds prompt and shell hooks. Little Herd checks cached capacity and recognizes builds without saving commands. Start a new session and review hook trust.").foregroundStyle(.secondary)
                     ForEach(["codex", "claude"], id: \.self) { key in
+                        Toggle("Observe " + name(key) + " command outcomes", isOn: Binding(get: { feed.completion?[key] == true }, set: { send(["observe", key, $0 ? "enable" : "disable"]) })).toggleStyle(.switch).disabled(feed.hooks[key] != true && feed.completion?[key] != true)
                         Toggle(name(key), isOn: Binding(get: { feed.hooks[key] == true }, set: { send(["hook", key, $0 ? "enable" : "disable"]) })).toggleStyle(.switch)
                     }
                 }
@@ -1235,6 +1234,8 @@ private struct HandoffPane: View {
 }
 
 private struct Impact: Decodable {
+    let placement, observations: [String: [String: Int]]?
+    let peerAvailable: Bool?
     struct Sample: Decodable {
         let n, failed: Int
         let median, p95: Double?
@@ -1339,6 +1340,20 @@ private struct EffectivenessPane: View {
                     LabeledContent("Air under memory pressure", value: "\(pressure) of \(n) readings")
                 } else { Text("No Air readings available").foregroundStyle(.secondary) }
             } header: { Text(trial && !d.complete ? "Checks so far" : "Checks") }
+            Section("Observed outside Little Herd") {
+                ForEach(["codex", "claude"], id: \.self) { key in
+                    let counts = d.placement?[key] ?? [:]
+                    let evidence = d.observations?[key] ?? [:]
+                    DisclosureGroup(key == "codex" ? "Codex" : "Claude Code") {
+                        LabeledContent("Matched suggestion", value: String(counts["consistent"] ?? 0))
+                        LabeledContent("Ran elsewhere", value: String(counts["elsewhere"] ?? 0))
+                        LabeledContent("Inferred from build slots", value: String(evidence["corroborated"] ?? 0))
+                        LabeledContent("Both Macs", value: String(evidence["mixed"] ?? 0))
+                        LabeledContent("Attempt only", value: String(evidence["attempt"] ?? 0))
+                    }
+                }
+                if d.peerAvailable == false { Text("Other Mac unavailable. Some outcomes may be missing.").foregroundStyle(.secondary) }
+            }
             Section("Suggestions on this Mac") {
                 ForEach(["codex", "claude"], id: \.self) { key in
                     let label = key == "codex" ? "Codex" : "Claude Code"
@@ -1408,7 +1423,8 @@ private struct LiveWork: Decodable {
         let id, source, provider, project, choice: String
         let at: Double
         let target, job, host, state, lane, nextTarget: String?
-        let matched, executed: Bool?
+        let matched, executed, consistent: Bool?
+        let observation, observedHost, operation: String?
         let count: Int?
 
         var agent: String {
@@ -1448,7 +1464,7 @@ private struct LiveWork: Decodable {
             case "detected": "Build detected" + ((count ?? 1) > 1 ? " × \(count ?? 1)" : "")
             case "check": "Herd check"
             case "handoff": "Handoff · " + (state?.capitalized ?? "Unknown")
-            default: "No response yet"
+            default: "No agent report"
             }
         }
     }
@@ -1507,7 +1523,7 @@ private struct LiveWorkPane: View {
             }
             Divider()
             HStack {
-                Text("Recent activity · Only linked checks confirm where work ran.")
+                Text("Recent activity · Inferred locations use build timing. Agent reports are separate.")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button("View Checks", action: checks)
@@ -1560,6 +1576,17 @@ private struct LiveWorkRow: View {
                     Label(event.response, systemImage: event.responseSymbol)
                         .foregroundStyle(event.choice == "followed" ? Color.accentColor : .secondary)
                 }
+                if let observation = event.observation {
+                    switch observation {
+                    case "mixed": Label("Activity on both Macs", systemImage: "arrow.left.arrow.right")
+                    case "attempt": Label("Command seen · Execution unconfirmed", systemImage: "clock").foregroundStyle(.secondary)
+                    default:
+                        let prefix = observation == "local" ? "Observed on " : "Likely ran on "
+                        let detail = event.consistent.map { $0 ? " · Matches suggestion" : " · Different location" } ?? ""
+                        Label(prefix + (event.observedHost?.capitalized ?? "unknown") + detail, systemImage: "eye")
+                            .foregroundStyle(event.consistent == false ? Color.orange : .secondary)
+                    }
+                }
                 if let job = event.job {
                     HStack(spacing: 6) {
                         if let matched = event.matched {
@@ -1576,5 +1603,62 @@ private struct LiveWorkRow: View {
                 }
             }
         }.padding(.vertical, 8)
+    }
+}
+
+private struct PlacementUpdates: View {
+    struct Status: Decodable {
+        struct Mac: Decodable {
+            let version, build: String
+            let automatic, checks, bundled, receipts: Bool?
+            let completion: [String: Bool]?
+        }
+        let machines: [String: Mac]
+        let aligned: Bool?
+    }
+
+    let revision: Int
+    @State private var status: Status?
+    @State private var failed = false
+
+    var body: some View {
+        Form {
+            if let status {
+                Section {
+                    Label(status.aligned.map { $0 ? "Both Macs are in sync" : "Check the app and tools on each Mac" } ?? "One Mac is unavailable",
+                          systemImage: status.aligned == true ? "checkmark.circle.fill" : "info.circle")
+                    Text("Use Little Herd → Install Updates Automatically on each Mac. Refresh after relaunching.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(["air", "mini"], id: \.self) { key in
+                    Section(key == "air" ? "MacBook Air" : "Mac mini") {
+                        if let mac = status.machines[key] {
+                            LabeledContent("Little Herd", value: "\(mac.version) (\(mac.build))")
+                            LabeledContent("Automatic updates", value: mac.automatic == true && mac.checks == true ? "On" : "Check settings")
+                            DisclosureGroup("Developer tools") {
+                                LabeledContent("Command line", value: mac.bundled == true ? "Updates with app" : "Separate install")
+                                LabeledContent("Build receipts", value: mac.receipts == true ? "On" : "Off")
+                                ForEach(["codex", "claude"], id: \.self) { provider in
+                                    LabeledContent(provider == "codex" ? "Codex completion hook" : "Claude Code completion hook",
+                                                   value: mac.completion?[provider] == true ? "Configured" : "Off")
+                                }
+                            }
+                        } else { Text("Unavailable").foregroundStyle(.secondary) }
+                    }
+                }
+            } else if failed {
+                Text("Couldn’t read the installed tools. Check the herd command and refresh.")
+            } else { ProgressView("Checking both Macs…") }
+        }
+        .formStyle(.grouped)
+        .task(id: revision) {
+            failed = false
+            status = nil
+            do {
+                let data = try await Task.detached { try WorkReader.read(["updates", "status"]) }.value
+                try Task.checkCancellation()
+                status = try JSONDecoder().decode(Status.self, from: data)
+            } catch { if !Task.isCancelled { failed = true } }
+        }
     }
 }

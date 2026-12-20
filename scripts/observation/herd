@@ -937,7 +937,7 @@ def show(obj, lane):
 
 
 def main():
-    if sys.argv[1:2] in (["live"], ["handoff"], ["hook"], ["effectiveness"], ["decision"]):
+    if sys.argv[1:2] in (["updates"], ["observe"], ["live"], ["handoff"], ["hook"], ["effectiveness"], ["decision"]):
         adapter = Path(__file__).resolve().with_name("herd-handoff")
         os.execv(adapter, [str(adapter), *sys.argv[1:]])
     if sys.argv[1:2] == ["job"]:
@@ -945,7 +945,7 @@ def main():
         os.execv(job, [str(job), *sys.argv[2:]])
     p = argparse.ArgumentParser(
         description=__doc__,
-        epilog="See herd live, herd job --help, herd handoff --help herd hook --help, herd effectiveness or herd decision --help.",
+        epilog="See herd updates --help, herd observe --help, herd live, herd job --help, herd handoff --help herd hook --help, herd effectiveness or herd decision --help.",
     )
     p.add_argument(
         "action",

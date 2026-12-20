@@ -649,6 +649,16 @@ struct HerdCommandFixTests {
         )
     }
 
+    /// A session on another machine arrives with a brief, because only this
+    /// Mac's transcripts are carried, so the plan must not promise its history.
+    /// Found moving a session back from Linux, whose dry run said it would.
+    @Test
+    func aSessionElsewhereIsNotPromisedACarry() {
+        #expect(!HerdCommand.willCarry(plan))
+        #expect(!HerdCommand.carryNotice(for: plan).contains("TRANSCRIPT"))
+        #expect(HerdCommand.plannedChange(plan, json: true).contains("\"carries_transcript\": \"false\""))
+    }
+
     /// **The plan names the fix and its exact command before --yes**, because a
     /// clone is a real change to another machine, heavier than the move.
     @Test

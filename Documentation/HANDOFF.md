@@ -1,6 +1,34 @@
 # Little Herd — handoff
 
-**Dec 20, 2026 · Released and installed.** Sparkle v0.1.72 build 76
+**Dec 20 · Unified Mac update (0.1.85, build 89).** The Mac sources and
+tests from 52577cc are integrated, including the watcher, pairing,
+Claude Desktop archive and session transfers. The iPhone target stays
+on its branch. Replace the separate Work pilot after checking parity.
+The first combined local run passed 945 tests with five opt-in skips.
+Keep a backup of each prior app and its three CLI files together.
+
+Work Placement → Live and Effectiveness distinguish reports, linked
+Herd checks and external commands. Only a single recent prompt suggestion
+can be attributed per session and turn. A direct local tool return gives
+local evidence. A unique completed slot receipt provides an inference,
+including over SSH. Without a post hook the start must be within two
+seconds. Ambiguity, unsupported scripts and missing evidence never imply
+a refusal. Generic pre-command guidance applies only to future checks.
+Record enabled hooks separately from verified provider delivery.
+Check actual coverage during the working week before expanding.
+
+Use Work Placement → Updates or `herd updates status` to compare both
+Macs. Link the three commands in ~/.local/bin to their matching files
+in /Applications/Little Herd.app/Contents/Resources/Placement. The
+signed pin and time come from the stamped release commit. If main
+advances, exact main checks stop until a new release. Do not silently
+re-pin. Use `herd observe codex|claude enable|disable` for completion
+hooks with trust approval. The opt-in marker is
+~/.config/little-herd-observe/receipts-enabled (build-slot 8606ae3).
+Rollback removes that marker, disables the added hooks, sets
+`herd updates manual`, and restores the saved app and helpers together.
+
+**Previous deployment, Dec 20, 2026.** Sparkle v0.1.72 build 76
 (f0ab32d) is live and running on the Air. The Mini had a private build
 87 with additional session-transfer features. It now runs a locally
 notarized Mac build 0.1.84 (88) from 52577cc with the same Live view.
@@ -2217,9 +2245,9 @@ For a shared tool, enforce the job pin. If no pin resolves a disagreement, wait
 for a version decision. Extra simulator builds are fine when there is a common
 build of that release. Never recommend filling the laptop just for symmetry.
 
-The Mac pilot runs the window under a separate app identity to preserve the
+The original Mac pilot ran the window under a separate app identity to preserve the
 installed monitor. The integrated build opens it from Work in the menu bar or
-from Window. No feed release. The two Mac observers share project versions.
+from Window. The two Mac observers share project versions.
 Older Linux mirrors receive the original aggregate schema. See the CLI guide
 for private profiles, probe limits and rollback. Verified real project versions,
 one-host simulator selection, a conflicting Rust request and the window on Mac.

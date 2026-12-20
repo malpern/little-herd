@@ -67,6 +67,9 @@ struct TransferDepartureTests {
             steps().last { $0.purpose == .brief }
         )
         #expect(brief.command.contains("--resume"))
+        // A background session refuses a plain resume while it runs, so a
+        // session that was already moved once could not be moved again.
+        #expect(brief.command.contains("--fork-session"))
         #expect(brief.command.contains("abc123"))
         // And it writes one file; it gets no shell either.
         #expect(brief.command.contains("--disallowedTools"))
