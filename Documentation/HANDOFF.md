@@ -2427,13 +2427,36 @@ With approval, enabled the additional advisory hook for Codex and Claude Code
 in both Mac development accounts. Updated the Work pilot and CLI on both.
 Each of four fresh CLI sessions received prompt and build context using an
 inert stand-in for swift test. Air Codex matched Little Herd. The other three
-received generic advice. No desktop delivery claim. Sunday diagnostics remain
+received generic advice. Sunday diagnostics remain
 in rolling counts. Both Dec 21–25 reports started with zero coverage events
 and zero decisions. Inspect each Mac separately on Tuesday and Saturday.
 Report missing callbacks, quiet prompts, project suggestions, capacity hints,
 build attempts and reported decisions separately. Never infer compliance
 from an attempt. Use the provider toggles to disable both hooks per provider
 on each Mac if noisy. No change to CI, Linux or automatic placement.
+
+**Desktop preflight, Dec 20.** Mini Codex and local Claude Code (the
+active desktop profile) returned build context from an inert executable.
+Codex on the Mini also used the paired Air desktop connection. The Air
+recorded prompt callbacks but missed two commands ending in a backslash.
+Reproduced a shlex failure on escaped newlines. Installed ccc282f on both
+Macs. The Air then detected two continued probes and the trailing escape
+replay. Mini Claude detected a continued probe. No real build ran.
+Quiet prompt callbacks are expected outside a recognized folder when the
+Air is healthy. Codex recorded more than one callback per submitted turn.
+Report callbacks as events only. No evidence yet of desktop prompt advice
+in a matched directory. Air-local Claude desktop still needs verification.
+Keep this separate from CLI delivery and from adoption.
+
+**Linux as a client.** Read-only inspection confirmed a fresh local generic
+snapshot, portable planning, a KeyPath pin file and a worker-only herd-job.
+The installed CLI lacks hook support. Direct herd-job list returns client
+not enabled. Keep the Mini as the single coordinator. Before enabling Linux
+submissions, check worker protocol compatibility, add local cached guidance
+and a narrow authenticated request path with explicit Linux origin. The Mini
+can pull pending requests over its existing worker connection. Keep approval
+on a Mac and reconcile by ID. Never route development through the CI account.
+No Linux changes during the Mac trial.
 
 The weekly CLI report
 includes shared lane timing and local slot statistics. Air also reports
