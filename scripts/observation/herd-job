@@ -1,0 +1,774 @@
+#!/usr/bin/python3 -IB
+"""Opt-in KeyPath pilot. The Mini owns the queue. Each destination owns start and completion."""
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import re
+import runpy
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+import uuid
+
+HOME = Path.home()
+ROOT = HOME / ".local/state/little-herd-jobs"
+CONF = HOME / ".config/little-herd-observe"
+HERE = Path(__file__).resolve()
+ORIGIN = "https://github.com/malpern-labs/KeyPath.git"
+KANATA = "https://github.com/malpern/kanata.git"
+FILTER = "KarabinerProfileSelectionTests"
+TARGET = {"mac": "mini", "portable": "linux"}
+ACTIVE = {"reserved", "starting", "running", "unknown"}
+FINAL = {"passed", "failed", "refused", "cancelled"}
+ENV = dict(
+    HOME=str(HOME),
+    PATH=f"{HOME}/.local/bin:{HOME}/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    RUSTUP_AUTO_INSTALL="0",
+    GIT_TERMINAL_PROMPT="0",
+    LANG="en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
+)
+LEASE = 90
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def identity(policy):
+    return digest(json.dumps(policy, sort_keys=True).encode())
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def atomic(path, obj):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+        json.dump(obj, f, allow_nan=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def transaction(root, name):
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = root / (name + ".json")
+    with (root / (name + ".lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        obj = json.loads(path.read_text()) if path.exists() else {}
+        original = dict(obj) if not obj else json.loads(json.dumps(obj))
+        yield obj
+        if obj != original:
+            atomic(path, obj)
+
+
+def output(*args, cwd=None, timeout=10):
+    return sp.check_output(
+        args, cwd=cwd, env=ENV, stderr=sp.DEVNULL, timeout=timeout, text=True
+    ).strip()
+
+
+def git(root, *args):
+    return output(
+        "git", "-c", "core.hooksPath=/dev/null", "-C", root, *args, timeout=180
+    )
+
+
+def policy():
+    p = json.loads((CONF / "keypath.json").read_text())
+    for key in (
+        "sha",
+        "kanata",
+        "modules",
+        "swiftLock",
+        "bridgeLock",
+        "kanataLock",
+        "mac",
+        "portable",
+    ):
+        require(re.fullmatch("[0-9a-f]{40}", p[key]), "invalid trust pin")
+    return p
+
+
+def toolchain(lane, root, read=output):
+    mac = lane == "mac"
+    require(
+        (platform.system(), platform.machine())
+        == (("Darwin", "arm64") if mac else ("Linux", "x86_64")),
+        "wrong OS or architecture",
+    )
+    expected = "1.96.0" if mac else "1.100.1"
+    for directory in (
+        root,
+        root / "External/kanata",
+        root / "Rust/KeyPathKanataHostBridge",
+    ):
+        for name in ("rustc", "cargo"):
+            require(
+                read(name, "--version", cwd=directory).split()[1] == expected,
+                "Rust or Cargo mismatch",
+            )
+    if mac:
+        require(
+            read("/usr/bin/xcodebuild", "-version").split()[-1] == "27C47",
+            "Xcode mismatch",
+        )
+        require(
+            read("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-build-version")
+            == "26C57",
+            "SDK mismatch",
+        )
+        require(
+            "Swift version 6.4.4 " in read("/usr/bin/swift", "--version", cwd=root),
+            "Swift mismatch",
+        )
+        require(
+            os.access(HOME / ".local/bin/build-slot", os.X_OK), "missing build-slot"
+        )
+    return (
+        ("macOS-arm64-27C47-26C57-swift6.4.4-" if mac else "linux-x86_64-")
+        + "rust"
+        + expected
+    )
+
+
+def source(work, p, read=git):
+    sub = work / "External/kanata"
+    for base, origin, sha in [(work, ORIGIN, p["sha"]), (sub, KANATA, p["kanata"])]:
+        require(
+            read(base, "remote", "get-url", "origin") == origin
+            and read(base, "rev-parse", "HEAD") == sha,
+            "source identity mismatch",
+        )
+        require(
+            not read(
+                base,
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+                "--ignore-submodules=none",
+            ),
+            "tracked inputs changed",
+        )
+    require(
+        read(work, "rev-parse", "HEAD:External/kanata") == p["kanata"],
+        "stale submodule",
+    )
+    for base, path, key in [
+        (work, ".gitmodules", "modules"),
+        (work, "Package.resolved", "swiftLock"),
+        (work, "Rust/KeyPathKanataHostBridge/Cargo.lock", "bridgeLock"),
+        (sub, "Cargo.lock", "kanataLock"),
+        (work, "Scripts/run-tests-safe.sh", "mac"),
+        (work, "Scripts/fleet/portable.py", "portable"),
+    ]:
+        require(read(base, "hash-object", path) == p[key], "lock or verifier mismatch")
+
+
+def stage(work, p):
+    work.mkdir(mode=0o700, parents=True, exist_ok=False)
+    git(work, "init", "-q")
+    git(work, "remote", "add", "origin", ORIGIN)
+    git(
+        work,
+        "fetch",
+        "--depth=1",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "origin",
+        "refs/heads/master",
+    )
+    require(
+        git(work, "rev-parse", "FETCH_HEAD") == p["sha"], "master moved since approval"
+    )
+    git(work, "checkout", "--detach", p["sha"])
+    require(
+        git(work, "hash-object", ".gitmodules") == p["modules"]
+        and git(work, "rev-parse", "HEAD:External/kanata") == p["kanata"],
+        "unapproved submodule",
+    )
+    require(
+        git(
+            work,
+            "config",
+            "-f",
+            ".gitmodules",
+            "--get",
+            "submodule.External/kanata.url",
+        )
+        == KANATA,
+        "unapproved origin",
+    )
+    git(
+        work,
+        "-c",
+        "protocol.file.allow=never",
+        "submodule",
+        "update",
+        "--init",
+        "--depth=1",
+        "--",
+        "External/kanata",
+    )
+    source(work, p)
+
+
+def limits(row, role, now, inside=False):
+    if "error" in row or not 0 <= now - row["at"] <= 90:
+        return "unknown or stale reading"
+    if row["pressure"] != 1 or row["load"] >= 1.5:
+        return "pressure or high load"
+    if row["freeGiB"] < (80 if role == "mini" else 30):
+        return "disk reserve"
+    if role == "mini":
+        if row["runners"] or row["guests"] >= 2:
+            return "CI or VM reserve"
+        if (
+            not row["slots"]
+            or row["busy"] is None
+            or row["busy"] - int(inside) >= row["slots"] - 1
+        ):
+            return "slot reserve"
+    return ""
+
+
+def capacity(role, inside=False):
+    require(not (ROOT / "paused").exists(), "admission paused")
+    h = runpy.run_path(str(HERE.with_name("herd")))
+    old = h["decode"]((h["ROOT"] / "latest.json").read_text())["hosts"][role]
+    now = time.time()
+    reason = limits(old, role, now, inside)
+    require(not reason, reason)
+    require(
+        old["idlePct"] is not None
+        and old["idlePct"] >= 15
+        and old["swapMiB"] is not None
+        and old["swapMiB"] < 128,
+        "idle or swap reserve",
+    )
+    fresh = h["sample"](role)
+    reason = limits(fresh, role, time.time(), inside)
+    require(not reason, reason)
+    if role == "mini":
+        # Includes processes from the CI account. Never inspect their arguments.
+        names = output("/bin/ps", "-A", "-o", "ucomm=").splitlines()
+        require(not any("Runner.Worker" in n for n in names), "CI busy")
+
+
+def verify(lane, log, p):
+    if lane == "mac":
+        match = re.search(r"^✅ All tests passed \(([1-9][0-9]*) passed\)$", log, re.M)
+        require(
+            match and int(match[1]) == 5 and FILTER in log,
+            "missing five positive Swift results",
+        )
+        return 5
+    data = json.loads(log.strip().splitlines()[-1])
+    require(
+        data["phase"] == "passed"
+        and data["kanata"] == p["kanata"]
+        and data["simulations"] > 0
+        and re.fullmatch("[0-9a-f]{64}", data["timelineSHA256"]),
+        "invalid simulation evidence",
+    )
+    return data["simulations"]
+
+
+def worker_record(root, rid, **fields):
+    with transaction(root, "worker") as records:
+        row = records[rid]
+        if row["state"] not in FINAL:
+            row.update(fields, heartbeat=time.time())
+        return dict(row)
+
+
+def heartbeat(done, rid):
+    while not done.wait(10):
+        worker_record(ROOT, rid)
+
+
+def in_slot(rid):
+    with transaction(ROOT, "worker") as records:
+        row = records[rid]
+        require(
+            row["state"] == "running"
+            and row["lane"] == "mac"
+            and row["phase"] == "slot",
+            "invalid slot",
+        )
+        require(row["policy"] == identity(policy()), "policy changed")
+        row.update(phase="admitting")
+    capacity("mini", True)
+    require(Path.cwd() == workdir(rid), "wrong worktree")
+    toolchain("mac", Path.cwd())
+    source(Path.cwd(), policy())
+    worker_record(ROOT, rid, phase="executing", executionStart=time.time())
+    env = dict(
+        ENV,
+        KEYPATH_TEST_FILTER=FILTER,
+        KEYPATH_SWIFT_BUILD_JOBS="4",
+        SWIFT_TEST_ARGS="--parallel --num-workers 4",
+        TIMEOUT_SECONDS="1200",
+        KEYPATH_TEST_LOG=str(ROOT / (rid + ".test")),
+    )
+    os.execve("./Scripts/run-tests-safe.sh", ["./Scripts/run-tests-safe.sh"], env)
+
+
+def workdir(rid):
+    return HOME / "local-code/keypath-worktrees" / ("herd-" + rid)
+
+
+def execute(rid):
+    with transaction(ROOT, "worker") as records:
+        row = records[rid]
+        require(row["state"] == "starting", "already started")
+        row.update(
+            state="running", phase="staging", heartbeat=time.time(), started=time.time()
+        )
+    done = threading.Event()
+    threading.Thread(target=heartbeat, args=(done, rid), daemon=True).start()
+    result = {"state": "refused", "reason": "preflight failed"}
+    lane = row["lane"]
+    work = workdir(rid)
+    log = ROOT / (rid + ".log")
+    try:
+        p = policy()
+        require(row["policy"] == identity(p), "policy changed")
+        capacity(TARGET[lane])
+        stage(work, p)
+        envID = toolchain(lane, work)
+        capacity(TARGET[lane])
+        now = time.time()
+        worker_record(
+            ROOT,
+            rid,
+            phase="slot" if lane == "mac" else "executing",
+            prepared=now,
+            environment=envID,
+            cache=identity([envID, p, lane]),
+            **({"executionStart": now} if lane == "portable" else {}),
+        )
+        command = (
+            [HOME / ".local/bin/build-slot", "--", HERE, "slot", rid]
+            if lane == "mac"
+            else ["/usr/bin/python3", "-B", "Scripts/fleet/portable.py"]
+        )
+        with log.open("xb") as f:
+            code = sp.call(
+                command,
+                cwd=work,
+                stdout=f,
+                stderr=sp.STDOUT,
+                env=dict(ENV, XDG_CACHE_HOME=str(work / ".herd-cache")),
+            )
+        result.update(state="failed", reason="verification failed", exit=code)
+        worker_record(ROOT, rid, phase="verifying", executionEnd=time.time())
+        raw = log.read_bytes()
+        result["resultHash"] = digest(raw)
+        source(work, p)
+        require(toolchain(lane, work) == envID, "environment changed")
+        require(code == 0, "verifier returned nonzero")
+        count = verify(lane, raw.decode(errors="replace"), p)
+        result.update(state="passed", reason="verified", count=count)
+    except Exception as exc:
+        result["reason"] = (
+            str(exc)
+            if type(exc) is ValueError and len(str(exc)) < 80
+            else type(exc).__name__
+        )
+    finally:
+        done.set()
+        worker_record(ROOT, rid, phase="complete", finished=time.time(), **result)
+
+
+def valid_id(rid):
+    require(
+        isinstance(rid, str) and re.fullmatch("[0-9a-f]{32}", rid), "invalid request ID"
+    )
+
+
+def worker(action, request, role):
+    rid = request["id"]
+    valid_id(rid)
+    require(TARGET[request["lane"]] == role, "wrong worker")
+    with transaction(ROOT, "worker") as records:
+        if rid in records:
+            return records[rid]
+        if action == "reconcile":
+            # Fence an undelivered start. A late SSH process sees this tombstone.
+            records[rid] = dict(
+                id=rid,
+                state="refused",
+                reason="no start recorded, fenced",
+                finished=time.time(),
+            )
+        elif action == "start":
+            require(request["policy"] == identity(policy()), "policy changed")
+            require(0 <= request["expires"] - time.time() <= LEASE + 5, "lease expired")
+            require(
+                not any(r["state"] in ACTIVE for r in records.values()), "worker busy"
+            )
+            records[rid] = dict(
+                id=rid,
+                lane=request["lane"],
+                policy=request["policy"],
+                generation=request["generation"],
+                state="starting",
+                heartbeat=time.time(),
+                phase="starting",
+            )
+            sp.Popen(
+                [HERE, "execute", rid],
+                env=ENV,
+                stdin=sp.DEVNULL,
+                stdout=sp.DEVNULL,
+                stderr=sp.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+                cwd=HOME,
+            )
+        else:
+            return dict(id=rid, state="unknown", reason="start unconfirmed")
+        return records[rid]
+
+
+def rpc(host, endpoint, data):
+    require(
+        host in ("linux-watchdog", "malpern@mini") and endpoint in ("worker", "client"),
+        "unknown endpoint",
+    )
+    result = sp.run(
+        [
+            "/usr/bin/ssh",
+            "-T",
+            "-oBatchMode=yes",
+            "-oConnectTimeout=4",
+            "-oControlPath=none",
+            "-oForwardAgent=no",
+            "-oClearAllForwardings=yes",
+            "-oStrictHostKeyChecking=yes",
+            host,
+            "~/.local/bin/herd-job " + endpoint,
+        ],
+        input=json.dumps(data),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=25,
+    )
+    return json.loads(result.stdout)
+
+
+def contact(action, row):
+    if row["host"] == "mini":
+        return worker(action, row, "mini")
+    return rpc("linux-watchdog", "worker", dict(action=action, row=row))
+
+
+def expire(records, now):
+    for row in records.values():
+        if row["state"] == "reserved" and now > row["expires"]:
+            row.update(
+                state="refused",
+                reason="reservation expired before launch",
+                finished=now,
+            )
+        elif row["state"] in ("starting", "running") and now > row["expires"]:
+            row.update(
+                state="unknown", reason="lease expired, reconcile before releasing"
+            )
+
+
+def reserve(records, row, now):
+    require(row["state"] == "planned", "request is not pending")
+    require(
+        not any(r["state"] in ACTIVE for r in records.values()),
+        "another request owns the pilot",
+    )
+    row.update(
+        state="reserved",
+        generation=max((r.get("generation", 0) for r in records.values()), default=0)
+        + 1,
+        expires=now + LEASE,
+        reserved=now,
+        reason="approved, awaiting launch",
+    )
+
+
+def grade(row):
+    if row["state"] not in FINAL or row["state"] == "cancelled":
+        return
+    row.update(resourceGrade="N/A", issueGrade="D")
+    if "executionStart" not in row:
+        return
+    total = row["finished"] - row["requested"]
+    slot = row["executionStart"] - row["prepared"]
+    queue = row["sent"] - row["requested"] + slot
+    if total <= 0 or not 0 <= queue <= total:
+        if row["state"] == "passed":
+            row["issueGrade"] = "B"
+        return
+    share = queue / total
+    row.update(
+        resourceGrade="ABCDF"[sum(share > v for v in (0.05, 0.15, 0.30, 0.50))],
+        queue=round(queue, 3),
+        total=round(total, 3),
+        setup=round(row["prepared"] - row["started"], 3),
+        transfer=round(row["started"] - row["sent"], 3),
+    )
+    if "executionEnd" in row:
+        row.update(
+            execution=round(row["executionEnd"] - row["executionStart"], 3),
+            verification=round(row["finished"] - row["executionEnd"], 3),
+        )
+    if row["state"] == "passed":
+        row["issueGrade"] = "B" if share > 0.15 or row.get("interrupted") else "A"
+
+
+def sync(root, rid, operation, call=contact):
+    with transaction(root, "queue") as rows:
+        request = dict(rows[rid])
+        if request["state"] not in ("starting", "running", "unknown"):
+            return request
+    try:
+        receipt = call(operation, request)
+        require(
+            receipt["id"] == rid and receipt["state"] in ACTIVE | FINAL,
+            "unexpected receipt",
+        )
+        if receipt["state"] == "passed":
+            require(
+                receipt["policy"] == request["policy"]
+                and receipt["generation"] == request["generation"]
+                and receipt["exit"] == 0
+                and receipt["count"] > 0
+                and re.fullmatch("[a-f0-9]{64}", receipt["resultHash"]),
+                "invalid result",
+            )
+    except (ValueError, OSError, KeyError, sp.SubprocessError, TypeError):
+        receipt = dict(
+            state="unknown",
+            reason="connection interrupted, reconcile",
+            interrupted=True,
+        )
+    with transaction(root, "queue") as rows:
+        row = rows[rid]
+        if row["state"] not in FINAL and receipt.get(
+            "heartbeat", float("inf")
+        ) >= row.get("heartbeat", 0):
+            row.update(receipt)
+            if row["state"] in ("starting", "running"):
+                row.update(
+                    expires=row["heartbeat"] + LEASE, reason="worker acknowledged"
+                )
+            expire(rows, time.time())
+            grade(row)
+        return dict(row)
+
+
+def readiness(lane):
+    role = TARGET[lane]
+    h = runpy.run_path(str(HERE.with_name("herd")))
+    row = h["decode"]((h["ROOT"] / "latest.json").read_text())["hosts"][role]
+    reason = limits(row, role, time.time())
+    if not reason:
+        spec = (
+            dict(h["profiles"]()["keypath"], id="keypath") if role == "mini" else None
+        )
+        reasons = h["exclusions"](
+            role,
+            row,
+            "full" if spec else "portable",
+            int(time.time()),
+            {} if spec else {"rust": "1.100.1"},
+            spec,
+        )
+        reason = ", ".join(reasons)
+    if (ROOT / "paused").exists():
+        reason = "admission paused"
+    return reason, row.get("at")
+
+
+def report(rows):
+    result = {}
+    for lane in TARGET:
+        items = [r for r in rows if r["lane"] == lane and r["state"] in FINAL]
+        passed = [r for r in items if r["state"] == "passed"]
+        stats = dict(
+            attempts=len(items),
+            passed=len(passed),
+            failed=sum(r["state"] == "failed" for r in items),
+            refused=sum(r["state"] == "refused" for r in items),
+        )
+        for field in (
+            "total",
+            "queue",
+            "setup",
+            "execution",
+            "verification",
+            "transfer",
+        ):
+            values = sorted(r[field] for r in passed if field in r)
+            if values:
+                stats[field] = dict(
+                    n=len(values),
+                    median=round(
+                        (values[(len(values) - 1) // 2] + values[len(values) // 2]) / 2,
+                        3,
+                    ),
+                    p95=values[math.ceil(len(values) * 0.95) - 1],
+                )
+        result[lane] = stats
+    return result
+
+
+def coordinator(action, arg, owner):
+    if action == "plan":
+        require(arg in TARGET, "choose mac or portable")
+        p = policy()
+        why, at = readiness(arg)
+        rid = uuid.uuid4().hex
+        with transaction(ROOT, "queue") as rows:
+            row = rows[rid] = dict(
+                id=rid,
+                lane=arg,
+                host=TARGET[arg],
+                owner=owner,
+                sha=p["sha"],
+                kanata=p["kanata"],
+                policy=identity(p),
+                requested=time.time(),
+                sample=at,
+                state="blocked" if why else "planned",
+                reason=why or "capacity available, exact checkout required",
+                job=FILTER if arg == "mac" else "portable.py",
+                readiness="blocked" if why else "safely preparable",
+            )
+            return row
+    if action in ("list", "report"):
+        with transaction(ROOT, "queue") as rows:
+            expire(rows, time.time())
+            pending = [
+                r["id"]
+                for r in rows.values()
+                if r["state"] in ("starting", "running", "unknown")
+            ]
+        for rid in pending:
+            sync(ROOT, rid, "status")
+        with transaction(ROOT, "queue") as rows:
+            items = list(reversed(rows.values()))
+            return report(items) if action == "report" else items
+    valid_id(arg)
+    if action in ("status", "reconcile"):
+        return sync(ROOT, arg, action)
+    with transaction(ROOT, "queue") as rows:
+        expire(rows, time.time())
+        row = rows[arg]
+        if action == "cancel":
+            require(
+                row["state"] in ("planned", "reserved"),
+                "only unstarted requests can be cancelled",
+            )
+            row.update(
+                state="cancelled",
+                finished=time.time(),
+                reason="cancelled before dispatch",
+            )
+            return row
+        require(action in ("reserve", "launch", "approve"), "invalid action")
+        require(row["policy"] == identity(policy()), "policy changed")
+        why, _ = readiness(row["lane"])
+        if why:
+            require(row["state"] in ("planned", "reserved"), "already launched")
+            row.update(state="refused", reason=why, finished=time.time())
+            grade(row)
+            return row
+        if action in ("reserve", "approve"):
+            reserve(rows, row, time.time())
+        if action == "reserve":
+            return row
+        require(
+            row["state"] == "reserved" and row["expires"] >= time.time(),
+            "no valid reservation",
+        )
+        row.update(
+            state="starting", sent=time.time(), reason="awaiting acknowledgement"
+        )
+    return sync(ROOT, arg, "start")
+
+
+def main():
+    os.umask(0o077)
+    role = json.loads((CONF / "config.json").read_text())["role"]
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "action",
+        choices=[
+            "plan",
+            "approve",
+            "reserve",
+            "launch",
+            "cancel",
+            "list",
+            "status",
+            "reconcile",
+            "report",
+            "worker",
+            "client",
+            "execute",
+            "slot",
+        ],
+    )
+    parser.add_argument("arg", nargs="?")
+    args = parser.parse_args()
+    action, arg = args.action, args.arg
+    if action in ("execute", "slot"):
+        valid_id(arg)
+        return (execute if action == "execute" else in_slot)(arg)
+    if action == "worker":
+        require(role == "linux", "wrong worker")
+        data = json.loads(sys.stdin.read(8192))
+        result = worker(data["action"], data["row"], role)
+    elif action == "client":
+        require(role == "mini", "wrong coordinator")
+        data = json.loads(sys.stdin.read(4096))
+        result = coordinator(data["action"], data["arg"], "air")
+    elif role == "mini":
+        result = coordinator(action, arg, role)
+    elif role == "air":
+        result = rpc("malpern@mini", "client", dict(action=action, arg=arg))
+    else:
+        raise ValueError("client not enabled")
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, sp.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        print(
+            json.dumps(
+                dict(
+                    error=str(exc)
+                    if type(exc) is ValueError
+                    else "Unavailable. Check request status before retrying."
+                )
+            )
+        )
+        sys.exit(2)

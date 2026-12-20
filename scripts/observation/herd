@@ -926,6 +926,9 @@ def show(obj, lane):
 
 
 def main():
+    if sys.argv[1:2] == ["job"]:
+        job = Path(__file__).resolve().with_name("herd-job")
+        os.execv(job, [str(job), *sys.argv[2:]])
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "action",
