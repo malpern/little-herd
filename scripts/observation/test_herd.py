@@ -257,9 +257,35 @@ def check(i):
                 assert not h["comparison"](rows, spec, 100, {})[0]["action"]
                 assert selected() == "air"
 
+            elif i == 37:
+                tools["runtimes"] = ["iOS-27.3@24C65"]
+                assert h["fleet_comparison"](rows, 100)[-1]["action"]
+                tools["runtimes"].append("iOS-27.3@24C64")
+                assert not h["fleet_comparison"](rows, 100)[-1]["action"]
+                rows["air"]["tools"]["runtimes"] = []
+                assert not h["fleet_comparison"](rows, 100)[-1]["action"]
+            elif i == 38:
+                spec["requires"]["rust"] = None
+                tools["projects"]["example"]["rust"] = "1.95.0"
+                assert h["plan"](rows, "full", 100, {}, spec)["inspectNext"] == "wait"
+                assert selected() == "air"
+            elif i == 39:
+                spec.update(lanes=["simulator"], platform="tvOS")
+                assert (
+                    h["plan"](rows, "simulator", 100, {"runtime": "iOS-27.3"}, spec)[
+                        "inspectNext"
+                    ]
+                    == "wait"
+                )
+            elif i == 40:
+                tools["projects"]["example"]["rust"] = "1.95.0"
+                rows["air"]["tools"]["projects"]["example"]["rust"] = "1.95.0"
+                assert selected() == "wait"
+                assert h["comparison"](rows, spec, 100, {})[0]["action"]
+
 
 if __name__ == "__main__":
-    cases = list(range(37))
+    cases = list(range(41))
     random.shuffle(cases)
     with concurrent.futures.ThreadPoolExecutor(6) as executor:
         list(executor.map(check, cases))

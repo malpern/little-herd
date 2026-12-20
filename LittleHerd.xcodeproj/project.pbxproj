@@ -214,6 +214,7 @@
 		F8A82B785A5434AE98533DBA /* LiveAuthProbeHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2DB8FE57D5721A874B2D756 /* LiveAuthProbeHarness.swift */; };
 		F8DC230A5264BA010CFBFFE0 /* AgentDestinationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D5DE0551F7DDD29BEEE08FE /* AgentDestinationTests.swift */; };
 		FA18C7C7E66E267FAACADF1B /* MachineActionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F554C0CD098ED8BEED7D3B /* MachineActionTests.swift */; };
+		FA95F192FDA24F7A89862390 /* WorkPlacementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1883CE95BFB76DBCCC1BFE9B /* WorkPlacementView.swift */; };
 		FF3559A5EB1DAC602C55582D /* TransferCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55CAB9D6F79EE9C1500E9440 /* TransferCoordinatorTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -241,6 +242,7 @@
 		1640B34A7ED62C25CB2A837E /* AgentTransitCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentTransitCard.swift; sourceTree = "<group>"; };
 		1702132577629C3AE1DB1B2D /* TranscriptRedactionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptRedactionTests.swift; sourceTree = "<group>"; };
 		17E709EDE7AEAEC62A0C1D22 /* MonitorModel+Command.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitorModel+Command.swift"; sourceTree = "<group>"; };
+		1883CE95BFB76DBCCC1BFE9B /* WorkPlacementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkPlacementView.swift; sourceTree = "<group>"; };
 		199544A93AE05F23B93D38E4 /* DashboardTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardTransition.swift; sourceTree = "<group>"; };
 		1B3D93707AB7958B4F319C06 /* TransitCardRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransitCardRenderTests.swift; sourceTree = "<group>"; };
 		1B6AC6220F6963E6B819CA63 /* TransferStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferStrip.swift; sourceTree = "<group>"; };
@@ -586,6 +588,7 @@
 				BD0CDCC63FDE97F8AF096DF7 /* TransferRemedy.swift */,
 				BE4154437B6C32E9A8D5FB98 /* TransferRunners.swift */,
 				1B6AC6220F6963E6B819CA63 /* TransferStrip.swift */,
+				1883CE95BFB76DBCCC1BFE9B /* WorkPlacementView.swift */,
 			);
 			path = LittleHerd;
 			sourceTree = "<group>";
@@ -926,6 +929,7 @@
 				70EB5EA66F9E59B60F49E5B3 /* TransferRemedy.swift in Sources */,
 				9C0016E0224A5E62D95B0E3F /* TransferRunners.swift in Sources */,
 				7D537562DD17BDE64E1211A2 /* TransferStrip.swift in Sources */,
+				FA95F192FDA24F7A89862390 /* WorkPlacementView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
