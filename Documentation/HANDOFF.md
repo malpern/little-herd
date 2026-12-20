@@ -1,5 +1,14 @@
 # Little Herd — handoff
 
+**December 20, 2026 · Mac suite.** Reproduced four failures on 805732e1
+under parallel Swift Testing. The main actor could resume a test before
+the work it expected had even started. Rehearsals now wait at controlled
+phase boundaries in tests, and clearing tests inspect the scheduled action.
+The watcher test advances two samples with isolated history and alert delivery.
+Keep command argument and empty recovery body coverage in the transport test.
+Production delays stay the same. Xcode 27C47 on Mini reported 858 passed,
+zero failures and five opt-in live harnesses skipped after the change.
+
 **State, 14 November 2026.** `v0.1.71` (build 75) is the live Sparkle release.
 It brings the native iPhone relay and signed TestFlight pairing to the public
 Mac build, along with the DSM low-space alert that shows how full the volume
