@@ -19,7 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test isolated observation scenarios in parallel
-        run: python3 -B scripts/observation/test_herd.py
+        run: |
+          python3 -B scripts/observation/test_herd.py
+          python3 -B scripts/observation/test_jobs.py
 
   test:
     runs-on: macos-15

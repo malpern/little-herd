@@ -1,7 +1,8 @@
 # Little Herd observation CLI
 
 This optional Python 3.9+ observer works independently of the Mac app.
-The Work Placement window reads its local JSON. It does not dispatch work. The
+Work Placement reads its local JSON. Only the separate Activity pane and
+`herd job` commands can request approved KeyPath checks. The
 [implementation plan](../../Documentation/HANDOFF.md#development-work-placement)
 describes all four phases.
 
@@ -195,3 +196,80 @@ mv -n "$plist" "$HOME/.local/state/little-herd-observe/disabled.plist"
 No service runs on either peer. Their last snapshot expires automatically.
 Rerun the collector installer to resume. Build and agent entry points are
 unchanged throughout.
+
+## Opt-in KeyPath jobs
+
+In **Work Placement → Activity**, select a check and choose **Review Request**.
+Read the route, source and capacity sample, then approve the reservation. Choose
+**Run** within 90 seconds or cancel before launch. The Air and Mini see the same
+queue. Open any row for its decision timeline, identity and result. Activity
+refreshes every three seconds with active work and every eight seconds otherwise.
+A local agent handoff appears separately for up to ten minutes when the monitor
+writes a transfer event. The integrated window also shows monitor progress.
+No prompts, shell commands or session contents enter the queue.
+
+The CLI returns JSON. An agent can label a request with `--agent codex` or
+`--agent claude`. This is a display label, never authorization.
+
+```sh
+herd job plan mac --agent codex       # or portable
+herd job activity                    # route, evidence, history and timing
+herd job reserve ID                  # after approval
+herd job launch ID                   # or cancel ID before launch
+herd job status ID
+herd job reconcile ID                # after an interrupted connection
+herd job report
+herd job events                      # separate evaluator input
+```
+
+Use `approve ID` to reserve and launch together. Check the returned state.
+Planning records a request without staging or launching anything. A reservation
+blocks both lanes. A lost start holds capacity until the same worker confirms a
+result or fences an undelivered request. An old worker on the same boot without
+a heartbeat needs investigation. Do not remove its record or issue another start.
+Tests that fail stay failed. The timing report includes review time, while
+evaluator events measure dispatch through verification. Unsent requests produce
+no evaluator events. Repeated checks of a revision count once for first success.
+
+### Operator setup and trust
+
+Pass `--jobs` to each observer install with `herd-job` beside the installer.
+This adds no daemon. The pilot assumes trusted accounts with verified SSH keys.
+The Air uses `malpern@mini`, the coordinator uses `linux-watchdog` for Linux
+and `mini` for read-only CI slot occupancy. Keep the worker binaries and pins
+outside all submitted checkouts. Only the collector and Linux need matching
+private `~/.config/little-herd-observe/keypath.json` files (mode 0600).
+An operator must review the exact pushed master, scripts, dependencies and
+submodule before installing pins. The following prints a candidate from a
+reviewed checkout with its pinned submodule already present. It installs nothing.
+
+```sh
+python3 - <<'PY'
+import json, subprocess
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+sha = git("rev-parse", "HEAD")
+assert git("ls-remote", "https://github.com/malpern-labs/KeyPath.git", "refs/heads/master").split()[0] == sha
+kanata = git("rev-parse", "HEAD:External/kanata")
+print(json.dumps(dict(
+    sha=sha, kanata=kanata, implemented=int(git("show", "-s", "--format=%ct", sha)),
+    modules=git("rev-parse", "HEAD:.gitmodules"),
+    swiftLock=git("rev-parse", "HEAD:Package.resolved"),
+    bridgeLock=git("rev-parse", "HEAD:Rust/KeyPathKanataHostBridge/Cargo.lock"),
+    kanataLock=git("-C", "External/kanata", "rev-parse", kanata + ":Cargo.lock"),
+    mac=git("rev-parse", "HEAD:Scripts/run-tests-safe.sh"),
+    portable=git("rev-parse", "HEAD:Scripts/fleet/portable.py"))))
+PY
+```
+
+The Mini runs five named profile tests under build-slot. Linux runs the
+portable verifier. The worker refuses a changed master, origin, gitlink,
+dependency lock, verifier or toolchain. It uses a fresh checkout under
+`~/local-code/keypath-worktrees/herd-ID`. No signing or GUI session is needed.
+Keep private evidence in `~/.local/state/little-herd-jobs` and check disk
+space before further trials. No automatic cleanup runs.
+
+To pause, create `~/.local/state/little-herd-jobs/paused` on the Mini, cancel
+unstarted work and reconcile active IDs before replacing either trust file or
+worker. Keep using the existing project workflow. Move the pause marker aside
+to reopen admission. Run `python3 -B test_jobs.py` for isolated checks.

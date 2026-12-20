@@ -248,6 +248,48 @@ def limits(row, role, now, inside=False):
     return ""
 
 
+def ci_slots():
+    # Read only flock occupancy over the existing CI link. No command labels cross accounts.
+    script = r"""
+import fcntl,os
+from pathlib import Path
+home=Path.home()
+config=home/".config/build-slot/slots"
+n=int(config.read_text()) if config.is_file() else max(1,(os.cpu_count() or 1)//3)
+assert 0<n<=128
+busy=0
+for i in range(1,n+1):
+    try:
+        with (home/".local/state/build-slot"/("slot-%d"%i)).open("rb") as f:
+            fcntl.flock(f,fcntl.LOCK_SH|fcntl.LOCK_NB)
+    except FileNotFoundError:
+        pass
+    except BlockingIOError:
+        busy+=1
+print(busy)
+"""
+    return int(
+        sp.check_output(
+            [
+                "/usr/bin/ssh",
+                "-T",
+                "-oBatchMode=yes",
+                "-oStrictHostKeyChecking=yes",
+                "-oConnectTimeout=3",
+                "-oControlPath=none",
+                "-oForwardAgent=no",
+                "-oClearAllForwardings=yes",
+                "mini",
+                "/usr/bin/python3 -IB -",
+            ],
+            input=script,
+            text=True,
+            timeout=6,
+            stderr=sp.DEVNULL,
+        )
+    )
+
+
 def capacity(role, inside=False):
     require(not (ROOT / "paused").exists(), "admission paused")
     h = runpy.run_path(str(HERE.with_name("herd")))
@@ -269,13 +311,27 @@ def capacity(role, inside=False):
         # Includes processes from the CI account. Never inspect their arguments.
         names = output("/bin/ps", "-A", "-o", "ucomm=").splitlines()
         require(not any("Runner.Worker" in n for n in names), "CI busy")
+        require(ci_slots() == 0, "CI account has an occupied build slot")
+
+
+MAC_TESTS = {
+    "preservesExplicitChoiceForUnchangedInput",
+    "replacementWithOneProfileRequiresReviewOnce",
+    "sameSizeReplacementInvalidatesChoice",
+    "changedMappingWithSameProfileNeedsReview",
+    "invalidReplacementClearsPicker",
+}
 
 
 def verify(lane, log, p):
     if lane == "mac":
         match = re.search(r"^✅ All tests passed \(([1-9][0-9]*) passed\)$", log, re.M)
         require(
-            match and int(match[1]) == 5 and FILTER in log,
+            match
+            and int(match[1]) == 5
+            and FILTER in log
+            and sorted(re.findall(r"Test (\w+)\(\) passed after", log))
+            == sorted(MAC_TESTS),
             "missing five positive Swift results",
         )
         return 5
@@ -403,13 +459,33 @@ def valid_id(rid):
     )
 
 
-def worker(action, request, role):
+def boot():
+    if sys.platform == "darwin":
+        return output("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid")
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def worker(action, request, role, root=ROOT, boot_id=boot):
     rid = request["id"]
     valid_id(rid)
     require(TARGET[request["lane"]] == role, "wrong worker")
-    with transaction(ROOT, "worker") as records:
+    with transaction(root, "worker") as records:
         if rid in records:
-            return records[rid]
+            row = records[rid]
+            if (
+                action == "reconcile"
+                and row["state"] in ACTIVE
+                and row.get("boot")
+                and row["boot"] != boot_id()
+            ):
+                row.update(
+                    state="failed",
+                    phase="complete",
+                    reason="worker rebooted before completion",
+                    finished=time.time(),
+                    heartbeat=time.time(),
+                )
+            return {k: v for k, v in row.items() if k != "boot"}
         if action == "reconcile":
             # Fence an undelivered start. A late SSH process sees this tombstone.
             records[rid] = dict(
@@ -429,6 +505,7 @@ def worker(action, request, role):
                 lane=request["lane"],
                 policy=request["policy"],
                 generation=request["generation"],
+                boot=boot_id(),
                 state="starting",
                 heartbeat=time.time(),
                 phase="starting",
@@ -445,7 +522,7 @@ def worker(action, request, role):
             )
         else:
             return dict(id=rid, state="unknown", reason="start unconfirmed")
-        return records[rid]
+        return {k: v for k, v in records[rid].items() if k != "boot"}
 
 
 def rpc(host, endpoint, data):
@@ -489,6 +566,7 @@ def expire(records, now):
                 reason="reservation expired before launch",
                 finished=now,
             )
+            grade(row)
         elif row["state"] in ("starting", "running") and now > row["expires"]:
             row.update(
                 state="unknown", reason="lease expired, reconcile before releasing"
@@ -519,12 +597,17 @@ def grade(row):
         return
     total = row["finished"] - row["requested"]
     slot = row["executionStart"] - row["prepared"]
-    queue = row["sent"] - row["requested"] + slot
+    # Human review and a held reservation are not scheduler overhead.
+    row["review"] = round(row.get("reserved", row["requested"]) - row["requested"], 3)
+    row["hold"] = round(row["sent"] - row.get("reserved", row["sent"]), 3)
+    queue = slot + (row["sent"] - row["requested"] if "reserved" not in row else 0)
+    if row.get("implemented") and row["finished"] >= row["implemented"]:
+        row["commitToVerified"] = round(row["finished"] - row["implemented"], 3)
     if total <= 0 or not 0 <= queue <= total:
         if row["state"] == "passed":
             row["issueGrade"] = "B"
         return
-    share = queue / total
+    share = queue / max(0.001, row["finished"] - row["sent"])
     row.update(
         resourceGrade="ABCDF"[sum(share > v for v in (0.05, 0.15, 0.30, 0.50))],
         queue=round(queue, 3),
@@ -538,10 +621,12 @@ def grade(row):
             verification=round(row["finished"] - row["executionEnd"], 3),
         )
     if row["state"] == "passed":
-        row["issueGrade"] = "B" if share > 0.15 or row.get("interrupted") else "A"
+        row["issueGrade"] = (
+            "B" if share > 0.15 or row.get("interrupted") or row.get("retryOf") else "A"
+        )
 
 
-def sync(root, rid, operation, call=contact):
+def sync(root, rid, operation, call=contact, pinned=policy):
     with transaction(root, "queue") as rows:
         request = dict(rows[rid])
         if request["state"] not in ("starting", "running", "unknown"):
@@ -549,15 +634,30 @@ def sync(root, rid, operation, call=contact):
     try:
         receipt = call(operation, request)
         require(
-            receipt["id"] == rid and receipt["state"] in ACTIVE | FINAL,
+            receipt["id"] == rid
+            and receipt["state"]
+            in {"starting", "running", "unknown", "refused", "failed", "passed"},
             "unexpected receipt",
         )
+        if receipt["state"] in ("running", "starting", "passed", "failed"):
+            require(
+                receipt.get("generation") == request["generation"]
+                and receipt.get("policy") == request["policy"]
+                and receipt.get("lane") == request["lane"],
+                "unmatched worker identity",
+            )
         if receipt["state"] == "passed":
             require(
                 receipt["policy"] == request["policy"]
                 and receipt["generation"] == request["generation"]
                 and receipt["exit"] == 0
-                and receipt["count"] > 0
+                and (
+                    receipt["count"] == 5
+                    if request["lane"] == "mac"
+                    else receipt["count"] > 0
+                )
+                and receipt["cache"]
+                == identity([receipt["environment"], pinned(), request["lane"]])
                 and re.fullmatch("[a-f0-9]{64}", receipt["resultHash"]),
                 "invalid result",
             )
@@ -572,12 +672,19 @@ def sync(root, rid, operation, call=contact):
         if row["state"] not in FINAL and receipt.get(
             "heartbeat", float("inf")
         ) >= row.get("heartbeat", 0):
+            if receipt["state"] == "unknown":
+                row["interrupted"] = True
+                row.setdefault("interruptedAt", time.time())
+            elif row["state"] == "unknown":
+                row["reconciledAt"] = time.time()
             row.update(receipt)
             if row["state"] in ("starting", "running"):
                 row.update(
                     expires=row["heartbeat"] + LEASE, reason="worker acknowledged"
                 )
             expire(rows, time.time())
+            if row["state"] == "passed":
+                row["readiness"] = "ready"
             grade(row)
         return dict(row)
 
@@ -602,7 +709,56 @@ def readiness(lane):
         reason = ", ".join(reasons)
     if (ROOT / "paused").exists():
         reason = "admission paused"
-    return reason, row.get("at")
+    evidence = {
+        k: row[k]
+        for k in (
+            "at",
+            "pressure",
+            "freeGiB",
+            "idlePct",
+            "swapMiB",
+            "busy",
+            "slots",
+            "guests",
+            "runners",
+        )
+        if k in row
+    }
+    return reason, row.get("at"), evidence
+
+
+def events(rows):
+    # KeyPath's independent evaluator consumes events. Plans have no execution grade.
+    for row in reversed(rows):
+        if "sent" not in row:
+            continue
+        base = dict(
+            run=row["id"],
+            job="focused" if row["lane"] == "mac" else "portable",
+            sha=row["sha"],
+        )
+        yield dict(
+            base,
+            stage="requested",
+            at=row["sent"],
+            implemented=row.get("implemented"),
+            filter=FILTER if row["lane"] == "mac" else "",
+        )
+        yield dict(base, stage="dispatch", at=row["sent"], elapsed=0, host=row["host"])
+        if row["state"] in FINAL:
+            yield dict(
+                base,
+                stage="finished",
+                at=row["finished"],
+                elapsed=round(row["finished"] - row["sent"], 3),
+                slotWait=row.get("queue"),
+                exit=0
+                if row["state"] == "passed"
+                else 75
+                if row["state"] == "refused"
+                else 1,
+                resamples=int(bool(row.get("interrupted") or row.get("retryOf"))),
+            )
 
 
 def report(rows):
@@ -610,21 +766,43 @@ def report(rows):
     for lane in TARGET:
         items = [r for r in rows if r["lane"] == lane and r["state"] in FINAL]
         passed = [r for r in items if r["state"] == "passed"]
+        first = {}
+        for r in sorted(passed, key=lambda x: x["finished"]):
+            first.setdefault(r["sha"], r)
+        starts = {
+            sha: min(r["requested"] for r in items if r["sha"] == sha and "sent" in r)
+            for sha in first
+        }
+        for sha, r in first.items():
+            r["firstVerified"] = round(r["finished"] - starts[sha], 3)
         stats = dict(
             attempts=len(items),
             passed=len(passed),
             failed=sum(r["state"] == "failed" for r in items),
             refused=sum(r["state"] == "refused" for r in items),
+            interrupted=sum(bool(r.get("interrupted")) for r in items),
+            retries=sum(bool(r.get("retryOf")) for r in items),
+            stale=sum(
+                r["lane"] == lane and "stale" in r.get("reason", "") for r in rows
+            ),
         )
         for field in (
             "total",
+            "firstVerified",
+            "commitToVerified",
+            "review",
             "queue",
             "setup",
             "execution",
             "verification",
             "transfer",
         ):
-            values = sorted(r[field] for r in passed if field in r)
+            subset = (
+                first.values()
+                if field in ("firstVerified", "commitToVerified")
+                else passed
+            )
+            values = sorted(r[field] for r in subset if field in r)
             if values:
                 stats[field] = dict(
                     n=len(values),
@@ -638,18 +816,52 @@ def report(rows):
     return result
 
 
-def coordinator(action, arg, owner):
+def coordinator(action, arg, owner, agent="manual"):
+    require(agent in ("manual", "codex", "claude"), "unknown requester")
     if action == "plan":
         require(arg in TARGET, "choose mac or portable")
         p = policy()
-        why, at = readiness(arg)
+        try:
+            why, at, evidence = readiness(arg)
+        except (KeyError, ValueError, OSError):
+            why, at, evidence = "unknown or stale reading", None, {}
         rid = uuid.uuid4().hex
         with transaction(ROOT, "queue") as rows:
+            prior = [
+                r
+                for r in rows.values()
+                if r["lane"] == arg
+                and r["sha"] == p["sha"]
+                and r["state"] in ("passed", "failed", "refused")
+            ]
+            durations = [
+                r["setup"]
+                for r in prior
+                if "setup" in r and r.get("policy") == identity(p)
+            ]
             row = rows[rid] = dict(
+                implemented=p.get("implemented"),
+                retryOf=prior[-1]["id"]
+                if prior and prior[-1]["state"] == "refused"
+                else None,
+                estimatedSetup=sorted(durations)[len(durations) // 2]
+                if durations
+                else None,
+                resourceClass="unsigned-swift" if arg == "mac" else "portable-rust",
+                remedy=(
+                    "Refresh fleet readings and review capacity before planning again."
+                    if why
+                    else "Approve the pinned inputs to stage an isolated checkout."
+                ),
                 id=rid,
                 lane=arg,
                 host=TARGET[arg],
                 owner=owner,
+                agent=agent,
+                evidence=evidence,
+                route="Unsigned Swift requires the approved Mini. The Air is reserved for interactive work."
+                if arg == "mac"
+                else "The portable verifier needs the approved Linux Rust environment. Both Macs stay available.",
                 sha=p["sha"],
                 kanata=p["kanata"],
                 policy=identity(p),
@@ -658,10 +870,14 @@ def coordinator(action, arg, owner):
                 state="blocked" if why else "planned",
                 reason=why or "capacity available, exact checkout required",
                 job=FILTER if arg == "mac" else "portable.py",
-                readiness="blocked" if why else "safely preparable",
+                readiness="unknown"
+                if "unknown" in why
+                else "blocked"
+                if why
+                else "safely preparable",
             )
             return row
-    if action in ("list", "report"):
+    if action in ("list", "report", "events", "activity"):
         with transaction(ROOT, "queue") as rows:
             expire(rows, time.time())
             pending = [
@@ -672,10 +888,27 @@ def coordinator(action, arg, owner):
         for rid in pending:
             sync(ROOT, rid, "status")
         with transaction(ROOT, "queue") as rows:
-            items = list(reversed(rows.values()))
+            items = [dict(r) for r in reversed(rows.values())]
+            pin = policy()
+            for row in items:
+                if row["policy"] == identity(pin) and pin.get("implemented"):
+                    row.setdefault("implemented", pin["implemented"])
+                    if (
+                        row["state"] == "passed"
+                        and row["finished"] >= pin["implemented"]
+                    ):
+                        row["commitToVerified"] = round(
+                            row["finished"] - pin["implemented"], 3
+                        )
+            if action == "activity":
+                return dict(jobs=items, metrics=report(items), at=time.time())
+            if action == "events":
+                return list(events(items))
             return report(items) if action == "report" else items
     valid_id(arg)
     if action in ("status", "reconcile"):
+        with transaction(ROOT, "queue") as rows:
+            expire(rows, time.time())
         return sync(ROOT, arg, action)
     with transaction(ROOT, "queue") as rows:
         expire(rows, time.time())
@@ -693,7 +926,9 @@ def coordinator(action, arg, owner):
             return row
         require(action in ("reserve", "launch", "approve"), "invalid action")
         require(row["policy"] == identity(policy()), "policy changed")
-        why, _ = readiness(row["lane"])
+        require(row["state"] in ("planned", "reserved"), "already launched")
+        why, _, evidence = readiness(row["lane"])
+        row["admission"] = evidence
         if why:
             require(row["state"] in ("planned", "reserved"), "already launched")
             row.update(state="refused", reason=why, finished=time.time())
@@ -701,6 +936,7 @@ def coordinator(action, arg, owner):
             return row
         if action in ("reserve", "approve"):
             reserve(rows, row, time.time())
+            row["approvedBy"] = owner
         if action == "reserve":
             return row
         require(
@@ -708,7 +944,10 @@ def coordinator(action, arg, owner):
             "no valid reservation",
         )
         row.update(
-            state="starting", sent=time.time(), reason="awaiting acknowledgement"
+            state="starting",
+            sent=time.time(),
+            launchedBy=owner,
+            reason="awaiting acknowledgement",
         )
     return sync(ROOT, arg, "start")
 
@@ -729,6 +968,8 @@ def main():
             "status",
             "reconcile",
             "report",
+            "events",
+            "activity",
             "worker",
             "client",
             "execute",
@@ -736,6 +977,9 @@ def main():
         ],
     )
     parser.add_argument("arg", nargs="?")
+    parser.add_argument(
+        "--agent", choices=("manual", "codex", "claude"), default="manual"
+    )
     args = parser.parse_args()
     action, arg = args.action, args.arg
     if action in ("execute", "slot"):
@@ -748,11 +992,15 @@ def main():
     elif action == "client":
         require(role == "mini", "wrong coordinator")
         data = json.loads(sys.stdin.read(4096))
-        result = coordinator(data["action"], data["arg"], "air")
+        result = coordinator(
+            data["action"], data["arg"], "air", data.get("agent", "manual")
+        )
     elif role == "mini":
-        result = coordinator(action, arg, role)
+        result = coordinator(action, arg, role, args.agent)
     elif role == "air":
-        result = rpc("malpern@mini", "client", dict(action=action, arg=arg))
+        result = rpc(
+            "malpern@mini", "client", dict(action=action, arg=arg, agent=args.agent)
+        )
     else:
         raise ValueError("client not enabled")
     print(json.dumps(result))

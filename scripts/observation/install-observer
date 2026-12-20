@@ -12,6 +12,9 @@ import tempfile
 
 p = argparse.ArgumentParser()
 p.add_argument("role", choices=["mini", "air", "linux"])
+p.add_argument(
+    "--jobs", action="store_true", help="install the optional KeyPath job executable"
+)
 p.add_argument("--air")
 p.add_argument("--linux")
 a = p.parse_args()
@@ -39,6 +42,13 @@ if cli.is_symlink() or (
     p.error("refusing to replace another herd command")
 if a.role == "mini" and agent.exists() and not cfg.exists():
     p.error("existing LaunchAgent")
+if a.jobs:
+    job = cli.with_name("herd-job")
+    if job.is_symlink() or (
+        job.exists() and b"Opt-in KeyPath pilot." not in job.read_bytes()[:160]
+    ):
+        p.error("refusing to replace another herd-job command")
+    payload = Path(__file__).with_name("herd-job").read_bytes()
 os.umask(0o077)
 
 
@@ -51,6 +61,8 @@ def install(file, data, mode):
 
 
 install(cfg, json.dumps(config).encode(), 0o600)
+if a.jobs:
+    install(job, payload, 0o700)
 install(cli, Path(__file__).with_name("herd").read_bytes(), 0o700)
 subprocess.run([str(cli), "sample"], check=True)
 if a.role == "mini":

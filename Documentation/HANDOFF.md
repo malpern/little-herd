@@ -2210,52 +2210,48 @@ stop the LaunchAgent and retain the evidence. No automatic phase transition.
 
 #### Phase 2 — Allocate one project at a time
 
-**CLI and window.** Expose plan, approval, reservation, launch, status and
-reconciliation through the CLI and a native request sheet with queue and lease
-details. Show unknown starts until reconciled. Test both paths against the same
-request ID.
+**Live opt-in pilot, December 20.** Little Herd owns admission, visualization
+and evidence. The KeyPath maintainer approved five explicit passes from
+KarabinerProfileSelectionTests and separate pilot reporting. They retain the
+product, CI, test semantics, shared workflow and independent evaluator.
+Coordinate before touching those entry points. The Air is a client only.
+The Mini serializes approvals and also runs the unsigned Mac check. Linux
+runs the portable check under its existing Rust toolchain. Both Macs have
+the separate Work pilot. The integrated window is on this branch.
 
-**Owners.** Little Herd owns admission and evidence. The KeyPath maintainer owns
-the existing verifier, test semantics and independent evaluator. Coordinate any
-shared entry point with that maintainer first.
+Use [the operator guide](../scripts/observation/README.md#opt-in-keypath-jobs)
+for trust pins, commands, recovery and rollback. In Activity, review a plan,
+reserve, run or cancel before dispatch, and reconcile the original ID after
+a disconnect. The route diagram distinguishes proposed from acknowledged
+work. Each row records decision evidence, timing and result. Existing local
+handoff events are independent of the job queue. Agent labels are voluntary.
+There is no automatic migration or interception of local agent commands.
 
-1. Add an opt-in request ID and timing events at the actual verification entry
-   point. Record lane, resource class, normalized environment identity, queue,
-   preparation, transfer, execution, verification, result and retry linkage.
-   Keep commands, prompts and output local. Shadow requests before enabling
-   dispatch. Compare predictions with the chosen host's outcome. Use controlled
-   matched trials to measure alternatives. No speculative duplicate builds.
-2. Implement a reviewed allowlist outside the submitted revision. Bind project,
-   canonical origin, trusted ref, exact pushed SHA, submodule gitlinks and origins,
-   dependency locks, job and allowed arguments, OS, architecture, compiler,
-   SDK/runtime build, signing and desktop requirements, cache key, disk budget,
-   verifier and result hash. Return ready, safely preparable, blocked or unknown
-   with evidence age, remedy and setup estimate. No arbitrary remote shell.
-3. Give each physical machine one transactional admission writer. Include both
-   Mini accounts in one capacity budget. Reserve for unregistered CI and VM work
-   until those producers participate. Make observations from the other account
-   advisory. Use expiring leases with owner, heartbeat, generation and durable
-   start/result acknowledgements. Reconcile expired or interrupted starts by
-   request ID before freeing capacity. Retain build-slot inside the worker.
-4. Run one Linux portable lane and one unsigned Mac lane serially at first. Fetch
-   only the approved revision and pins into unique worktrees. Confirm identities
-   before and after execution. Leave uncommitted edits local. Never force-push,
-   copy credentials, modify a shared checkout or change the selected Xcode.
-   Require approval for trust, licenses, installs and signing. Recheck pressure
-   before launching. Preserve failed results. Retry infrastructure only after
-   confirming the earlier attempt cannot still be running.
-5. Test simultaneous admission, busy CI, low disk, pressure despite free slots,
-   missing checkouts, stale submodules, mismatched SDKs, offline hosts, cache
-   mismatch, lease expiry and dropped SSH before and after acknowledgement.
-   Exercise an exact pushed revision on every eligible host and a safe refusal.
-   Keep the lab and physical hardware under their existing admission systems.
+**First observations.** Both checks used pushed KeyPath master 57946122e
+and Kanata ace697ec. All times below are seconds. Each lane has one completed
+sample, so median and p95 coincide. Request time includes human review and
+reservation hold. The independent evaluator starts at launch.
 
-**Exit gate.** Publish sample sizes, median and p95 request-to-first-verified
-and commit-to-first-verified, queue and setup time, failures, retries, stale
-readings, pressure minutes per interactive hour and CI/lab performance. Preserve
-per-attempt project resource and worst-issue grades. Never grade a dry run as a
-successful verification. Roll back by closing remote admission, reconciling
-outstanding IDs and using the existing local workflow.
+| Check | Request to verified | Commit to verified | Launch to verified | Slot | Setup | Execution | Result | Resource / worst issue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| Mini | 157.92 | 2150.62 | 146.64 | 0.70 | 6.30 | 138.86 | 5 explicit passes | A / A |
+| Linux | 218.04 | 2210.94 | 40.79 | 0 | 4.97 | 35.54 | 525 simulations | A / A |
+
+No retries, stale admission readings or failures in those two runs. A competing
+reservation was refused while the Mac ran. A separate Air request was observed
+on the Mini and cancelled before dispatch. Neither counts as another execution.
+The stricter named-test verifier was replayed against the original log.
+The observer saw pressure with free slots on 26 of 72 available Air samples
+(one missing) and no pressure in 73 Mini samples. This short mixed observation
+window cannot establish a speedup, duplicate work avoided or CI/lab impact.
+
+**Remaining exit gate.** Collect matched baseline and pilot timings across
+representative work, including pressure minutes per interactive hour and
+CI/lab performance. Compare setup estimates to actuals without speculative
+duplicate builds. Keep deployments opt-in. CI and VM demand remain advisory
+outside the pilot. Keep signing, lab and physical devices out. Test interrupted
+starts with fakes. Never retry a real failure for a green result. To roll back,
+pause Mini admission, reconcile outstanding IDs and use existing local workflows.
 
 #### Phase 3 — Generalize and tune
 

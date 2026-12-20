@@ -129,7 +129,7 @@ struct LittleHerdApp: App {
         }
 
         Window("Work Placement", id: "placement") {
-            WorkPlacementView()
+            WorkPlacementView(monitor:model)
         }
         .defaultSize(width: 920, height: 650)
         .defaultLaunchBehavior(.suppressed)
