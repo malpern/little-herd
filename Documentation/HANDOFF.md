@@ -2342,7 +2342,7 @@ Keep process sampling for CPU and a fallback where the provider omits a signal.
 **Phase 4 pilot on the Mini and Air, December 19.** The development
 accounts run the same Work pilot and herd-handoff. See
 [scripts/observation/README.md](../scripts/observation/README.md) for the
-CLI, window, recovery and rollback. Little Herd only, pinned to 805732e1.
+CLI, window, recovery and rollback. Little Herd only. The December 19 trial used 805732e1. The shared pin advanced to 915e497 on December 20.
 The Mini serializes requests for these trusted accounts. Both Macs check
 destination readiness and each pickup is exclusive. The source must exit
 cleanly before confirmation. The receiver acknowledges a fresh session
@@ -2430,9 +2430,21 @@ The separate fix/test-clocks branch and the integrated pilot each passed
 invocations and differ from that count. Suite verifier 2 requires the four
 regressions and the ten workload cases to pass. Only the five named opt-in
 live harnesses may skip. Replay rejected the original failure and accepted
-both passing bundles. Keep the trusted job pin at 805732e1 until the test
-fix lands on main. Update and verify the pin on both Macs before considering
-the routed suite qualified. No changes to KeyPath’s dispatcher or CI.
+both passing bundles.
+
+**December 20 routed verification.** Main fast-forwarded to 915e497.
+Both developer Macs use the same worker from pilot commit 0382ec2.
+The first plan blocked on Mini load and Air pressure. After two healthy Air
+readings the Mini coordinator selected the Air for its own request. Job
+`ca8bb9358d454a418d428efa7660feb7` passed with 858 verified cases, zero
+failures and five expected live skips. Both clients and xcresult agreed.
+Total 75.559 s from this second request, including 0.134 s queue, 2.471 s
+setup, 63.722 s execution and 1.792 s verification. Grades A/A. One Air
+sample during execution reached pressure 2 with no measured swap out.
+The next sample showed pressure 1 and the slot free. Review pressure
+under normal work separately. This local placement establishes neither
+an Air-to-Mini speedup nor a working-week baseline. Keep this qualification
+outside the trial. No changes to KeyPath’s dispatcher or CI.
 
 #### Phase 6 — Cover everyday development work
 
