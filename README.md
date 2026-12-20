@@ -24,6 +24,10 @@
 your NAS and the AI sessions running on them — from the menu bar. Little Herd
 watches; choosing the machine is still yours.
 
+The optional [headless observation CLI](scripts/observation/README.md) can
+compare three development machines and explain where a build might fit. It
+runs separately from the Mac app and never launches a build.
+
 It is a compact, native macOS system monitor for a configurable group of Macs,
 Linux computers, GPU workstations, and mounted network storage. A new install
 begins with the current Mac and can discover or manually add several machines

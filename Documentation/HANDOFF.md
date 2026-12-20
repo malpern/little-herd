@@ -2139,6 +2139,133 @@ it; the files survived only because the directory had not been reaped yet.
 
 ## Next
 
+### Development work placement
+
+The goal is a verified result sooner while the interactive Mac stays responsive.
+Keep the conversation with its owner. Place individual expensive commands first.
+For a long edit/build loop on local changes, choose the destination before editing.
+The CLI and policy live in Little Herd and must keep working without a window,
+a model subscription or a running provider session.
+
+#### Phase 1 — Observe
+
+**Implemented in the pilot.** The Little Herd maintainer owns the
+[headless CLI and operating instructions](../scripts/observation/README.md).
+The Mini collects aggregate machine readings, derives a hypothetical destination
+per job class and mirrors the evidence to the two peers. Only this collector
+writes the fleet history on the Mini. Each peer has a local copy of the
+readings it received. No agent hook, build wrapper or runner changes are
+required. The collector can be stopped without interrupting a build.
+
+December 20, 2026 verification covered a real scheduled collection, fresh local
+reads on all three machines, isolated tests on both platforms, a missing Rust
+version, and two different iOS runtime sets. Equal Xcode and SDK versions did
+not imply equal simulators. Standardize a shared simulator **build** for the
+tests intended to move. Keep other runtimes for coverage. Compare Rust inside
+each job and prefer a project pin over a global default. Linux needs the tools
+for approved portable checks only. Its CPU architecture and native artifacts
+remain distinct. Treat tool compatibility as a per-job property.
+
+**Observation review.** Collect a representative work week including a CI
+peak and a lab session. Count fresh samples, long gaps, pressure with spare
+slots, low idle, swap activity, simulator overlap and how often each candidate
+was suggested. Inspect any peaks on both Macs. These are samples of conditions,
+not counts of work completed. A brief job can fall between samples. Compare the
+same window with local wrapper reports and the project evaluator. Do not join on
+timestamps alone to claim duplicate work or causation. Keep machine names, private
+inventories and histories out of the repository.
+
+**Exit gate.** Confirm the reports agree when the peers are connected, stale
+readings cannot select a machine, and probe cost and missed samples are acceptable
+during busy periods. Agree on disk, interactive, CI and VM reserves with the
+project and lab owners before allowing any remote starts. If collection is costly,
+stop the LaunchAgent and retain the evidence. No automatic phase transition.
+
+#### Phase 2 — Allocate one project at a time
+
+**Owners.** Little Herd owns admission and evidence. The KeyPath maintainer owns
+the existing verifier, test semantics and independent evaluator. Coordinate any
+shared entry point with that maintainer first.
+
+1. Add an opt-in request ID and timing events at the actual verification entry
+   point. Record lane, resource class, normalized environment identity, queue,
+   preparation, transfer, execution, verification, result and retry linkage.
+   Keep commands, prompts and output local. Shadow requests before enabling
+   dispatch. Compare predictions with the chosen host's outcome. Use controlled
+   matched trials to measure alternatives. No speculative duplicate builds.
+2. Implement a reviewed allowlist outside the submitted revision. Bind project,
+   canonical origin, trusted ref, exact pushed SHA, submodule gitlinks and origins,
+   dependency locks, job and allowed arguments, OS, architecture, compiler,
+   SDK/runtime build, signing and desktop requirements, cache key, disk budget,
+   verifier and result hash. Return ready, safely preparable, blocked or unknown
+   with evidence age, remedy and setup estimate. No arbitrary remote shell.
+3. Give each physical machine one transactional admission writer. Include both
+   Mini accounts in one capacity budget. Reserve for unregistered CI and VM work
+   until those producers participate. Make observations from the other account
+   advisory. Use expiring leases with owner, heartbeat, generation and durable
+   start/result acknowledgements. Reconcile expired or interrupted starts by
+   request ID before freeing capacity. Retain build-slot inside the worker.
+4. Run one Linux portable lane and one unsigned Mac lane serially at first. Fetch
+   only the approved revision and pins into unique worktrees. Confirm identities
+   before and after execution. Leave uncommitted edits local. Never force-push,
+   copy credentials, modify a shared checkout or change the selected Xcode.
+   Require approval for trust, licenses, installs and signing. Recheck pressure
+   before launching. Preserve failed results. Retry infrastructure only after
+   confirming the earlier attempt cannot still be running.
+5. Test simultaneous admission, busy CI, low disk, pressure despite free slots,
+   missing checkouts, stale submodules, mismatched SDKs, offline hosts, cache
+   mismatch, lease expiry and dropped SSH before and after acknowledgement.
+   Exercise an exact pushed revision on every eligible host and a safe refusal.
+   Keep the lab and physical hardware under their existing admission systems.
+
+**Exit gate.** Publish sample sizes, median and p95 request-to-first-verified
+and commit-to-first-verified, queue and setup time, failures, retries, stale
+readings, pressure minutes per interactive hour and CI/lab performance. Preserve
+per-attempt project resource and worst-issue grades. Never grade a dry run as a
+successful verification. Roll back by closing remote admission, reconciling
+outstanding IDs and using the existing local workflow.
+
+#### Phase 3 — Generalize and tune
+
+**Owners.** Little Herd maintains the common policy. Each project owns its
+manifest and artifact verifier. Add Little Herd's unsigned Mac tests as a
+second project, then a simulator lane with exclusive device sets and runtime
+checks. Keep signing and physical device tests on explicitly authorized hosts.
+
+Rank eligible destinations by expected queue, setup, transfer, build, test,
+verification and return time. Include waiting locally. Learn from comparable
+lanes and cache states. Use prediction uncertainty to avoid needless movement,
+a recovery window to prevent oscillation, and queue aging for fairness.
+Warm versioned caches off peak under disk budgets. Share an in-flight result
+only for equivalent trusted inputs, environments, isolation, permissions and
+outputs. Record evidence for every avoided duplicate.
+
+**Exit gate.** Repeat the phase 2 measurements for both projects. Require a
+better tail or lower interactive pressure without a material CI or lab regression.
+Disable any problematic adapter independently. Keep a local override and never
+retry a genuine failure on a faster host to obtain a pass.
+
+#### Phase 4 — Integrate with people and agents
+
+**Owners.** Little Herd owns status, explanations and approved remedies.
+Provider adapters own session discovery and handoff. Show who is competing for
+capacity, why a job waits, expected finish, evidence age and safe fixes. Use
+cached hints in opt-in Codex and Claude hooks. No network fan-out in a tool hook.
+Expose the same CLI to terminal and CI users. Add an MCP adapter only if it
+improves discovery. Notifications can recommend placement but cannot allocate.
+
+Evaluate native Codex handoff with a clean test project and matching saved
+destinations. For Claude, verify cross-machine messaging and explicit successor
+acknowledgement. Keep moves user-confirmed at idle boundaries. Never silently
+interrupt a turn, copy a transcript or create two writers. Preserve the existing
+manual path until the replacement passes round-trip and failure tests.
+
+**Exit gate.** Verify from both providers, the desktop and a headless shell.
+Demonstrate recovery after a disconnected handoff and independent rollback of
+each hook. Widen defaults only after reviewing the measured outcome with the
+operator. Disable hooks and return to CLI-only use if integration is noisy.
+
+
 **Release verification.** Run a throwaway transfer with each provider on
 the current macOS release. Keep macOS 15 in the compatibility checks.
 

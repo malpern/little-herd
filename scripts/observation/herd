@@ -1,0 +1,749 @@
+#!/usr/bin/python3 -B
+"""Little Herd observation CLI. No reservation, dispatch or session control."""
+
+import argparse
+import concurrent.futures
+import ctypes
+import datetime
+import fcntl
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+VERSION = 1
+ROLES = ("air", "mini", "linux")
+LANES = ("focused", "full", "portable", "simulator")
+TTL = 90
+TOOLS_TTL = 7 * 86400
+ROOT = Path.home() / ".local/state/little-herd-observe"
+CONFIG = Path.home() / ".config/little-herd-observe/config.json"
+FAMILIES = ("compilers", "simulators", "agents", "runners", "guests")
+FIELDS = set(
+    (
+        "at cores ramMiB freeGiB load pressure slots busy total idle swap "
+        "idlePct swapMiB netSlotIncrease"
+    ).split()
+) | set(FAMILIES)
+ERRORS = ("timeout", "unreachable", "invalid", "probe failed", "warming up")
+
+
+def run(*args):
+    return subprocess.check_output(
+        args, text=True, timeout=3, stderr=subprocess.DEVNULL
+    ).strip()
+
+
+def cpu_mac():
+    # HOST_CPU_LOAD_INFO returns cumulative user, system, idle and nice ticks.
+    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    ticks = (ctypes.c_uint32 * 4)()
+    size = ctypes.c_uint32(4)
+    if (
+        lib.host_statistics(lib.mach_host_self(), 3, ticks, ctypes.byref(size))
+        or size.value != 4
+    ):
+        raise ValueError("missing CPU times")
+    return sum(ticks), ticks[2]
+
+
+def slots(home, cores, override=None):
+    config = home / ".config/build-slot/slots"
+    count = int(
+        override or (config.read_text() if config.exists() else max(1, cores // 3))
+    )
+    base = home / ".local/state/build-slot"
+    busy = 0
+    for i in range(1, count + 1):
+        try:
+            with (base / ("slot-%d" % i)).open("rb") as stream:
+                # Only an existing lock file. Never read its command label.
+                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            continue
+        except BlockingIOError:
+            busy += 1
+    return count, busy
+
+
+def family(name):
+    if name in ("swift-frontend", "swiftc", "clang", "rustc", "xcodebuild"):
+        return "compilers"
+    if name in ("simulator", "simulatortrampoline", "simulatortrampol", "launchd_sim"):
+        return "simulators"
+    if name in ("claude", "codex", "claude-code", "chatgpt"):
+        return "agents"
+    if name == "runner.worker":
+        return "runners"
+    if name in (
+        "com.apple.virtualization.virtualmachine",
+        "prl_vm_app",
+        "qemu-system-x86_64",
+    ):
+        return "guests"
+
+
+def families(names):
+    counts = dict.fromkeys(FAMILIES, 0)
+    cpu = dict.fromkeys(FAMILIES, 0.0)
+    for entry in names.splitlines():
+        parts = entry.split(None, 1)
+        if len(parts) != 2:
+            continue
+        category = family(os.path.basename(parts[1]).lower())
+        if category:
+            counts[category] += 1
+            cpu[category] += float(parts[0].replace(",", "."))
+    counts["familyCpu"] = {k: round(v, 1) for k, v in cpu.items()}
+    return counts
+
+
+def sample(role):
+    home = Path.home()
+    cores = os.cpu_count() or 1
+    data = dict(
+        at=int(time.time()),
+        cores=cores,
+        freeGiB=shutil.disk_usage(home).free >> 30,
+        load=round(os.getloadavg()[0] / cores, 3),
+        idlePct=None,
+        swapMiB=None,
+        slots=None,
+        busy=None,
+        netSlotIncrease=None,
+    )
+    if sys.platform == "darwin" and role != "linux":
+        data["total"], data["idle"] = cpu_mac()
+        data["pressure"] = int(
+            run("/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level")
+        )
+        data["ramMiB"] = int(run("/usr/sbin/sysctl", "-n", "hw.memsize")) >> 20
+        vm = run("/usr/bin/vm_stat")
+        data["swap"] = int(re.search(r"Swapouts:\s+(\d+)", vm)[1]) * os.sysconf(
+            "SC_PAGE_SIZE"
+        )
+        data["slots"], data["busy"] = slots(home, cores, os.getenv("BUILD_SLOTS"))
+    elif sys.platform.startswith("linux") and role == "linux":
+        ticks = list(
+            map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:9])
+        )
+        data["total"], data["idle"] = sum(ticks), ticks[3]
+        data["swap"] = int(
+            re.search(r"pswpout (\d+)", Path("/proc/vmstat").read_text())[1]
+        ) * os.sysconf("SC_PAGE_SIZE")
+        mem = dict(
+            re.findall(
+                r"^(MemTotal|MemAvailable):\s+(\d+)",
+                Path("/proc/meminfo").read_text(),
+                re.M,
+            )
+        )
+        data["ramMiB"] = int(mem["MemTotal"]) >> 10
+        psi = float(
+            re.search(
+                r"some avg10=([\d.]+)", Path("/proc/pressure/memory").read_text()
+            )[1]
+        )
+        data["pressure"] = (
+            2 if psi >= 5 or int(mem["MemAvailable"]) * 5 < int(mem["MemTotal"]) else 1
+        )
+    else:
+        raise ValueError("wrong platform")
+    data.update(families(run("/bin/ps", "-A", "-o", "pcpu=,comm=")))
+    try:
+        data["tools"] = check_tools(json.loads((ROOT / "tools.json").read_text()))
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return data
+
+
+def check_tools(tools):
+    if not isinstance(tools, dict) or set(tools) != {
+        "at",
+        "xcode",
+        "sdk",
+        "swift",
+        "rust",
+        "runtimes",
+        "wrapper",
+    }:
+        raise ValueError("unexpected tool data")
+    if type(tools["at"]) is not int or type(tools["wrapper"]) is not bool:
+        raise ValueError("invalid inventory metadata")
+    for name in ("sdk", "swift", "rust", "xcode"):
+        pattern = (
+            r"[0-9]{1,3}[A-Z][0-9]{1,6}[a-z]?"
+            if name == "xcode"
+            else r"[0-9]{1,4}(?:[.][0-9]{1,4}){1,3}"
+        )
+        if tools[name] is not None and not re.fullmatch(pattern, tools[name]):
+            raise ValueError("invalid version")
+    if not isinstance(tools["runtimes"], list) or len(tools["runtimes"]) > 100:
+        raise ValueError("invalid runtimes")
+    for rt in tools["runtimes"]:
+        if not re.fullmatch(
+            r"(iOS|tvOS|watchOS|visionOS)-[0-9.]{2,12}@[0-9]{1,3}[A-Z][0-9]{1,6}[a-z]?",
+            rt,
+        ):
+            raise ValueError("invalid runtime")
+    return tools
+
+
+def validate(row):
+    if set(row) == {"error"} and row["error"] in ERRORS:
+        return row
+    if "tools" in row:
+        check_tools(row["tools"])
+    if "familyCpu" in row:
+        values = row["familyCpu"]
+        if (
+            not isinstance(values, dict)
+            or set(values) != set(FAMILIES)
+            or any(
+                type(v) not in (int, float) or not math.isfinite(v) or v < 0
+                for v in values.values()
+            )
+        ):
+            raise ValueError("invalid CPU data")
+    if set(row) - {"tools", "familyCpu"} != FIELDS:
+        raise ValueError("invalid fields")
+    if (row["slots"] is None) != (row["busy"] is None):
+        raise ValueError("inconsistent slots")
+    for key, value in row.items():
+        if key in ("tools", "familyCpu"):
+            continue
+        if value is None and key in (
+            "slots",
+            "busy",
+            "idlePct",
+            "swapMiB",
+            "netSlotIncrease",
+        ):
+            continue
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise ValueError("invalid reading")
+    if row["idlePct"] is not None and row["idlePct"] > 100:
+        raise ValueError("invalid idle percentage")
+    return row
+
+
+def interval(row, old):
+    if "error" in row or "total" not in old:
+        return row
+    elapsed = row["at"] - old["at"]
+    total = row["total"] - old["total"]
+    idle = row["idle"] - old["idle"]
+    swapped = row["swap"] - old["swap"]
+    if 5 <= elapsed <= TTL and 0 <= idle <= total and total > 0 and swapped >= 0:
+        row = dict(
+            row,
+            idlePct=round(100 * idle / total, 1),
+            swapMiB=round(swapped / 1048576, 2),
+        )
+        if row["busy"] is not None and old["busy"] is not None:
+            row["netSlotIncrease"] = max(0, row["busy"] - old["busy"])
+    return row
+
+
+def exclusions(role, row, lane, now, needs=None):
+    if (role == "linux") != (lane == "portable"):
+        return ["outside lane"]
+    if "error" in row:
+        return [row["error"]]
+    if not 0 <= now - row["at"] <= TTL:
+        return ["stale or clock skew"]
+    reasons = []
+    if row["pressure"] != 1:
+        reasons.append("memory pressure")
+    if row["load"] >= 1.5:
+        reasons.append("high normalized load")
+    if row["idlePct"] is None or row["swapMiB"] is None:
+        reasons.append("need two recent samples")
+    else:
+        if row["idlePct"] < 15:
+            reasons.append("low CPU idle")
+        if row["swapMiB"] >= 128:
+            reasons.append("recent swap outs")
+    if row["freeGiB"] < (20 if role == "linux" else 50):
+        reasons.append("disk reserve")
+    if role != "linux" and (
+        not row["slots"] or row["busy"] is None or row["busy"] >= row["slots"]
+    ):
+        reasons.append("no confirmed free slot")
+    if role == "mini" and row["runners"] >= 2:
+        reasons.append("two or more CI workers")
+    if role == "mini" and row["guests"] and row["runners"]:
+        reasons.append("VM and CI overlap")
+    if lane == "simulator" and row["simulators"]:
+        reasons.append("simulator processes present")
+    tools = row.get("tools")
+    if "tools" in row and not 0 <= now - tools["at"] <= TOOLS_TTL:
+        reasons.append("tool inventory expired")
+    elif tools:
+        if role != "linux" and not all(tools[k] for k in ("wrapper", "xcode", "swift")):
+            reasons.append("Mac build tools incomplete")
+        if role == "linux" and not tools["rust"]:
+            reasons.append("portable Rust toolchain missing")
+        for k, v in (needs or {}).items():
+            if k == "runtime":
+                if not any(
+                    rt == v or rt.split("@")[0] == v for rt in tools["runtimes"]
+                ):
+                    reasons.append("missing " + v)
+            elif tools[k] != v:
+                reasons.append("requires " + k + " " + v)
+    else:
+        reasons.append("tool inventory unknown")
+    if lane == "simulator" and not (needs or {}).get("runtime"):
+        reasons.append("specify --runtime")
+    return reasons
+
+
+def plan(rows, lane, now, needs=None):
+    order = ("air", "mini", "linux") if lane == "focused" else ("mini", "air", "linux")
+    reasons = {r: exclusions(r, rows[r], lane, now, needs) for r in order}
+    pick = next((r for r in order if not reasons[r]), "wait")
+    return dict(inspectNext=pick, reasons=reasons)
+
+
+def snapshot(rows, now, needs=None):
+    return dict(
+        version=VERSION,
+        at=now,
+        mode="observe",
+        hosts=rows,
+        plans={lane: plan(rows, lane, now, needs) for lane in LANES},
+    )
+
+
+def decode(raw):
+    obj = json.loads(raw)
+    if (
+        obj["version"] != VERSION
+        or set(obj["hosts"]) != set(ROLES)
+        or type(obj["at"]) is not int
+    ):
+        raise ValueError("incompatible snapshot")
+    return snapshot({r: validate(obj["hosts"][r]) for r in ROLES}, obj["at"])
+
+
+def save(root, obj, name="latest.json"):
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.NamedTemporaryFile(dir=root, mode="w", delete=False) as f:
+        json.dump(obj, f, allow_nan=False)
+    os.replace(f.name, root / name)
+
+
+def history(root, obj):
+    with sqlite3.connect(root / "history.sqlite") as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS observations(at INTEGER PRIMARY KEY, body TEXT)"
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO observations VALUES (?,?)",
+            (obj["at"], json.dumps(obj)),
+        )
+        db.execute("DELETE FROM observations WHERE at < ?", (obj["at"] - 7 * 86400,))
+    db.close()
+
+
+def historical(raw):
+    record = decode(raw)
+    original = json.loads(raw)
+    # Preserve decisions from the policy in effect at capture.
+    for lane in LANES:
+        pick = original["plans"][lane]["inspectNext"]
+        if pick not in (*ROLES, "wait"):
+            raise ValueError("invalid historical decision")
+        record["plans"][lane]["inspectNext"] = pick
+    return record
+
+
+def report(root, now):
+    with sqlite3.connect(
+        (root / "history.sqlite").as_uri() + "?mode=ro", uri=True
+    ) as db:
+        records = [
+            historical(x[0])
+            for x in db.execute(
+                "SELECT body FROM observations WHERE at >= ? ORDER BY at",
+                (now - 86400,),
+            )
+        ]
+    db.close()
+    result = dict(
+        samples=len(records),
+        first=records[0]["at"] if records else None,
+        last=records[-1]["at"] if records else None,
+        hosts={},
+        recommendations={},
+    )
+    for role in ROLES:
+        readings = [
+            x["hosts"][role]
+            for x in records
+            if "at" in x["hosts"][role] and 0 <= x["at"] - x["hosts"][role]["at"] <= TTL
+        ]
+        result["hosts"][role] = dict(
+            missing=len(records) - len(readings),
+            observedSlotIncreases=sum(r["netSlotIncrease"] or 0 for r in readings),
+            increasesUnderPressure=sum(
+                r["netSlotIncrease"] or 0 for r in readings if r["pressure"] != 1
+            ),
+            busyWithFreeSlots=sum(
+                r["idlePct"] is not None
+                and r["idlePct"] < 15
+                and r["busy"] is not None
+                and r["busy"] < r["slots"]
+                for r in readings
+            ),
+            pressure=sum(r["pressure"] != 1 for r in readings),
+            pressureWithFreeSlots=sum(
+                r["pressure"] != 1 and r["busy"] is not None and r["busy"] < r["slots"]
+                for r in readings
+            ),
+            compilerSamples=sum(bool(r["compilers"]) for r in readings),
+            peakFamilyCpu={
+                k: max(
+                    (r["familyCpu"][k] for r in readings if "familyCpu" in r),
+                    default=None,
+                )
+                for k in FAMILIES
+            },
+            simulatorSamples=sum(bool(r["simulators"]) for r in readings),
+            runnerSamples=sum(bool(r["runners"]) for r in readings),
+            guestSamples=sum(bool(r["guests"]) for r in readings),
+        )
+    for lane in LANES:
+        result["recommendations"][lane] = {
+            r: sum(x["plans"][lane]["inspectNext"] == r for x in records)
+            for r in (*ROLES, "wait")
+        }
+    result["longestGapSeconds"] = max(
+        [b["at"] - a["at"] for a, b in zip(records, records[1:])]
+        + ([now - records[-1]["at"]] if records else [None])
+    )
+    return result
+
+
+def remote(alias, command, payload=""):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", alias):
+        raise ValueError("expected SSH alias")
+    return subprocess.check_output(
+        [
+            "/usr/bin/ssh",
+            "-T",
+            "-oBatchMode=yes",
+            "-oConnectTimeout=3",
+            "-oStrictHostKeyChecking=yes",
+            "-oControlPath=none",
+            "-oForwardAgent=no",
+            "-oClearAllForwardings=yes",
+            alias,
+            "~/.local/bin/herd " + command,
+        ],
+        text=True,
+        input=payload,
+        timeout=40 if command == "refresh" else 6,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def observe(role, aliases, local=sample, request=remote):
+    try:
+        if role == "mini":
+            return validate(local(role))
+        response = json.loads(request(aliases[role], "sample"))
+        if response["role"] != role or response["version"] != VERSION:
+            raise ValueError("unexpected host")
+        return validate(response["reading"])
+    except subprocess.TimeoutExpired:
+        return {"error": "timeout"}
+    except subprocess.CalledProcessError:
+        return {"error": "unreachable" if role != "mini" else "probe failed"}
+    except (
+        OSError,
+        KeyError,
+        ValueError,
+        TypeError,
+        IndexError,
+        OverflowError,
+        AttributeError,
+    ):
+        return {"error": "invalid"}
+
+
+def refresh_due(row, now, attempted):
+    age = now - row.get("tools", {}).get("at", 0)
+    return (
+        row.get("pressure") == 1
+        and row["load"] < 1.5
+        and (age >= 86400 or age < 0)
+        and now - attempted >= 3600
+    )
+
+
+def refresh_local():
+    subprocess.run(
+        [str(Path(__file__).resolve()), "refresh"],
+        timeout=40,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+
+
+def collect(root, aliases):
+    try:
+        old = decode((root / "latest.json").read_text())["hosts"]
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        old = {}
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        probes = {r: pool.submit(observe, r, aliases) for r in ROLES}
+        rows = {r: interval(p.result(), old.get(r, {})) for r, p in probes.items()}
+        obj = snapshot(rows, int(time.time()))
+        save(root, obj)
+        history(root, obj)
+        copies = [
+            pool.submit(remote, aliases[r], "receive", json.dumps(obj))
+            for r in ("air", "linux")
+            if "error" not in rows[r]
+        ]
+        # Deliver current data before doing any slow tool discovery.
+        refreshes = []
+        for r in ROLES:
+            stamp = root / ("attempt-" + r)
+            last = stamp.stat().st_mtime if stamp.exists() else 0
+            if refresh_due(rows[r], obj["at"], last):
+                stamp.touch()
+                refreshes.append(
+                    pool.submit(refresh_local)
+                    if r == "mini"
+                    else pool.submit(remote, aliases[r], "refresh")
+                )
+        for task in refreshes:
+            task.result()
+        for copy in copies:
+            if copy.exception():
+                raise RuntimeError("snapshot mirror failed")
+    return obj
+
+
+def capabilities(info):
+    def version(name, pattern):
+        value = info["tools"][name]["version"] or []
+        match = re.search(pattern, " ".join(value))
+        return match[1] if match else None
+
+    runtime = []
+    sdk = None
+    if sys.platform == "darwin":
+        sdk = run("/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-version")
+        raw = subprocess.check_output(
+            ["/usr/bin/xcrun", "simctl", "list", "runtimes", "-j"],
+            timeout=15,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        for item in json.loads(raw)["runtimes"]:
+            family = item["name"].split()[0]
+            if family in ("iOS", "tvOS", "watchOS", "visionOS") and item.get(
+                "isAvailable"
+            ):
+                runtime.append(f"{family}-{item['version']}@{item['buildversion']}")
+    return check_tools(
+        dict(
+            at=info["at"],
+            sdk=sdk,
+            runtimes=sorted(runtime),
+            xcode=version("xcodebuild", r"Build version ([A-Za-z0-9]+)"),
+            swift=version("swift", r"Swift version ([0-9.]+)"),
+            rust=version("rustc", r"rustc ([0-9.]+)"),
+            wrapper=bool(info["tools"]["build-slot"]["path"]),
+        )
+    )
+
+
+def inventory():
+    tools = {}
+    for name, flag in [
+        ("git", "--version"),
+        ("cargo", "--version"),
+        ("rustc", "--version"),
+        ("swift", "--version"),
+        ("xcodebuild", "-version"),
+        ("build-slot", None),
+    ]:
+        path = shutil.which(name)
+        tools[name] = dict(path=path, version=None)
+        if path and flag:
+            try:
+                tools[name]["version"] = run(path, flag).splitlines()[:2]
+            except (OSError, subprocess.SubprocessError):
+                tools[name]["version"] = ["unknown"]
+    return dict(
+        os=platform.system(), arch=platform.machine(), tools=tools, at=int(time.time())
+    )
+
+
+def show(obj, lane):
+    print(
+        "Little Herd • observation only • "
+        + datetime.datetime.fromtimestamp(obj["at"]).astimezone().isoformat()
+    )
+    if not lane:
+        for role, row in obj["hosts"].items():
+            if "error" in row:
+                print("%-6s  %s" % (role, row["error"]))
+                continue
+            age = obj["at"] - row["at"]
+            if not 0 <= age <= TTL:
+                print("%-6s  stale or clock skew (%ds)" % (role, age))
+                continue
+            slot = "n/a" if row["busy"] is None else "{busy}/{slots}".format(**row)
+            print(
+                ("%-6s  %2ds  %s slots held  " % (role, age, slot))
+                + (
+                    "idle {idlePct}%  pressure {pressure}  load/core {load}  swap out {swapMiB} MiB  "
+                    "disk {freeGiB} GiB  CI {runners}  VM {guests}  sim {simulators}  "
+                    "compiler {compilers}  agent {agents}"
+                )
+                .format(**row)
+                .replace("None", "?")
+            )
+    for name, p in obj["plans"].items():
+        if lane and name != lane:
+            continue
+        why = [
+            "%s (%s)" % (r, ", ".join(v))
+            for r, v in p["reasons"].items()
+            if v and v != ["outside lane"]
+        ]
+        print("%-10s %-6s  %s" % (name, p["inspectNext"], "  ".join(why)))
+    print(
+        "Candidates only. Verify revision, tools, reserves and session before running anything."
+    )
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "action",
+        choices=(
+            "status",
+            "plan",
+            "report",
+            "inventory",
+            "refresh",
+            "tools",
+            "sample",
+            "collect",
+            "receive",
+        ),
+        nargs="?",
+        default="status",
+    )
+    p.add_argument("lane", choices=LANES, nargs="?")
+    p.add_argument("--json", action="store_true")
+    for key in ("rust", "swift", "xcode", "sdk", "runtime"):
+        p.add_argument("--" + key)
+    args = p.parse_args()
+    needs = {
+        k: getattr(args, k)
+        for k in ("rust", "swift", "xcode", "sdk", "runtime")
+        if getattr(args, k)
+    }
+    if needs and args.action != "plan":
+        p.error("use version constraints with plan")
+    if "runtime" in needs and args.lane != "simulator":
+        p.error("use plan simulator --runtime iOS-27.3")
+    if any(not re.fullmatch(r"[a-zA-Z0-9.@-]{1,40}", v) for v in needs.values()):
+        p.error("invalid version")
+    if args.action in ("inventory", "refresh"):
+        os.environ["RUSTUP_AUTO_INSTALL"] = "0"
+        os.environ["PATH"] = (
+            str(Path.home() / ".local/bin")
+            + ":"
+            + str(Path.home() / ".cargo/bin")
+            + ":/opt/homebrew/bin:"
+            + os.environ["PATH"]
+        )
+    os.umask(0o077)
+    if args.action == "refresh":
+        os.chdir(Path.home())
+        tools = capabilities(inventory())
+        save(ROOT, tools, "tools.json")
+        print(json.dumps(tools, indent=2))
+        return
+    if args.action == "inventory":
+        os.chdir(Path.home())
+        print(json.dumps(inventory(), indent=2))
+        return
+    config = json.loads(CONFIG.read_text())
+    role = config["role"]
+    if role not in ROLES:
+        p.error("invalid machine role")
+    if args.action == "sample":
+        print(
+            json.dumps(dict(version=VERSION, role=role, reading=validate(sample(role))))
+        )
+        return
+    if args.action == "receive":
+        if role == "mini":
+            p.error("collector cannot receive mirrors")
+        obj = decode(sys.stdin.read(16384))
+        if not 0 <= int(time.time()) - obj["at"] <= TTL:
+            p.error("expired mirror or clock skew")
+        save(ROOT, obj)
+        history(ROOT, obj)
+        return
+    if args.action == "report":
+        print(json.dumps(report(ROOT, int(time.time())), indent=2))
+        return
+    if args.action == "collect":
+        if role != "mini":
+            p.error("only the designated Mini collects")
+        ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with (ROOT / "collect.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            collect(ROOT, config["aliases"])
+        return
+    obj = decode((ROOT / "latest.json").read_text())
+    now = int(time.time())
+    if args.action == "tools":
+        print(
+            json.dumps({k: v.get("tools") for k, v in obj["hosts"].items()}, indent=2)
+        )
+        return
+    current = snapshot(obj["hosts"], now, needs)
+    current["collectedAt"] = obj["at"]
+    if needs:
+        current["requirements"] = needs
+    if args.json:
+        if args.lane:
+            current["plans"] = {args.lane: current["plans"][args.lane]}
+        print(json.dumps(current, indent=2))
+    else:
+        show(current, args.lane)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        sqlite3.Error,
+        RuntimeError,
+        subprocess.SubprocessError,
+    ) as exc:
+        sys.exit("herd: observation unavailable (%s)" % type(exc).__name__)

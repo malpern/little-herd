@@ -1,0 +1,76 @@
+#!/usr/bin/python3
+"""Install from scripts/observation or a staging directory. No root access."""
+
+from pathlib import Path
+import argparse
+import json
+import os
+import plistlib
+import re
+import subprocess
+import tempfile
+
+p = argparse.ArgumentParser()
+p.add_argument("role", choices=["mini", "air", "linux"])
+p.add_argument("--air")
+p.add_argument("--linux")
+a = p.parse_args()
+home = Path.home()
+cli = home / ".local/bin/herd"
+cfg = home / ".config/little-herd-observe/config.json"
+label = "com.littleherd.observation"
+agent = home / ("Library/LaunchAgents/" + label + ".plist")
+config = dict(role=a.role)
+if a.role == "mini":
+    if not all(
+        re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9.-]*", x or "") for x in (a.air, a.linux)
+    ):
+        p.error("provide --air and --linux SSH aliases")
+    config["aliases"] = dict(air=a.air, linux=a.linux)
+if cfg.exists() and json.loads(cfg.read_text()) != config:
+    p.error("different existing configuration")
+if cli.is_symlink() or (
+    cli.exists()
+    and (
+        not cfg.exists()
+        or b"Little Herd observation CLI." not in cli.read_bytes()[:160]
+    )
+):
+    p.error("refusing to replace another herd command")
+if a.role == "mini" and agent.exists() and not cfg.exists():
+    p.error("existing LaunchAgent")
+os.umask(0o077)
+
+
+def install(file, data, mode):
+    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as f:
+        f.write(data)
+        os.fchmod(f.fileno(), mode)
+    os.replace(f.name, file)
+
+
+install(cfg, json.dumps(config).encode(), 0o600)
+install(cli, Path(__file__).with_name("herd").read_bytes(), 0o700)
+subprocess.run([str(cli), "sample"], check=True)
+if a.role == "mini":
+    plist = plistlib.dumps(
+        dict(
+            Label=label,
+            ProgramArguments=[str(cli), "collect"],
+            RunAtLoad=True,
+            StartInterval=30,
+            ProcessType="Background",
+            EnvironmentVariables=dict(
+                HOME=str(home), PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+            ),
+        )
+    )
+    if agent.exists() and agent.read_bytes() != plist:
+        p.error("existing LaunchAgent differs, review before replacement")
+    install(agent, plist, 0o600)
+    domain = "gui/%d" % os.getuid()
+    if subprocess.run(
+        ["launchctl", "print", domain + "/" + label], capture_output=True
+    ).returncode:
+        subprocess.run(["launchctl", "bootstrap", domain, str(agent)], check=True)
