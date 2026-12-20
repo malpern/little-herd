@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -IB
 """Little Herd Mac handoffs. Only foreground sessions started here can move."""
 import argparse
+import contextlib
+import sqlite3
 import json
 import os
 from pathlib import Path
@@ -243,32 +245,177 @@ def hook_path(provider):
     )
 
 
-def hint(payload, now):
-    # Never persist input, inspect the prompt or run a probe in a provider hook.
+WEEK = 7 * 86400
+CHOICES = ("followed", "declined", "bypassed")
+
+
+def suggestions(payload, profiles, rows, now, plan):
+    # Only use the event and directory. Never save the input or inspect prompt text.
     if payload.get("hook_event_name") != "UserPromptSubmit":
-        return {}
+        return []
     cwd = Path(payload.get("cwd", ""))
     if not cwd.is_absolute():
-        return {}
-    for key, spec in H["profiles"]().items():
+        return []
+    picks = []
+    for key, spec in profiles.items():
         root = Path(spec["root"]).expanduser()
-        if (
+        if not (
             cwd == root
             or root in cwd.parents
             or root.with_name(root.name + "-worktrees") in cwd.parents
         ):
-            rows = H["decode"]((H["ROOT"] / "latest.json").read_text())["hosts"]
-            lane = "full" if "full" in spec["lanes"] else "focused"
-            pick = H["plan"](rows, lane, now, {}, dict(spec, id=key))["inspectNext"]
-            if pick == "wait":
-                return {}
-            return dict(
-                hookSpecificOutput=dict(
-                    hookEventName="UserPromptSubmit",
-                    additionalContext=f"Little Herd suggests {pick} for {key} {lane} checks. Advisory only. Verify with herd plan {lane} --project {key} before building. Keep build-slot and project permissions.",
-                )
+            continue
+        lane = next(
+            k
+            for k in ("full", "focused", "simulator", "portable")
+            if k in spec["lanes"]
+        )
+        needs = (
+            {"runtime": spec["runtime"]}
+            if lane == "simulator" and spec.get("runtime")
+            else {}
+        )
+        pick = plan(rows, lane, now, needs, dict(spec, id=key))["inspectNext"]
+        picks.append((key, lane, pick))
+    return picks
+
+
+@contextlib.contextmanager
+def ledger(root, now):
+    root.mkdir(mode=0o700, exist_ok=True, parents=True)
+    with contextlib.closing(
+        sqlite3.connect(root / "suggestions.sqlite", timeout=0.15)
+    ) as db, db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS hints(id TEXT PRIMARY KEY, at INTEGER, provider TEXT, project TEXT, lane TEXT, target TEXT, choice TEXT)"
+        )
+        db.execute("DELETE FROM hints WHERE at < ?", (now - 2 * WEEK,))
+        yield db
+
+
+def record_hint(root, provider, project, lane, target, now):
+    token = uuid.uuid4().hex[:16]
+    with ledger(root, now) as db:
+        db.execute(
+            "INSERT INTO hints VALUES(?,?,?,?,?,?,'unknown')",
+            (token, now, provider, project, lane, target),
+        )
+    return token
+
+
+def decide(root, token, choice, now):
+    require(choice in CHOICES, "Invalid response")
+    with ledger(root, now) as db:
+        count = db.execute(
+            "UPDATE hints SET choice=? WHERE id=? AND choice='unknown' AND at BETWEEN ? AND ?",
+            (choice, token, now - WEEK, now),
+        ).rowcount
+        require(
+            count == 1, "Suggestion expired, missing or already answered on this Mac."
+        )
+    return dict(recorded=choice)
+
+
+def summary(root, now, jobs):
+    with ledger(root, now) as db:
+        db.row_factory = sqlite3.Row
+        hints = [
+            dict(row)
+            for row in db.execute(
+                "SELECT * FROM hints WHERE at BETWEEN ? AND ? ORDER BY at DESC, rowid DESC",
+                (now - WEEK, now),
             )
-    return {}
+        ]
+    actual = (
+        [
+            r
+            for r in jobs or []
+            if now - WEEK <= r.get("finished", 0) <= now
+            and not r.get("sharedWith")
+            and r["lane"] != "warm"
+        ]
+        if jobs
+        else []
+    )
+    passed = [r for r in actual if r["state"] == "passed"]
+    return dict(
+        decisions={
+            k: sum(r["choice"] == k for r in hints) for k in (*CHOICES, "unknown")
+        },
+        providers={k: sum(r["provider"] == k for r in hints) for k in PROVIDERS},
+        projects={
+            k: sum(r["project"] == k for r in hints)
+            for k in sorted({r["project"] for r in hints})
+        },
+        recent=hints[:10],
+        passed=len(passed) if jobs is not None else None,
+        failed=(
+            sum(r["state"] == "failed" for r in actual) if jobs is not None else None
+        ),
+        offloaded=(
+            sum(r["owner"] == "air" and r["host"] in ("mini", "linux") for r in passed)
+            if jobs is not None
+            else None
+        ),
+        reused=(
+            sum(
+                bool(r.get("sharedWith"))
+                and r.get("sharedState") == "passed"
+                and now - WEEK <= r.get("sharedResult", {}).get("finished", 0) <= now
+                for r in jobs
+            )
+            if jobs is not None
+            else None
+        ),
+        savedSeconds=None,
+    )
+
+
+def effectiveness(role, now):
+    try:
+        jobs = json.loads(
+            sp.check_output(
+                [str(HERE.with_name("herd-job")), "list"], timeout=12, stderr=sp.DEVNULL
+            )
+        )
+    except (OSError, ValueError, sp.SubprocessError):
+        jobs = None
+    data = summary(ROOT, now, jobs)
+    data.update(
+        role=role,
+        hooks={p: configure(hook_path(p), ROOT, p, "status") for p in PROVIDERS},
+    )
+    try:
+        report = H["report"](H["ROOT"], now)
+        air = report["hosts"]["air"]
+        data.update(
+            pressure=air["pressure"], samples=report["samples"] - air["missing"]
+        )
+    except (OSError, sqlite3.Error, ValueError, KeyError):
+        pass
+    return data
+
+
+def hint(payload, now, provider):
+    rows = H["decode"]((H["ROOT"] / "latest.json").read_text())["hosts"]
+    messages = []
+    for project, lane, target in suggestions(
+        payload, H["profiles"](), rows, now, H["plan"]
+    ):
+        msg = f"Little Herd suggests {target} for {project} {lane} checks. Before that work verify with herd plan {lane} --project {project}. Advisory only. Keep build-slot, project rules and approval gates."
+        try:
+            key = record_hint(ROOT, provider, project, lane, target, now)
+            msg += f" Only if you make that placement decision, record it once with herd decision {key} followed|declined|bypassed (choose one)."
+        except (OSError, sqlite3.Error):
+            pass
+        messages.append(msg)
+    if not messages:
+        return {}
+    return dict(
+        hookSpecificOutput=dict(
+            hookEventName="UserPromptSubmit", additionalContext=" ".join(messages)
+        )
+    )
 
 
 def status(role):
@@ -431,12 +578,22 @@ def main():
         require(os.environ.get("SSH_CONNECTION"), "Remote inbox only")
         return serve(ROOT, "air", json.load(sys.stdin), int(time.time()))
     p = argparse.ArgumentParser(prog="herd " + sys.argv[1], description=__doc__)
+    if sys.argv[1] == "effectiveness":
+        p.parse_args(sys.argv[2:])
+        return effectiveness(role, int(time.time()))
+    if sys.argv[1] == "decision":
+        p.add_argument("id")
+        p.add_argument("choice", choices=CHOICES)
+        a = p.parse_args(sys.argv[2:])
+        return decide(ROOT, a.id, a.choice, int(time.time()))
     if sys.argv[1] == "hook":
         p.add_argument("provider", choices=PROVIDERS)
         p.add_argument("action", choices=["status", "enable", "disable", "hint"])
         a = p.parse_args(sys.argv[2:])
         if a.action == "hint":
-            return hint(json.loads(sys.stdin.buffer.read(1048576)), int(time.time()))
+            return hint(
+                json.loads(sys.stdin.buffer.read(1048576)), int(time.time()), a.provider
+            )
         return dict(
             enabled=configure(hook_path(a.provider), ROOT, a.provider, a.action)
         )
