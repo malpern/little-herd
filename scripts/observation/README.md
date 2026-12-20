@@ -3,7 +3,7 @@
 This optional Python 3.9+ observer works independently of the Mac app.
 Work Placement reads its local JSON. Checks and `herd job` share one queue for Little Herd and KeyPath. The
 [implementation plan](../../Documentation/HANDOFF.md#development-work-placement)
-describes all four phases.
+covers the four pilot phases and the planned rollout through Phase 9.
 
 ## Read the herd
 

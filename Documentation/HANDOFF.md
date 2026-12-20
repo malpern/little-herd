@@ -2363,6 +2363,79 @@ notification clicks, newly enabled hooks in both providers, full desktop
 interaction, actual task continuity and macOS 15. Leave hints and notifications
 opt-in. Production app, CI account and Linux are unchanged.
 
+#### Phase 5 — Everyday agent adoption
+
+Planned. Roll out cached hints one provider and one Mac at a time. Verify
+Codex and Claude Code actually receive them. Coordinate shared guidance
+and command wrappers with project owners. Make the recommended route easy
+to accept, retain This Mac and test independent rollback. Show participation
+in Work and the CLI. Distinguish accepted, declined and observably bypassed
+recommendations from unknown activity. Never infer adoption from CPU samples.
+
+Collect a matched working week including CI and lab peaks. Report sample
+sizes, median and p95 time to verification, interactive Air pressure minutes
+per hour, offload rate, duplicate work avoided, preparation, failures and
+CI/lab impact. Show measured savings separately from estimates. Review
+with the operator before widening defaults.
+
+#### Phase 6 — Cover everyday development work
+
+Planned. Expand KeyPath and Little Herd to representative suites, Xcode
+builds, booted simulator tests and proven portable checks. Record each
+task’s required tools, operating system, data access and verification steps
+without hardcoding a destination. Keep signing and devices on authorized
+hosts and guests under vm-lab. Design and review scoped local-only snapshots
+for uncommitted work separately. Until approved, edits stay on the source.
+Require reproducible inputs and verify results against the project workflow.
+
+#### Phase 7 — Tune scheduling and protect interactive work
+
+Planned. Calibrate queue, preparation, cache, transfer and execution estimates
+against real outcomes. Investigate simulator spikes. Coordinate both Mini
+accounts with CI and lab owners, reserve headroom, enforce fairness and
+avoid oscillation. Show why waiting or staying local wins. Require matched
+evidence of benefit without a CI or lab regression before changing defaults.
+
+#### Phase 8 — Verify continuity and integrate the Mac release
+
+Planned. Recheck native provider support and test actual coding tasks in
+both directions, including missing context, interrupted pickup, notification
+navigation and rollback. Keep manual transfer available. Resolve open suite
+failures and verify supported macOS versions before shipping Work in the
+production monitor. Keep the headless CLI usable independently.
+
+#### Phase 9 — Consider hosted Codex and Claude Code sessions
+
+Long-term, after the local rollout. Little Herd owns eligibility and comparison.
+Provider adapters own submission, status, cancellation and result retrieval.
+Recheck [Codex cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environment)
+and [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web)
+at implementation time. Verify the actual account, workspace policy, repository
+scope, supported interfaces, network, tool versions, concurrency, remaining
+usage and spending limits for each provider. Never assume a spare machine
+or unlimited subscription capacity. Keep local workflows independent.
+
+1. Start with estimates from existing local metadata only. Send nothing.
+   Consider independent reviews, documentation, portable tests and parallel
+   fixes on approved pushed revisions. Keep private network dependencies,
+   local edits, signing, devices, Xcode and Apple simulator verification on
+   approved local hosts. A cloud patch still needs the required Mac checks.
+2. Compare eligible options together, even when local slots are free.
+   Include queue, checkout, setup, execution, review, return of changes and
+   final verification. Prefer a clear time or responsiveness benefit within
+   the approved budget. Preserve interactive provider usage. Favor local
+   work on a tie. Unknown access, cost or result identity blocks automation.
+3. Pilot one explicitly approved repository and provider at a time. Show
+   the proposed destination, reason, data leaving the machine, usage estimate
+   and required follow-up in Work and the CLI. Require confirmation before
+   sending a minimal brief and approved revision. No credentials, transcripts,
+   automatic uploads of the working tree, automatic merge or paid overages.
+4. Track one operation ID through provider acknowledgement, review and
+   verification. Reconcile ambiguous submissions before retrying anywhere.
+   Compare matched local and hosted tasks including failures and quota impact.
+   Verify independent disablement and reconciliation of outstanding work.
+   Keep automatic routing off pending review of evidence and explicit approval.
+
 18. **A designated watcher, so alerts happen when nobody is looking — half built.**
     The app could already say a machine was in trouble: `MachineAlertCenter` fires on a
     full disk, memory pressure, a machine that stopped responding, a lost sign-in, once
