@@ -2147,6 +2147,13 @@ For a long edit/build loop on local changes, choose the destination before editi
 The CLI and policy live in Little Herd and must keep working without a window,
 a model subscription or a running provider session.
 
+**Delivery rule for every phase.** Ship each capability through both the headless
+CLI and a native Mac control in Work Placement. Keep utilization in the existing
+dashboard. Use the same decisions, reasons, approval gates and operation IDs on
+both surfaces. A feature is incomplete until both paths work, including refusal,
+disconnection, accessibility, and independent rollback. Do not expose controls
+for unimplemented phases. Enabling a phase never opts a project into execution.
+
 #### Phase 1 — Observe
 
 **Implemented in the pilot.** The Little Herd maintainer owns the
@@ -2166,6 +2173,26 @@ each job and prefer a project pin over a global default. Linux needs the tools
 for approved portable checks only. Its CPU architecture and native artifacts
 remain distinct. Treat tool compatibility as a per-job property.
 
+**Work Placement, December 20.** The window reads the same local observer as
+the CLI. Sidebar counts call out tools to review across configured projects.
+The fleet comparison treats different coverage as normal. If only one host has
+a tool, consider only that host for jobs requiring it. Wait if it is busy.
+For a shared tool, enforce the job pin. If no pin resolves a disagreement, wait
+for a version decision. Extra simulator builds are fine when there is a common
+build of that release. Never recommend filling the laptop just for symmetry.
+
+The Mac pilot runs the window under a separate app identity to preserve the
+installed monitor. The integrated build opens it from Work in the menu bar or
+from Window. No feed release. The two Mac observers share project versions.
+Older Linux mirrors receive the original aggregate schema. See the CLI guide
+for private profiles, probe limits and rollback. Verified real project versions,
+one-host simulator selection, a conflicting Rust request and the window on Mac.
+The 41 isolated CLI checks passed on both Macs. Full parallel Xcode runs had
+four then three failures. Three transfer timing failures also occurred on the
+unchanged main branch. The watcher delivery failure occurred in both feature
+runs. All nine focused tests in these suites passed together. Keep the full
+suite failure open and investigate timing with controlled clocks before release.
+
 **Observation review.** Collect a representative work week including a CI
 peak and a lab session. Count fresh samples, long gaps, pressure with spare
 slots, low idle, swap activity, simulator overlap and how often each candidate
@@ -2182,6 +2209,11 @@ project and lab owners before allowing any remote starts. If collection is costl
 stop the LaunchAgent and retain the evidence. No automatic phase transition.
 
 #### Phase 2 — Allocate one project at a time
+
+**CLI and window.** Expose plan, approval, reservation, launch, status and
+reconciliation through the CLI and a native request sheet with queue and lease
+details. Show unknown starts until reconciled. Test both paths against the same
+request ID.
 
 **Owners.** Little Herd owns admission and evidence. The KeyPath maintainer owns
 the existing verifier, test semantics and independent evaluator. Coordinate any
@@ -2227,6 +2259,11 @@ outstanding IDs and using the existing local workflow.
 
 #### Phase 3 — Generalize and tune
 
+**CLI and window.** Expose project and job selection, simulator build, expected
+finish with setup and queue costs, cache preparation, duplicate outcomes and
+local overrides in both interfaces. Show the same verification evidence, outcome
+and rollback control in job details and CLI output.
+
 **Owners.** Little Herd maintains the common policy. Each project owns its
 manifest and artifact verifier. Add Little Herd's unsigned Mac tests as a
 second project, then a simulator lane with exclusive device sets and runtime
@@ -2246,6 +2283,11 @@ Disable any problematic adapter independently. Keep a local override and never
 retry a genuine failure on a faster host to obtain a pass.
 
 #### Phase 4 — Integrate with people and agents
+
+**CLI and window.** Pair each provider command with Mac handoff review,
+destination readiness, confirmation, successor acknowledgement and recovery.
+Deep-link notifications to the same request. Verify no handoff can skip the safe
+boundary from either interface.
 
 **Owners.** Little Herd owns status, explanations and approved remedies.
 Provider adapters own session discovery and handoff. Show who is competing for

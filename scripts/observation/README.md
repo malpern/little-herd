@@ -1,7 +1,7 @@
 # Little Herd observation CLI
 
-This optional Python 3.9+ component is separate from the signed Mac app and
-its session transfer commands. It does not dispatch work. The
+This optional Python 3.9+ observer works independently of the Mac app.
+The Work Placement window reads its local JSON. It does not dispatch work. The
 [implementation plan](../../Documentation/HANDOFF.md#development-work-placement)
 describes all four phases.
 
@@ -27,7 +27,7 @@ environment, available resources and authorization. The CLI never promises a
 slot. Focused work prefers the Air. Full Mac and simulator work prefer the Mini.
 Portable means a Linux Rust check in this pilot. Simulator plans require a
 runtime, optionally qualified with its build. The SDK flag refers to the iOS
-Simulator SDK. Version constraints use exact matches. An unconstrained full
+Simulator SDK or to tvOS for a tvOS profile. Version constraints use exact matches. An unconstrained full
 plan makes no assumption about Rust. The CLI checks the development account,
 not a CI account's toolchain.
 
@@ -42,6 +42,76 @@ Linux ps averages over process lifetime. These values are clues, never a direct
 cross-platform score. Slot increases are net changes between samples and can
 miss starts. Mini slot figures cover the development account only. Runner and
 guest counts are process proxies for demand, not reservations.
+
+## Project readiness and Work Placement
+
+In a build with Work Placement, choose Work in the menu bar or Work Placement
+from Window. To use the same SwiftUI window alongside an older or independently
+updated monitor, run `./install-window` here on each Mac with Xcode, build-slot
+and the observer installed. It builds an ad hoc signed pilot in ~/Applications.
+Launch with `herd window` or Spotlight. Quit and move that copy aside to remove
+or replace it. It runs no collector. Closing it leaves the observer running.
+
+Projects are explicit, local opt-ins. Create
+`~/.config/little-herd-observe/projects.json` privately on each Mac. Use the same
+short aliases and version requirements but local paths. Aliases and version
+numbers are shared between the Macs. Never put sensitive names in aliases.
+
+```json
+{
+  "bridge": {
+    "root": "~/local-code/example",
+    "lanes": ["focused", "full"],
+    "requires": {"rust": "1.96.0", "cargo": "1.96.0", "swift": "6.4.4"},
+    "rustDirs": ["engine"]
+  },
+  "tv": {
+    "root": "~/local-code/example",
+    "lanes": ["simulator"],
+    "platform": "tvOS",
+    "runtime": "tvOS-27.3@24K310",
+    "requires": {"xcode": "27C47", "tvsdk": "27.3", "xcodegen": "2.49.1"}
+  }
+}
+```
+
+```sh
+herd refresh
+herd plan full --project bridge
+herd plan simulator --project tv
+herd dashboard --project tv
+herd dashboard simulator --project tv --runtime tvOS-27.2@24K150
+herd dashboard --fleet
+```
+
+Select a project, then a job or runtime. Copy CLI reproduces the displayed
+plan. Check This Mac probes the local configuration. The next collection
+distributes it. Command-R reads the mirror. The window reads every 15 seconds
+and updates history once a minute. History counts generic plans only. Sidebar
+badges count tool issues for each project's default requirements. Check the
+host explanations for stale, unknown, absent checkout and pressure states.
+
+Only configure trusted local Git directories. Use version strings for exact
+requirements or null for any working version. Other keys include macsdk, sdk
+(iOS simulator), swiftformat and xcodegen. Each profile represents one job
+environment. Use separate profiles when different jobs need different tools.
+A CLI constraint can narrow a profile. It cannot override a conflicting pin.
+Requirements are operator policy, not inferred from arbitrary build scripts.
+The observer runs version commands in the configured directory with a fixed
+PATH and rustup auto-install disabled. Rust and Cargo must agree across the
+root and listed subdirectories for each tool. A conflict or failed probe
+reports no confirmed version. SwiftFormat checks a simple double-quoted
+swiftformat pin in mise.toml against a versioned mise installation when that
+file exists. No mise activation, builds or setup commands run. This does not
+prove another worktree, CI account or exact revision has the same environment.
+
+Missing tools exclude a machine for that job. No installation is suggested
+just to match a peer. Compare shared versions and prefer a matching pin.
+Different simulator releases can coexist. A release with disjoint build sets
+is flagged in All machines. Profiles without a compatible target must wait.
+Removing a profile and refreshing stops sharing its versions on the next poll.
+Historical observations age out after seven days. Remove the file on both
+Macs and refresh to revert to generic-only monitoring.
 
 ## Install
 
@@ -68,10 +138,11 @@ Wait two polling intervals for CPU deltas and the inventory. Use
 `herd inventory` to inspect local executable resolution from the home directory
 under the worker PATH. `herd refresh` updates the local tool cache immediately
 and the next poll distributes it. This reads simulator runtimes without booting
-a simulator. Discovery runs about daily when pressure and load permit and backs
-off for an hour after a failed attempt. Tool data expires after seven days.
-No project-specific overrides, license acceptance, signing readiness, remote
-origin trust or checkout checks are implied.
+a simulator. Discovery runs when pressure and load permit. After the first manual
+refresh, configured projects refresh every 15 minutes with a ten-minute retry
+floor and expire after 30 minutes. Generic discovery runs daily with an hourly
+retry floor and expires after seven days. No license, signing, dependency,
+origin or revision checks are implied.
 
 ## Operation and limits
 
@@ -79,7 +150,7 @@ The Mini runs `herd collect` at login and approximately every 30 seconds while
 logged in. A local lock excludes overlapping collectors. Each peer runs
 `herd sample` over SSH and `herd receive` to store the aggregate mirror. The Mini
 uses a three-second connection timeout and six-second SSH deadline per routine
-call. Parallel probes bound delays. Slower daily discovery runs separately after
+call. Parallel probes bound delays. Slower tool discovery runs separately after
 the sample has been saved. No agent hook or app process is involved.
 
 Samples expire at 90 seconds. Negative age, missing data, high pressure,
@@ -94,7 +165,8 @@ the most complete record. Reports retain seven days by timestamp on writes.
 
 All three trusted accounts receive aggregate readings and tool versions.
 The observer never reads agent transcripts, command arguments, build labels,
-Git content or secret stores. It keeps no process names, IDs or paths in the
+Git history or secret stores. Only the configured Mac peers exchange project
+versions. Linux receives the generic mirror. It keeps no process names, IDs or paths in the
 mirror. The inventory command prints executable paths only on the local terminal.
 Private files live in `~/.local/state/little-herd-observe/`. Role and alias
 settings are in `~/.config/little-herd-observe/config.json`.
