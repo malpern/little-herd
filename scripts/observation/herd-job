@@ -113,8 +113,8 @@ HERD_LOCK = (
     "LittleHerd.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 )
 HERD_PIN = dict(
-    sha="805732e15607faf20be5ef2eeb924fcde1ed8916",
-    implemented=1794696714,
+    sha="915e497804718ace87396e4454175ccc7ff41374",
+    implemented=1797800693,
     lock="e91495ac90c022e8fbbaca405a5d879c70a7d455",
     origin=HERD_ORIGIN,
     xcode="27C47",

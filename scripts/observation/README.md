@@ -227,7 +227,7 @@ herd job disable tvos
 herd job enable tvos
 ```
 
-The reviewed policy in `herd-job` pins origin/main at 805732e, the package
+The reviewed policy in `herd-job` pins origin/main at 915e497, the package
 lock and Apple silicon Xcode 27C47 with Swift 6.4.4 and SDK builds.
 The Macs need the same reviewed worker, SSH access in both directions,
 `build-slot` and the little-herd project inventory. The Air forwards decisions
@@ -235,6 +235,11 @@ to the Mini. Each target fetches into a new private clone under
 `~/local-code/little-herd-worktrees/herd-ID`. A newer main requires review
 and a pin update on both Macs. Local edits never enter the run.
 
+* **Full Mac suite** runs with `herd job plan suite --project little-herd --agent codex`
+  or Checks → Full Mac suite. Review the host and revision before approval.
+  Verifier 2 requires the four timing regressions and the ten workload cases
+  among at least 600 distinct passes. Only the five named live harnesses may
+  skip. They never count as passes.
 * **Workload tests** checks ten named cases in a private xcresult bundle.
   Derived data stays separate and package resolution uses the committed lock.
 * **Simulator builds** compile HerdByteCount and SSHHostName into an arm64
