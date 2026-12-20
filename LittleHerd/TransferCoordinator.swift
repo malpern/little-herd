@@ -27,9 +27,22 @@ final class TransferCoordinator {
     private(set) var departures: [Transfer: String] = [:]
     private var rehearsalCount = 0
 
+    private let pause: @MainActor (Duration) async -> Void
+    typealias Schedule = @MainActor (Duration, @escaping @MainActor () -> Void) -> Void
+    private let scheduleDismissal: Schedule
+
     init(
+        pause: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        scheduleDismissal: @escaping Schedule = { delay, dismiss in
+            Task {
+                try? await Task.sleep(for: delay)
+                dismiss()
+            }
+        },
         makeRunner: @escaping @MainActor (Transfer) -> SuccessorExecutor.Run
     ) {
+        self.pause = pause
+        self.scheduleDismissal = scheduleDismissal
         self.makeRunner = makeRunner
     }
 
@@ -122,7 +135,7 @@ final class TransferCoordinator {
                 // A run that ends early does not reach its later steps.
                 if ending != .landed, purpose == .delivery { continue }
                 self?.transfers[transfer] = .running(purpose)
-                try? await Task.sleep(for: pause)
+                await self?.pause(pause)
             }
 
             let result: SuccessorOutcome.Result =
@@ -176,8 +189,7 @@ final class TransferCoordinator {
         guard case .finished(let outcome) = transfers[transfer],
               outcome.result == .landed || outcome.result == .cancelled
         else { return }
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(1600))
+        scheduleDismissal(.milliseconds(1600)) { [weak self] in
             self?.dismiss(transfer)
         }
     }
