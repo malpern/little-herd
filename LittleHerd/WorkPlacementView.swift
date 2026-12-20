@@ -278,107 +278,131 @@ struct WorkPlacementView: View {
     private func placement(_ data: WorkSnapshot) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Text(data.project == "little-herd" ? "Little Herd" : data.project == "keypath" ? "KeyPath" : data.project ?? "All Macs").font(.title.bold())
-                    Spacer()
-                    if data.lanes.count > 1 {
-                        Picker("Job", selection: $lane) {
-                            ForEach(data.lanes, id: \.self) { Text(labels[$0] ?? $0).tag($0) }
-                        }.labelsHidden().pickerStyle(.menu).fixedSize()
-                    }
-                    if lane == "simulator" {
-                        Picker("Runtime", selection: $runtime) {
-                            Text(runtime.isEmpty ? data.runtime ?? "Choose a build" : "Project default").tag("")
-                            ForEach(data.runtimes.filter { $0.hasPrefix(data.platform ?? "") && ($0 != data.runtime || !runtime.isEmpty) }, id: \.self) { Text($0).tag($0) }
-                        }.fixedSize()
-                    }
-                }
+                placementHeader(data)
                 if let plan = data.plans[lane] {
-                    HStack(spacing: 14) {
-                        let wait = plan.inspectNext == "wait"
-                        Image(systemName: wait ? "clock" : "arrow.up.right.circle.fill")
-                            .font(.largeTitle).foregroundStyle(wait ? Color.orange : Color.accentColor)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(wait ? "Wait for capacity or compatible tools" : "Check \(labels[plan.inspectNext] ?? plan.inspectNext) first").font(.title2.bold())
-                            Text("Based on the latest tool and activity checks.").foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button(copied ? "Copied" : "Copy CLI") {
-                            var parts = ["herd", "plan", lane]
-                            if let name = data.project { parts += ["--project", name] }
-                            if lane == "simulator", let build = data.runtime { parts += ["--runtime", build] }
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(parts.joined(separator: " "), forType: .string)
-                            copied = true
-                            Task { try? await Task.sleep(for: .seconds(2)); copied = false }
-                        }
-                    }.padding(14).background(.tint.opacity(0.08), in: .rect(cornerRadius: 12))
-                    VStack(spacing: 10) {
-                        ForEach(machines, id: \.self) { id in
-                            let reasons = plan.reasons[id] ?? ["Unknown"]
-                            HStack(alignment: .top, spacing: 12) {
-                                Label(labels[id] ?? id, systemImage: id == "air" ? "laptopcomputer" : id == "mini" ? "macmini" : "desktopcomputer")
-                                    .frame(width: 125, alignment: .leading)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(reasons.isEmpty ? "Eligible for review" : reasons == ["outside lane"] ? (lane == "portable" ? "Linux job" : "Mac job") : reasons.joined(separator: ", ").capitalizedFirst)
-                                        .foregroundStyle(reasons.isEmpty ? Color.green : Color.primary)
-                                    if let host = data.hosts[id], let idle = host.idlePct, !reasons.contains("outside lane") {
-                                        let slots = host.slots.map { "   ·   " + String(host.busy ?? 0) + "/" + String($0) + " slots used" } ?? ""
-                                        DisclosureGroup("Machine details") {
-                                            Text("\(Int(idle))% idle\(slots)   ·   \(host.runners ?? 0) CI   ·   \(host.guests ?? 0) VM   ·   \(host.simulators ?? 0) simulator processes")
-                                                .font(.callout).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                                Spacer()
-                            }
-                            if id != "linux" { Divider() }
-                        }
-                    }
+                    recommendation(data, plan)
+                    machineRows(data, plan)
                 }
-                if let tools = data.comparison {
-                    HStack {
-                        Text(data.project == nil ? "Mac tools" : "Project tools").font(.headline)
-                        Spacer()
-                        Button("Check This Mac", action: checkTools).disabled(checking)
-                    }
-                    if !refreshMessage.isEmpty { Text(refreshMessage).font(.callout).foregroundStyle(.secondary) }
-                    Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 9) {
-                        GridRow {
-                            Text("Tool").frame(maxWidth: .infinity, alignment: .leading)
-                            Text(data.project == nil ? "Target" : "Required")
-                            ForEach(machines.filter { id in tools.contains { $0.values.keys.contains(id) } }, id: \.self) { Text(labels[$0] ?? $0) }
-                        }.foregroundStyle(.secondary)
-                        Divider()
-                        ForEach(tools, id: \.tool) { item in
-                            GridRow {
-                                Text(item.tool)
-                                Text(item.expected ?? (data.project == nil ? "—" : "Any"))
-                                ForEach(machines.filter { id in tools.contains { $0.values.keys.contains(id) } }, id: \.self) { id in
-                                    let value = item.values[id] ?? nil
-                                    Text(value ?? "—").monospacedDigit()
-                                        .foregroundStyle(!item.action.isEmpty && value != nil && (item.expected == nil || item.expected != value) ? Color.orange : Color.primary)
-                                }
-                            }
-                            if !item.action.isEmpty {
-                                Label(item.action, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).gridCellColumns(4)
-                            }
-                        }
-                    }.textSelection(.enabled)
-                    Text("A dash means no confirmed version. A tool on one Mac is enough.").font(.callout).foregroundStyle(.secondary)
-                }
+                if let tools = data.comparison { toolComparison(data, tools) }
                 Divider()
-                HStack {
-                    Text("Sample \(Date(timeIntervalSince1970: data.collectedAt), style: .relative) ago")
-                    Spacer()
-                    ForEach(machines.prefix(2), id: \.self) { id in
-                        if let at = data.hosts[id]?.tools?.at {
-                            Text("\(labels[id] ?? id) tools \(Date(timeIntervalSince1970: at), style: .time)")
-                        }
-                    }
-                }.font(.caption).foregroundStyle(.secondary)
+                sampleTimes(data)
             }.padding(24)
         }
+    }
+
+    @ViewBuilder
+    private func placementHeader(_ data: WorkSnapshot) -> some View {
+        HStack {
+            Text(data.project == "little-herd" ? "Little Herd" : data.project == "keypath" ? "KeyPath" : data.project ?? "All Macs").font(.title.bold())
+            Spacer()
+            if data.lanes.count > 1 {
+                Picker("Job", selection: $lane) {
+                    ForEach(data.lanes, id: \.self) { Text(labels[$0] ?? $0).tag($0) }
+                }.labelsHidden().pickerStyle(.menu).fixedSize()
+            }
+            if lane == "simulator" {
+                Picker("Runtime", selection: $runtime) {
+                    Text(runtime.isEmpty ? data.runtime ?? "Choose a build" : "Project default").tag("")
+                    ForEach(data.runtimes.filter { $0.hasPrefix(data.platform ?? "") && ($0 != data.runtime || !runtime.isEmpty) }, id: \.self) { Text($0).tag($0) }
+                }.fixedSize()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func recommendation(_ data: WorkSnapshot, _ plan: WorkSnapshot.Plan) -> some View {
+        HStack(spacing: 14) {
+            let wait = plan.inspectNext == "wait"
+            Image(systemName: wait ? "clock" : "arrow.up.right.circle.fill")
+                .font(.largeTitle).foregroundStyle(wait ? Color.orange : Color.accentColor)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(wait ? "Wait for capacity or compatible tools" : "Check \(labels[plan.inspectNext] ?? plan.inspectNext) first").font(.title2.bold())
+                Text("Based on the latest tool and activity checks.").foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(copied ? "Copied" : "Copy CLI") {
+                var parts = ["herd", "plan", lane]
+                if let name = data.project { parts += ["--project", name] }
+                if lane == "simulator", let build = data.runtime { parts += ["--runtime", build] }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(parts.joined(separator: " "), forType: .string)
+                copied = true
+                Task { try? await Task.sleep(for: .seconds(2)); copied = false }
+            }
+        }.padding(14).background(.tint.opacity(0.08), in: .rect(cornerRadius: 12))
+    }
+
+    @ViewBuilder
+    private func machineRows(_ data: WorkSnapshot, _ plan: WorkSnapshot.Plan) -> some View {
+        VStack(spacing: 10) {
+            ForEach(machines, id: \.self) { id in
+                let reasons = plan.reasons[id] ?? ["Unknown"]
+                HStack(alignment: .top, spacing: 12) {
+                    Label(labels[id] ?? id, systemImage: id == "air" ? "laptopcomputer" : id == "mini" ? "macmini" : "desktopcomputer")
+                        .frame(width: 125, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(reasons.isEmpty ? "Eligible for review" : reasons == ["outside lane"] ? (lane == "portable" ? "Linux job" : "Mac job") : reasons.joined(separator: ", ").capitalizedFirst)
+                            .foregroundStyle(reasons.isEmpty ? Color.green : Color.primary)
+                        if let host = data.hosts[id], let idle = host.idlePct, !reasons.contains("outside lane") {
+                            let slots = host.slots.map { "   ·   \(host.busy ?? 0)/\($0) slots used" } ?? ""
+                            DisclosureGroup("Machine details") {
+                                Text("\(Int(idle))% idle\(slots)   ·   \(host.runners ?? 0) CI   ·   \(host.guests ?? 0) VM   ·   \(host.simulators ?? 0) simulator processes")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    Spacer()
+                }
+                if id != "linux" { Divider() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func toolComparison(_ data: WorkSnapshot, _ tools: [WorkSnapshot.Tool]) -> some View {
+        HStack {
+            Text(data.project == nil ? "Mac tools" : "Project tools").font(.headline)
+            Spacer()
+            Button("Check This Mac", action: checkTools).disabled(checking)
+        }
+        if !refreshMessage.isEmpty { Text(refreshMessage).font(.callout).foregroundStyle(.secondary) }
+        let columns = machines.filter { id in tools.contains { $0.values.keys.contains(id) } }
+        Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 9) {
+            GridRow {
+                Text("Tool").frame(maxWidth: .infinity, alignment: .leading)
+                Text(data.project == nil ? "Target" : "Required")
+                ForEach(columns, id: \.self) { Text(labels[$0] ?? $0) }
+            }.foregroundStyle(.secondary)
+            Divider()
+            ForEach(tools, id: \.tool) { item in
+                GridRow {
+                    Text(item.tool)
+                    Text(item.expected ?? (data.project == nil ? "—" : "Any"))
+                    ForEach(columns, id: \.self) { id in
+                        let value = item.values[id] ?? nil
+                        Text(value ?? "—").monospacedDigit()
+                            .foregroundStyle(!item.action.isEmpty && value != nil && (item.expected == nil || item.expected != value) ? Color.orange : Color.primary)
+                    }
+                }
+                if !item.action.isEmpty {
+                    Label(item.action, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).gridCellColumns(4)
+                }
+            }
+        }.textSelection(.enabled)
+        Text("A dash means no confirmed version. A tool on one Mac is enough.").font(.callout).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private func sampleTimes(_ data: WorkSnapshot) -> some View {
+        HStack {
+            Text("Sample \(Date(timeIntervalSince1970: data.collectedAt), style: .relative) ago")
+            Spacer()
+            ForEach(machines.prefix(2), id: \.self) { id in
+                if let at = data.hosts[id]?.tools?.at {
+                    Text("\(labels[id] ?? id) tools \(Date(timeIntervalSince1970: at), style: .time)")
+                }
+            }
+        }.font(.caption).foregroundStyle(.secondary)
     }
 
     private func historyView(_ data: WorkReport) -> some View {
