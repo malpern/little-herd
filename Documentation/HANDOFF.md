@@ -2409,9 +2409,23 @@ dotfiles if needed. Leave CI, Linux and the production app alone.
 
 **December 20 checkpoint.** Both developer Macs have the Work pilot and
 the shared instructions (dotfiles e0bafb9). Codex showed UserPromptSubmit
-active after individual review. Both providers returned hints in isolated
-fixtures. Check actual prompt delivery and reported decisions during normal
-work. An enabled setting alone cannot prove receipt. The weekly CLI report
+active after individual review. Live CLI checks in KeyPath on Mini and Little Herd on Air
+confirmed that both providers returned the exact decision ID recorded
+for their prompt. Claude on Air needed the signed-in desktop context.
+Six Sunday diagnostic suggestions (including two extra Air Claude starts
+from the temporary launch job, now removed) remain unanswered in rolling
+history. Use the dated Dec 21–25 window, which excludes all six.
+
+**Coverage gap.** The prompt hook checks the session working directory.
+It skips generic Documents/Codex chats, including ones later running commands
+in a project. Of 29 Codex threads whose last update was between installation
+and the preflight cutoff, 26 were in Documents/Codex and none matched a
+project. These counts measure threads. CLI verification does not establish
+desktop delivery. Report coverage separately from adoption. Consider
+measuring explicit project plans when an agent selects work, without
+inspecting prompts or command arguments.
+
+The weekly CLI report
 includes shared lane timing and local slot statistics. Air also reports
 KeyPath fleet finishes independently. A nonzero exit includes unavailable
 attempts. Pressure counts are observations, not continuous minutes.
