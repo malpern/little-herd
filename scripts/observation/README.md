@@ -375,3 +375,51 @@ for Claude Code. Preferences are separate on each Mac. Review any provider
 trust prompts. Disable enabled hooks before uninstalling the pilot. Turn off
 notifications in Handoffs and return to the previous CLI and Work app together
 after all open sessions have exited. The existing manual transfer stays available.
+
+### Starting and identifying sessions
+
+Choose a development host before starting a build-heavy session. Check slots,
+capacity and project eligibility. Use the existing desktop connection to that
+host or a terminal there. Open the dedicated project worktree under
+`~/local-code/<project>-worktrees/<task>`. For the Mini choose malpern.
+A generic chat can stay where it is when only a check needs another Mac.
+
+* [Codex CLI](https://learn.chatgpt.com/docs/cli/reference) supports
+  `codex -C <worktree>`, `codex resume <id>` and `codex fork <id>`.
+  [Worktree handoff](https://learn.chatgpt.com/docs/environments/git-worktrees)
+  moves work between local checkouts. For future Herd-owned sessions use
+  [App Server](https://learn.chatgpt.com/docs/app-server) with a specific
+  cwd and thread/start, list, read, resume or fork. Track the active turn
+  separately for turn/steer and turn/interrupt.
+* [Claude Code](https://code.claude.com/docs/en/cli-reference) starts in
+  the current worktree. Give it a descriptive name with `claude --name <name>`.
+  Use `claude --bg <prompt>` for background work, `claude agents --json`
+  for discovery and `claude attach <id>` or `claude stop <id>` for owned
+  background sessions. Resume saved work with `claude --resume <id>`,
+  adding `--fork-session` for a new branch of the conversation.
+  The [Agent SDK](https://platform.claude.com/docs/en/agent-sdk/sessions)
+  exposes the session ID for programmatic continuation.
+
+For future controls, key sessions by host, account, provider and native ID.
+Keep display names, process IDs, Herd job IDs and handoff IDs separate.
+The current pilot tracks its launch and exit. It cannot steer arbitrary
+desktop sessions. For a different host, finish the current turn and use a
+confirmed handoff with an approved revision and short reviewed brief.
+Start a fresh native session there. Leave transcripts and credentials behind.
+
+### Measuring hook reach
+
+[Codex hooks](https://learn.chatgpt.com/docs/hooks) and
+[Claude hooks](https://code.claude.com/docs/en/hooks) supply context.
+UserPromptSubmit is the opportunity to plan ahead. PreToolUse may only
+inform the next decision. It never denies, rewrites or dispatches work.
+The recognizer examines shell text in memory and counts at most one build
+attempt per matching invocation. Opaque scripts and other tools can escape
+detection. No prompt, shell text or path is stored in coverage records.
+
+Open Work Placement → Effectiveness or run
+`herd effectiveness --week 2026-12-21` on each Mac. Under coverage,
+prompts counts observed prompt callbacks. Subtract matched and capacity
+to find quiet callbacks. projectBuilds is a subset of builds. These are
+attempts, including commands that might never run. Missing callbacks
+remain unobservable. Check provider trust separately from installation.

@@ -2416,14 +2416,24 @@ Six Sunday diagnostic suggestions (including two extra Air Claude starts
 from the temporary launch job, now removed) remain unanswered in rolling
 history. Use the dated Dec 21–25 window, which excludes all six.
 
-**Coverage gap.** The prompt hook checks the session working directory.
-It skips generic Documents/Codex chats, including ones later running commands
-in a project. Of 29 Codex threads whose last update was between installation
-and the preflight cutoff, 26 were in Documents/Codex and none matched a
-project. These counts measure threads. CLI verification does not establish
-desktop delivery. Report coverage separately from adoption. Consider
-measuring explicit project plans when an agent selects work, without
-inspecting prompts or command arguments.
+**Coverage update, Dec 20.** Before the change, 26 of 29 recently updated
+Codex threads were in Documents/Codex and none matched a registered project.
+The original prompt hook skipped those chats. The pilot now gives generic
+capacity advice when a fresh Air reading indicates contention. A separate
+Bash PreToolUse hook recognizes common build attempts even after a directory
+change. See the [session guide](../scripts/observation/README.md#starting-and-identifying-sessions).
+
+With approval, enabled the additional advisory hook for Codex and Claude Code
+in both Mac development accounts. Updated the Work pilot and CLI on both.
+Each of four fresh CLI sessions received prompt and build context using an
+inert stand-in for swift test. Air Codex matched Little Herd. The other three
+received generic advice. No desktop delivery claim. Sunday diagnostics remain
+in rolling counts. Both Dec 21–25 reports started with zero coverage events
+and zero decisions. Inspect each Mac separately on Tuesday and Saturday.
+Report missing callbacks, quiet prompts, project suggestions, capacity hints,
+build attempts and reported decisions separately. Never infer compliance
+from an attempt. Use the provider toggles to disable both hooks per provider
+on each Mac if noisy. No change to CI, Linux or automatic placement.
 
 The weekly CLI report
 includes shared lane timing and local slot statistics. Air also reports

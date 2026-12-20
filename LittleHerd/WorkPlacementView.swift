@@ -1178,7 +1178,7 @@ private struct HandoffPane: View {
                     }))
                 #endif
                 DisclosureGroup("Build suggestions on this Mac") {
-                    Text("Adds a prompt hook to the selected app’s settings. Suggestions use cached project checks. Restart the session and review hook trust in the app.").foregroundStyle(.secondary)
+                    Text("Adds prompt and shell hooks. Little Herd checks cached capacity and recognizes builds without saving commands. Start a new session and review hook trust.").foregroundStyle(.secondary)
                     ForEach(["codex", "claude"], id: \.self) { key in
                         Toggle(name(key), isOn: Binding(get: { feed.hooks[key] == true }, set: { send(["hook", key, $0 ? "enable" : "disable"]) })).toggleStyle(.switch)
                     }
@@ -1222,6 +1222,11 @@ private struct Impact: Decodable {
 
     let passed, failed, offloaded, reused, pressure, samples: Int?
     let role: String
+    struct Coverage: Decodable {
+        let prompts, matched, capacity, builds, projectBuilds: Int
+    }
+
+    let coverage: [String: Coverage]?
     let decisions, providers: [String: Int]
     let recent: [Hint]
     let baseline, current: Sample?
@@ -1307,12 +1312,28 @@ private struct EffectivenessPane: View {
                 } else { Text("No Air readings available").foregroundStyle(.secondary) }
             } header: { Text(trial && !d.complete ? "Checks so far" : "Checks") }
             Section("Suggestions on this Mac") {
-                LabeledContent("Codex", value: String(d.providers["codex"] ?? 0))
-                LabeledContent("Claude Code", value: String(d.providers["claude"] ?? 0))
+                ForEach(["codex", "claude"], id: \.self) { key in
+                    let label = key == "codex" ? "Codex" : "Claude Code"
+                    let count = d.providers[key] ?? 0
+                    if let c = d.coverage?[key] {
+                        DisclosureGroup {
+                            LabeledContent("Prompts seen", value: String(c.prompts))
+                            LabeledContent("In a known project", value: String(c.matched))
+                            LabeledContent("Capacity hints outside projects", value: String(c.capacity))
+                            LabeledContent("Build commands in known projects", value: "\(c.projectBuilds) of \(c.builds)")
+                            Text("Counts start when the hooks are installed. A detected command doesn’t confirm execution or a placement decision.").foregroundStyle(.secondary)
+                        } label: {
+                            LabeledContent(label, value: "Suggestions  \(count)   ·   Builds detected  \(c.builds)")
+                        }
+                    } else {
+                        LabeledContent(label, value: String(count))
+                    }
+                }
                 if d.recent.isEmpty {
-                    Text("Suggestions appear when you prompt an agent in a supported project.").foregroundStyle(.secondary)
+                    Text("You’ll see suggestions in supported projects and when the Air is busy.").foregroundStyle(.secondary)
                 } else {
                     DisclosureGroup("Reported decisions · \(d.decisions["followed"] ?? 0) followed · \(d.decisions["unknown"] ?? 0) unknown") {
+                        Text("\(d.decisions["declined"] ?? 0) declined · \(d.decisions["bypassed"] ?? 0) bypassed").foregroundStyle(.secondary)
                         ForEach(d.recent) { hint in
                             HStack {
                                 Text("\(hint.provider.capitalized) · \(hint.project) → \(hint.target)")
