@@ -2330,6 +2330,39 @@ signals are visible from a separate process. Complete the
 against real terminal, background and desktop sessions before replacing the probe.
 Keep process sampling for CPU and a fallback where the provider omits a signal.
 
+**Phase 4 pilot on the Mini and Air, December 19.** The development
+accounts run the same Work pilot and herd-handoff. See
+[scripts/observation/README.md](../scripts/observation/README.md) for the
+CLI, window, recovery and rollback. Little Herd only, pinned to 805732e1.
+The Mini serializes requests for these trusted accounts. Both Macs check
+destination readiness and each pickup is exclusive. The source must exit
+cleanly before confirmation. The receiver acknowledges a fresh session
+while it is open. The optional note is excluded from status and hooks.
+No automatic pickup, live migration, provider history copy or MCP server.
+
+A separate initialized Codex app server reported zero loaded threads
+and twelve recent threads as notLoaded. This cannot establish idle status.
+The installed CLI and generated schema exposed no native handoff command.
+Claude agents --json showed four idle interactive sessions on the Mini.
+Desktop and background coverage remain unverified. Keep manual transfers
+and CPU sampling. Revisit native provider support before widening the pilot.
+
+Codex Mini to Air and Claude Code Air to Mini each reached finished once
+through Terminal at the pinned revision. Verified a refusal during a live
+source session, explicit receipt, Claude note delivery, and the Work window
+deep link and finished route. Preserved stopped attempts including a Codex
+flag incompatibility and declined Claude folder trust. SSH on the Air lacked
+Node for an existing startup hook. The launcher now appends missing user
+and Homebrew paths, verified with version checks. No model turns were sent.
+Trust was approved only in the two Claude test directories.
+
+Local evidence includes 12 parallel randomized handoff cases, 41 observation
+checks, 54 job checks and 33 focused Mac tests. Dropped responses and hook
+rollback were tested with fakes. Before wider use verify a live disconnect,
+notification clicks, newly enabled hooks in both providers, full desktop
+interaction, actual task continuity and macOS 15. Leave hints and notifications
+opt-in. Production app, CI account and Linux are unchanged.
+
 18. **A designated watcher, so alerts happen when nobody is looking — half built.**
     The app could already say a machine was in trouble: `MachineAlertCenter` fires on a
     full disk, memory pressure, a machine that stopped responding, a lost sign-in, once

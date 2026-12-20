@@ -54,6 +54,11 @@ def evidence(host, now):
 def transition(rows, data, role, now, check=evidence):
     op, rid = data["action"], data["id"]
     valid(rid)
+    if op in ("start", "accept"):
+        require(
+            re.fullmatch("[0-9a-f]{64}", data.get("seal", "")),
+            "Missing session identity",
+        )
     if op == "start":
         require(
             rid not in rows and data["provider"] in PROVIDERS and data["task"] in TASKS,
@@ -68,6 +73,7 @@ def transition(rows, data, role, now, check=evidence):
             sha=PIN["sha"],
             state="starting",
             at=now,
+            seal=data["seal"],
             history=[],
         )
         rows[rid] = row
@@ -76,6 +82,11 @@ def transition(rows, data, role, now, check=evidence):
         row = rows[rid]
         state = row["state"]
         source = role == row["source"]
+        if op in ("opened", "launched", "close", "failed", "finish", "ack"):
+            require(
+                J["digest"](data.get("proof", "").encode()) == row["seal"],
+                "Missing session receipt",
+            )
         rules = {
             "opened": (True, ["starting"], "working"),
             "close": (True, ["working"], "review"),
@@ -114,19 +125,44 @@ def transition(rows, data, role, now, check=evidence):
             )
             reason = check(row["target"], now)["reason"]
             require(not reason, reason)
+        if op == "accept":
+            row["seal"] = data["seal"]
         row.update(state=new, at=now)
     row["history"].append(dict(state=row["state"], at=now))
     return row
+
+
+def public(row):
+    return {k: v for k, v in row.items() if k not in ("seal", "note")}
 
 
 def serve(root, role, data, now, check=evidence):
     with transaction(root, "sessions") as rows:
         if data["action"] == "list":
             return dict(
-                rows=sorted(rows.values(), key=lambda r: r["at"], reverse=True),
+                rows=sorted(
+                    (public(r) for r in rows.values()),
+                    key=lambda r: r["at"],
+                    reverse=True,
+                ),
                 hosts={k: check(k, now) for k in OTHER},
             )
-        return transition(rows, data, role, now, check)
+        row = transition(rows, data, role, now, check)
+        if data["action"] == "confirm":
+            note = data.get("note", "")
+            require(
+                isinstance(note, str)
+                and len(note) <= 500
+                and all(c.isprintable() for c in note),
+                "Use one line of at most 500 characters.",
+            )
+            if note:
+                row["note"] = note
+        if data["action"] == "cancel":
+            row.pop("note", None)
+        if data["action"] == "accept":
+            return dict(public(row), note=row.pop("note", ""))
+        return public(row)
 
 
 def request(role, action, rid="", **args):
@@ -245,19 +281,20 @@ def status(role):
     return data
 
 
-def receipt(root, rid, action, send):
+def receipt(root, rid, action, send, proof=None):
     # Write exit evidence before contacting the coordinator. Reconciliation never launches a process.
-    with transaction(root, rid) as local:
-        if action:
+    if action:
+        with transaction(root, rid) as local:
             local.clear()
-            local["pending"] = action
-        else:
+            local.update(pending=action, proof=proof)
+    with transaction(root, rid) as local:
+        if not action:
             require(
                 local.get("pending") in ("failed", "close", "finish"),
                 "No exit receipt. Check the original Terminal. Never restart an uncertain launch.",
             )
         try:
-            result = send(local["pending"])
+            result = send(local["pending"], local["proof"])
         except (OSError, sp.SubprocessError, ValueError):
             return None
         local.clear()
@@ -268,7 +305,18 @@ def acknowledge(root, rid, send, alive=os.kill):
     with transaction(root, rid) as local:
         require("pid" in local, "The successor is no longer open on this Mac.")
         alive(local["pid"], 0)
-        return send("ack")
+        result = send("ack", local["proof"])
+        local["acknowledged"] = True
+        return result
+
+
+def provider_environment(env, home):
+    # Preserve the developer's tool order, including per-project overrides.
+    paths = env.get("PATH", os.defpath).split(os.pathsep)
+    for path in (str(home / ".local/bin"), "/opt/homebrew/bin"):
+        if path not in paths:
+            paths.append(path)
+    return dict(env, PATH=os.pathsep.join(paths))
 
 
 def session(role, rid, provider=None, task=None):
@@ -278,14 +326,17 @@ def session(role, rid, provider=None, task=None):
     )
     valid(rid)
 
-    def send(op):
-        return request(role, op, rid)
+    proof = uuid.uuid4().hex
+    seal = J["digest"](proof.encode())
+
+    def send(op, key=proof):
+        return request(role, op, rid, proof=key)
 
     original = provider is not None
     row = (
-        request(role, "start", rid, provider=provider, task=task)
+        request(role, "start", rid, provider=provider, task=task, seal=seal)
         if original
-        else send("accept")
+        else request(role, "accept", rid, seal=seal)
     )
     print("Little Herd ·", rid, flush=True)
     exit_action = "failed"
@@ -310,14 +361,34 @@ def session(role, rid, provider=None, task=None):
                 flush=True,
             )
         prompt = f'Little Herd · {TASKS[row["task"]]} at {row["sha"][:8]}. Wait for my instructions before taking action.'
+        if not original:
+            # Local data only. Never place a user's note in argv or send it as an instruction.
+            brief = work / ".git" / "little-herd-handoff.txt"
+            with brief.open("x") as f:
+                print(
+                    TASKS[row["task"]],
+                    row["sha"],
+                    row.get("note", ""),
+                    sep="\n",
+                    file=f,
+                )
+            print(
+                "Task details saved in .git/little-herd-handoff.txt. Ask your agent to read it.",
+                flush=True,
+            )
+            if row.get("note"):
+                print("Your note ·", row["note"], flush=True)
         args = [str(tool)]
         if row["provider"] == "claude":
             args += ["--append-system-prompt", prompt]
         else:
-            args += ["-c", "user_instructions=" + json.dumps(prompt)]
-        with sp.Popen(args, cwd=work) as proc:
+            args += ["--no-alt-screen"]
+        env = provider_environment(os.environ, Path.home())
+        with sp.Popen(args, cwd=work, env=env) as proc:
             with transaction(ROOT, rid) as local:
                 local["pid"] = proc.pid
+                if not original:
+                    local["proof"] = proof
             try:
                 send("opened" if original else "launched")
             except (OSError, sp.SubprocessError, ValueError):
@@ -334,17 +405,20 @@ def session(role, rid, provider=None, task=None):
             )
             if original:
                 exit_action = "close"
-            elif any(
-                r["id"] == rid and r["state"] == "accepted"
-                for r in request(role, "list")["rows"]
-            ):
-                exit_action = "finish"
+            else:
+                with transaction(ROOT, rid) as local:
+                    if local.get("acknowledged"):
+                        exit_action = "finish"
     finally:
-        result = receipt(ROOT, rid, exit_action, send)
+        result = receipt(ROOT, rid, exit_action, send, proof)
         if not result:
             print("Reconnect and run herd handoff recover", rid, file=sys.stderr)
         else:
             print("Little Herd ·", result["state"])
+    require(
+        result is not None and result["state"] != "stopped",
+        "Session did not complete. Check Terminal and keep the local checkout.",
+    )
     return result
 
 
@@ -354,6 +428,7 @@ def main():
     require(role in OTHER, "Mac pilot only")
     if sys.argv[1:] == ["inbox"]:
         require(role == "mini", "Only the Mini coordinates sessions")
+        require(os.environ.get("SSH_CONNECTION"), "Remote inbox only")
         return serve(ROOT, "air", json.load(sys.stdin), int(time.time()))
     p = argparse.ArgumentParser(prog="herd " + sys.argv[1], description=__doc__)
     if sys.argv[1] == "hook":
@@ -380,7 +455,14 @@ def main():
         recover="Replay a saved exit receipt",
         show="Open this request in Little Herd Work",
     ).items():
-        subs.add_parser(op, help=help_text).add_argument("id")
+        sub = subs.add_parser(op, help=help_text)
+        sub.add_argument("id")
+        if op == "confirm":
+            sub.add_argument(
+                "--note-stdin",
+                action="store_true",
+                help="Send a short, non-secret next step via standard input",
+            )
     a = p.parse_args(sys.argv[2:])
     if a.action == "list":
         return status(role)
@@ -398,11 +480,13 @@ def main():
             check=True,
         )
         return {}
+    if a.action == "confirm" and a.note_stdin:
+        return request(role, "confirm", a.id, note=sys.stdin.readline(502).rstrip("\n"))
     if a.action == "accept":
         return session(role, a.id)
 
-    def send(op):
-        return request(role, op, a.id)
+    def send(op, key=""):
+        return request(role, op, a.id, proof=key)
 
     if a.action == "ack":
         return acknowledge(ROOT, a.id, send)

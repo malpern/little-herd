@@ -334,3 +334,39 @@ To pause, create `~/.local/state/little-herd-jobs/paused` on the Mini, cancel
 unstarted work and reconcile active IDs before replacing either trust file or
 worker. Keep using the existing project workflow. Move the pause marker aside
 to reopen admission. Run `python3 -B test_jobs.py` for isolated checks.
+
+## Hand off a Little Herd task between Macs
+
+Install the pilot with `install-observer --jobs --handoffs` and `install-window`
+on each development Mac. Keep the Mini coordinator and observers running.
+Use **Work Placement → Handoffs → New Session** or use Terminal.
+
+1. Run `herd handoff start codex review` or `herd handoff start claude plan`.
+   Both support review, plan and tests. Each opens a fresh foreground session
+   at the approved Little Herd revision. Check folder trust yourself. Exit
+   normally with a clean tree. Changes remain in that checkout.
+2. Review the route with `herd handoff list` or `herd handoff show ID`.
+   On the source use `herd handoff confirm ID` or append `--note-stdin`
+   and enter one nonsecret line (500 characters maximum). Use
+   `herd handoff cancel ID` to withdraw before pickup.
+3. On the other Mac run `herd handoff accept ID`. Check the revision and
+   provider in Terminal. While it is open, choose **I See the Session**
+   or run `herd handoff ack ID` in another terminal there. Ask the new
+   agent to read `.git/little-herd-handoff.txt` if useful. Exit cleanly.
+   Finished records the session lifecycle only. Verify work separately.
+
+No transcript, credentials or edits travel. The optional note is private
+to the Mini control record until pickup or cancellation and retained in
+the destination checkout after delivery. Review and pickup each expire
+after 24 hours. A dropped connection after exit can be reconciled on the
+same Mac with `herd handoff recover ID`. This only resends a saved receipt.
+If no receipt exists, inspect both terminals and checkouts before doing
+anything else. Never repeat an uncertain launch. Keep the checkouts until
+you have verified the outcome.
+
+For optional cached placement hints use `herd hook codex status`, then
+`herd hook codex enable` or `herd hook codex disable`. Substitute claude
+for Claude Code. Preferences are separate on each Mac. Review any provider
+trust prompts. Disable enabled hooks before uninstalling the pilot. Turn off
+notifications in Handoffs and return to the previous CLI and Work app together
+after all open sessions have exited. The existing manual transfer stays available.

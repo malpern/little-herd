@@ -1,8 +1,22 @@
 import SwiftUI
 
 #if HERD_WORK
+    import UserNotifications
+
+    private final class PickupAlerts: NSObject, UNUserNotificationCenterDelegate {
+        nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+            let id = response.notification.request.identifier
+            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+                  id.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
+                  let url = URL(string: "littleherd-work://handoff/\(id)") else { return }
+            await MainActor.run { _ = NSWorkspace.shared.open(url) }
+        }
+    }
+
     @main
     struct WorkPilot: App {
+        private let alerts = PickupAlerts()
+        init() { UNUserNotificationCenter.current().delegate = alerts }
         var body: some Scene {
             Window("Work Placement", id: "placement") { WorkPlacementView() }
                 .defaultSize(width: 920, height: 650)
@@ -51,17 +65,28 @@ private struct WorkReport: Decodable {
 
 /// Read the local mirror or contact the coordinator for explicit job commands. Drain stdout before waiting so a large snapshot cannot fill the pipe.
 private enum WorkReader {
-    nonisolated static func read(_ arguments: [String]) throws -> Data {
+    nonisolated static func read(_ arguments: [String], input: String? = nil) throws -> Data {
         let process = Process()
         process.executableURL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin/herd")
         process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
+        let stdin = Pipe()
+        if input != nil { process.standardInput = stdin }
         try process.run()
+        if let input {
+            try stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+            try stdin.fileHandleForWriting.close()
+        }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw CocoaError(.fileReadUnknown) }
+        guard process.terminationStatus == 0 else {
+            if let object = try? JSONDecoder().decode([String: String].self, from: data), let message = object["error"] {
+                throw NSError(domain: "Herd", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
         return data
     }
 }
@@ -72,7 +97,19 @@ struct WorkPlacementView: View {
     #endif
     @State private var snapshot: WorkSnapshot?
     @State private var report: WorkReport?
-    @State private var selection: String? = ".jobs"
+    @State private var selection: String? = CommandLine.arguments.contains("--handoffs") ? ".moves" : ".jobs"
+    @State private var chosenMove: String?
+    @State private var moves: HandoffFeed?
+    @State private var offline = false
+    @State private var reloadMoves = 0
+    #if HERD_WORK
+        @AppStorage("handoffAlerts") private var alertsEnabled = false
+        @AppStorage("lastPickup") private var lastPickup = ""
+    #endif
+    private var incoming: HandoffFeed.Move? {
+        guard let moves, !offline else { return nil }
+        return moves.rows.first { ($0.target == moves.role && $0.state == "offered") || ($0.source == moves.role && $0.state == "review") }
+    }
     @State private var lane = "full"
     @State private var runtime = ""
     @State private var revision = 0
@@ -86,7 +123,7 @@ struct WorkPlacementView: View {
                           "full": "Full build", "focused": "Focused check", "simulator": "Simulator", "portable": "Portable check"]
     private var history: Bool { selection == ".history" }
     private var query: [String] {
-        if selection == ".jobs" { return ["dashboard", "--fleet"] }
+        if selection == ".moves" || selection == ".jobs" { return ["dashboard", "--fleet"] }
         if history { return ["report"] }
         var args = ["dashboard"]
         if !runtime.isEmpty { args += ["simulator", "--runtime", runtime] }
@@ -115,6 +152,7 @@ struct WorkPlacementView: View {
             List(selection: $selection) {
                 Section {
                     Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
+                    Label("Handoffs", systemImage: "arrow.right.arrow.left").badge(incoming == nil ? 0 : 1).tag(".moves")
                     Label("Machine Activity", systemImage: "chart.bar").tag(".history")
                 }
                 Section("Toolchains") {
@@ -128,7 +166,13 @@ struct WorkPlacementView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 250)
         } detail: {
             Group {
-                if selection == ".jobs" {
+                if selection == ".moves" {
+                    if offline {
+                        ContentUnavailableView("Can’t reach Handoffs", systemImage: "wifi.slash", description: Text("Check the Mac mini connection and the handoff installation on both Macs."))
+                    } else if let moves {
+                        HandoffPane(feed: moves, chosen: $chosenMove) { reloadMoves += 1 }
+                    } else { ProgressView() }
+                } else if selection == ".jobs" {
                     VStack(spacing: 0) {
                         #if !HERD_WORK
                             if let monitor {
@@ -161,6 +205,43 @@ struct WorkPlacementView: View {
             }
         }
         .frame(minWidth: 840, minHeight: 620)
+        .onOpenURL { url in
+            guard url.scheme == "littleherd-work", url.host == "handoff", url.path.range(of: "^/[a-f0-9]{32}$", options: .regularExpression) != nil else { return }
+            chosenMove = url.lastPathComponent
+            selection = ".moves"
+            reloadMoves += 1
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selection != ".moves", let incoming {
+                HStack {
+                    Label(incoming.state == "review" ? "Session ready to hand off" : "A session is ready to pick up", systemImage: "arrow.right.arrow.left")
+                    Spacer()
+                    Button("Review") { chosenMove = incoming.id; selection = ".moves" }
+                }.padding().background(.bar)
+            }
+        }
+        .task(id: [revision, reloadMoves, selection == ".moves" ? 1 : 0]) {
+            while !Task.isCancelled {
+                do {
+                    let data = try await Task.detached(priority: .utility) { try WorkReader.read(["handoff", "list"]) }.value
+                    guard !Task.isCancelled else { return }
+                    moves = try JSONDecoder().decode(HandoffFeed.self, from: data)
+                    offline = false
+                    #if HERD_WORK
+                        if alertsEnabled, let incoming, incoming.id != lastPickup {
+                            let content = UNMutableNotificationContent()
+                            content.title = incoming.state == "review" ? "Ready to hand off" : "Ready to pick up"
+                            content.body = incoming.provider == "codex" ? "Review the Codex session in Little Herd." : "Review the Claude Code session in Little Herd."
+                            do {
+                                try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: incoming.id, content: content, trigger: nil))
+                                lastPickup = incoming.id
+                            } catch { alertsEnabled = false }
+                        }
+                    #endif
+                } catch { if !Task.isCancelled { offline = true } }
+                try? await Task.sleep(for: .seconds(selection == ".moves" ? 5 : 45))
+            }
+        }
         .onChange(of: lane) { if lane != "simulator" { runtime = "" } }
         .onChange(of: selection) { runtime = ""; lane = "full"; copied = false }
         .task(id: query + [String(revision)]) {
@@ -868,6 +949,244 @@ private struct JobTimeline: View {
                     }
                 }
             }
+        }
+    }
+}
+
+private struct HandoffFeed: Decodable {
+    struct Host: Decodable {
+        let reason: String
+        let age, agents, builds, guests, runners: Int?
+    }
+    struct Move: Identifiable, Decodable {
+        struct Event: Decodable { let state: String; let at: Double }
+        let id, source, target, provider, task, sha, state: String
+        let history: [Event]
+        let at: Double
+        var done: Bool { ["finished", "cancelled", "stopped"].contains(state) }
+    }
+    let rows: [Move]
+    let hosts: [String: Host]
+    let role, sha: String
+    let hooks: [String: Bool]
+}
+
+private struct HandoffPane: View {
+    let feed: HandoffFeed
+    @Binding var chosen: String?
+    let refresh: () -> Void
+    @State private var provider = "codex"
+    @State private var purpose = "review"
+    @State private var sending = false
+    @State private var error = ""
+    #if HERD_WORK
+        @AppStorage("handoffAlerts") private var alertsEnabled = false
+    #endif
+    @State private var confirmation: HandoffFeed.Move?
+    @State private var note = ""
+    private let titles = ["starting": "Preparing the project", "working": "In Terminal", "review": "Ready to hand off", "offered": "Waiting for pickup", "preparing": "Opening on the other Mac", "waiting": "Confirm the new session", "accepted": "Picked up", "finished": "Finished", "stopped": "Stopped", "cancelled": "Cancelled"]
+    private let tasks = ["review": "Review workload recommendations", "tests": "Review test coverage", "plan": "Plan the next change"]
+    private func mac(_ host: String) -> String { host == "air" ? "MacBook Air" : "Mac mini" }
+    private func name(_ key: String) -> String { key == "codex" ? "Codex" : "Claude Code" }
+
+    private func send(_ args: [String], note: String? = nil) {
+        sending = true
+        error = ""
+        Task {
+            defer { sending = false; refresh() }
+            do {
+                _ = try await Task.detached(priority: .userInitiated) { try WorkReader.read(args, input: note) }.value
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func terminal(_ args: [String]) {
+        guard args.allSatisfy({ $0.range(of: "^[a-z0-9]+$", options: .regularExpression) != nil }) else { return }
+        do {
+            let file = FileManager.default.temporaryDirectory.appending(path: "Little Herd \(UUID().uuidString).command")
+            let command = "#!/bin/zsh\n/usr/bin/unlink \"$0\"\nexec \"$HOME/.local/bin/herd\" handoff " + args.joined(separator: " ") + "\n"
+            try command.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            if !NSWorkspace.shared.open(file) { self.error = "Couldn’t open Terminal." }
+            chosen = nil
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func device(_ host: String, active: Bool) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: host == "air" ? "laptopcomputer" : "macmini")
+                .font(.system(size: 42, weight: .medium)).frame(height: 54)
+                .foregroundStyle(active ? Color.accentColor : .secondary)
+            Text(mac(host)).font(.headline)
+            Text(host == feed.role ? "This Mac" : "Other Mac").font(.callout).foregroundStyle(.secondary)
+        }.frame(width: 130)
+    }
+
+    private func route(_ row: HandoffFeed.Move?) -> some View {
+        let source = row?.source ?? feed.role
+        let target = row?.target ?? (source == "air" ? "mini" : "air")
+        let arrived = ["accepted", "finished"].contains(row?.state ?? "")
+        let moving = ["offered", "preparing", "waiting"].contains(row?.state ?? "")
+        return HStack(spacing: 10) {
+            device(source, active:!arrived)
+            VStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    Capsule().fill(Color.accentColor.opacity(0.45)).frame(height: 2)
+                    Image(systemName: arrived ? "checkmark.circle.fill" : moving ? "arrow.right.circle.fill" : "terminal.fill")
+                        .font(.title).foregroundStyle(arrived ? Color.green : Color.accentColor)
+                    Capsule().fill((arrived || moving ? Color.accentColor : .secondary).opacity(0.45)).frame(height: 2)
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                Text(name(row?.provider ?? provider)).font(.callout.weight(.medium))
+            }.frame(maxWidth: 200)
+            device(target, active: arrived || moving)
+        }.frame(maxWidth: .infinity).padding(.vertical, 20)
+            .background(LinearGradient(colors: [Color.accentColor.opacity(0.10), Color.indigo.opacity(0.045)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func availability(_ target: String) -> some View {
+        let host = feed.hosts[target]
+        let reason = host?.reason ?? "Waiting for a fresh report"
+        return DisclosureGroup {
+            if let host, let age = host.age {
+                Text("\(host.agents ?? 0) agent processes · \(host.builds ?? 0) builds · \(host.runners ?? 0) CI workers · \(host.guests ?? 0) guests · \(age)s ago")
+            }
+            Text("Little Herd checks the revision and tools again before opening Terminal.").foregroundStyle(.secondary)
+        } label: {
+            Label(reason.isEmpty ? "\(mac(target)) has capacity" : "\(mac(target)) · \(reason)", systemImage: reason.isEmpty ? "checkmark.circle" : "clock")
+                .foregroundStyle(reason.isEmpty ? Color.secondary : .orange)
+        }
+    }
+
+    @ViewBuilder private func controls(_ r: HandoffFeed.Move) -> some View {
+        let ready = feed.hosts[r.target]?.reason.isEmpty == true && r.sha == feed.sha && Date().timeIntervalSince1970 - r.at <= 86400
+        Text(titles[r.state] ?? "Check Terminal").font(.title2.bold())
+        if ["review", "offered"].contains(r.state) {
+            availability(r.target)
+            if Date().timeIntervalSince1970 - r.at > 86400 || r.sha != feed.sha { Text("This review expired. Start a new session.") }
+        }
+        if r.state == "working" {
+            Text("Finish your turn and quit \(name(r.provider)) on \(mac(r.source)). A clean checkout can then be handed off.")
+        } else if r.state == "stopped" {
+            Text("Check the original Terminal for changes or a setup problem. Your checkout stays on that Mac.")
+        } else if r.state == "offered" && r.source == feed.role {
+            Text("Open Handoffs on \(mac(r.target)) to pick this up.")
+        } else if r.state == "waiting" {
+            Text("Only confirm once you see \(name(r.provider)) open on \(mac(r.target)).")
+        }
+        HStack {
+            if r.source == feed.role && ["review", "offered"].contains(r.state) {
+                Button("Cancel Handoff") { send(["handoff", "cancel", r.id]) }
+                if r.state == "review" {
+                    Button("Hand Off…") { note = ""; confirmation = r }.buttonStyle(.borderedProminent).disabled(!ready)
+                }
+            } else if r.target == feed.role && r.state == "offered" {
+                Button("Pick Up in Terminal") { terminal(["accept", r.id]) }.buttonStyle(.borderedProminent).disabled(!ready)
+            } else if r.target == feed.role && r.state == "waiting" {
+                Button("I See the Session") { send(["handoff", "ack", r.id]) }.buttonStyle(.borderedProminent)
+            }
+        }
+        DisclosureGroup("Activity") {
+            ForEach(r.history.indices, id: \.self) { index in
+                let step = r.history[index]
+                HStack {
+                    Text(Date(timeIntervalSince1970: step.at), style: .time).foregroundStyle(.secondary)
+                    Text(titles[step.state] ?? step.state)
+                    Spacer()
+                }
+            }
+            Text(r.id).font(.caption.monospaced()).textSelection(.enabled)
+            if !r.done { Button("Recover Saved Exit") { send(["handoff", "recover", r.id]) } }
+        }
+    }
+
+    var body: some View {
+        let current = chosen == nil ? feed.rows.first(where: { !$0.done }) : feed.rows.first(where: { $0.id == chosen })
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Text("Handoffs").font(.largeTitle.bold())
+                    Spacer()
+                    if current != nil { Button("New Session") { chosen = "" } }
+                }
+                if let current {
+                    Text("Little Herd  ·  \(tasks[current.task] ?? current.task)  ·  \(current.sha.prefix(8))")
+                    route(current)
+                    controls(current)
+                } else if let chosen, !chosen.isEmpty {
+                    Text("This handoff isn’t available.").foregroundStyle(.secondary)
+                    Button("Show Sessions") { self.chosen = nil }
+                } else {
+                    route(nil)
+                    Text("Start here, pick up on another Mac").font(.title2.bold())
+                    Text("Start a Little Herd session in Terminal. When you quit, choose whether to send the task and revision. Your conversation and edits stay here.").foregroundStyle(.secondary)
+                    HStack {
+                        Picker("Agent", selection: $provider) {
+                            Text("Codex").tag("codex")
+                            Text("Claude Code").tag("claude")
+                        }.labelsHidden().pickerStyle(.segmented).frame(width: 200)
+                        Picker("Task", selection: $purpose) {
+                            ForEach(["review", "tests", "plan"], id: \.self) { key in Text(tasks[key] ?? key).tag(key) }
+                        }.labelsHidden()
+                    }
+                    Button("Start in Terminal") { terminal(["start", provider, purpose]) }.buttonStyle(.borderedProminent).controlSize(.large)
+                    availability(feed.role == "mini" ? "air" : "mini")
+                }
+                if !error.isEmpty { Text(error).foregroundStyle(.orange) }
+                Divider()
+                if !feed.rows.isEmpty {
+                    Text("Recent Sessions").font(.headline)
+                    ForEach(feed.rows) { r in
+                        Button { chosen = r.id } label: {
+                            HStack {
+                                Image(systemName: r.done ? "clock" : "terminal").foregroundStyle(.secondary)
+                                Text(name(r.provider))
+                                Text(tasks[r.task] ?? r.task).foregroundStyle(.secondary)
+                                Spacer()
+                                Text(titles[r.state] ?? r.state)
+                                Text(Date(timeIntervalSince1970: r.at), style: .time).foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right").font(.caption)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+                #if HERD_WORK
+                    Toggle("Notify me when a handoff needs review", isOn: Binding(get: { alertsEnabled }, set: { value in
+                        if !value { alertsEnabled = false; return }
+                        Task {
+                            alertsEnabled = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) == true
+                            if !alertsEnabled { error = "Allow notifications for Little Herd Work in System Settings." }
+                            refresh()
+                        }
+                    }))
+                #endif
+                DisclosureGroup("Build suggestions on this Mac") {
+                    Text("Adds a prompt hook to the selected app’s settings. Suggestions use cached project checks. Restart the session and review hook trust in the app.").foregroundStyle(.secondary)
+                    ForEach(["codex", "claude"], id: \.self) { key in
+                        Toggle(name(key), isOn: Binding(get: { feed.hooks[key] == true }, set: { send(["hook", key, $0 ? "enable" : "disable"]) })).toggleStyle(.switch)
+                    }
+                }
+            }.padding(28).frame(maxWidth: 760).frame(maxWidth: .infinity).disabled(sending)
+        }
+        .sheet(item: $confirmation) { r in
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Hand off to \(mac(r.target))?").font(.title2.bold())
+                Label("\(name(r.provider))  ·  Little Herd  ·  \(r.sha.prefix(8))", systemImage: "terminal")
+                Text(tasks[r.task] ?? r.task)
+                TextField("Optional next step", text: $note)
+                Text("The other Mac gets a fresh checkout and your note. Leave out secrets, code and conversation history.").foregroundStyle(.secondary)
+                HStack {
+                    Text("\(note.count)/500").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { confirmation = nil }.keyboardShortcut(.cancelAction)
+                    Button("Hand Off") {
+                        send(["handoff", "confirm", r.id, "--note-stdin"], note: note)
+                        confirmation = nil
+                    }.keyboardShortcut(.defaultAction).disabled(note.unicodeScalars.count > 500)
+                }
+            }.padding(24).frame(width: 430)
         }
     }
 }
