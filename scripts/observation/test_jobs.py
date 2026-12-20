@@ -317,9 +317,69 @@ def test(i):
             assert not list(h["events"]([row]))
             assert h["report"]([row])["workload"]["estimateError"]["median"] == -3
 
+        elif i == 49:
+            row.update(
+                state="passed",
+                reserved=101,
+                sent=102,
+                started=103,
+                prepared=105,
+                slotAcquired=105.1,
+                executionStart=109,
+                executionEnd=110,
+                finished=111,
+            )
+            h["grade"](row)
+            assert (
+                row["queue"] == 0.1
+                and row["preflight"] == 3.9
+                and row["resourceGrade"] == "A"
+            )
+        elif i in (50, 51):
+            source = root / "source"
+            source.mkdir()
+
+            def warm():
+                return h["herd_verify"](
+                    "warm",
+                    source,
+                    lambda *args: "524288" if i == 51 else "2000",
+                    lambda: root / "cache",
+                )
+
+            if i == 51:
+                reject(warm)
+                assert source.exists()
+            else:
+                assert warm()[1] == h["HERD_PIN"]["sha"] and (root / "cache").is_dir()
+        elif i in (52, 53):
+            cache = root / "cache"
+            cache.mkdir()
+            pin = h["manifest"]("workload")
+            calls = []
+
+            def fake(base, *args):
+                calls.append(args)
+                if args[0] == "ls-remote":
+                    return pin["sha"] + " refs/heads/main"
+                if base == cache and i == 53:
+                    return "0" * 40
+                return pin["sha"]
+
+            def stage():
+                return h["herd_stage"](
+                    root / "work", pin, fake, lambda: cache, lambda *_: None
+                )
+
+            if i == 53:
+                reject(stage)
+                assert not any(args[0] == "fetch" for args in calls)
+            else:
+                assert stage() and any(cache.as_uri() in args for args in calls)
+
 
 if __name__ == "__main__":
-    cases = list(range(49))
+    cases = list(range(54))
     random.shuffle(cases)
     with cf.ThreadPoolExecutor(6) as pool:
         list(pool.map(test, cases))

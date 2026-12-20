@@ -1,8 +1,7 @@
 # Little Herd observation CLI
 
 This optional Python 3.9+ observer works independently of the Mac app.
-Work Placement reads its local JSON. Only the separate Activity pane and
-`herd job` commands can request approved KeyPath checks. The
+Work Placement reads its local JSON. Checks and `herd job` share one queue for Little Herd and KeyPath. The
 [implementation plan](../../Documentation/HANDOFF.md#development-work-placement)
 describes all four phases.
 
@@ -197,16 +196,78 @@ No service runs on either peer. Their last snapshot expires automatically.
 Rerun the collector installer to resume. Build and agent entry points are
 unchanged throughout.
 
+## Run a check
+
+Open **Little Herd Work** or run `herd window`. In **Checks**, choose the
+project, check and destination. **Best Mac** keeps the Air free when the
+estimated advantage of using it is small. **This Mac** restricts Little Herd
+to the requesting Mac. Review the destination and revision, then click Run.
+The app checks again before launch. If the preferred Mac changes, review
+again. Availability and safety rules still apply to local runs.
+
+Open a run for **Why here?**, **Timeline** and **Technical Details**.
+The options menu offers Reserve Only, cancellation before launch, and pause
+or resume for this check across both Macs. **Show All** includes blocked,
+cancelled and shared requests. The top menu compares run times. The window
+refreshes every three seconds during a run and every eight seconds otherwise.
+Agent handoffs appear separately for up to ten minutes when the local monitor
+writes a transfer event. No prompts or session contents enter the queue.
+
+### Little Herd
+
+```sh
+herd job plan mac --project little-herd --agent codex
+herd job plan mac --project little-herd --local
+herd job plan simulator --project little-herd --runtime iOS-27.3@24C64
+herd job plan simulator --project little-herd --runtime tvOS-27.3@24K310
+herd job plan warm --project little-herd
+herd job approve ID
+herd job status ID
+herd job disable tvos
+herd job enable tvos
+```
+
+The reviewed policy in `herd-job` pins origin/main at 805732e, the package
+lock and Apple silicon Xcode 27C47 with Swift 6.4.4 and SDK builds.
+The Macs need the same reviewed worker, SSH access in both directions,
+`build-slot` and the little-herd project inventory. The Air forwards decisions
+to the Mini. Each target fetches into a new private clone under
+`~/local-code/little-herd-worktrees/herd-ID`. A newer main requires review
+and a pin update on both Macs. Local edits never enter the run.
+
+* **Workload tests** checks ten named cases in a private xcresult bundle.
+  Derived data stays separate and package resolution uses the committed lock.
+* **Simulator builds** compile HerdByteCount and SSHHostName into an arm64
+  library. Each job checks a private simulator set and exact available runtime,
+  SDK and platform. No simulator boots. These builds do not test an app UI.
+  Missing runtimes exclude only the affected machine.
+* **Prepare source** stages one immutable source cache per policy and host.
+  It requires at least 75% idle CPU, 100 GiB available, no busy slots,
+  CI or guests, and limits the saved checkout to 512 MiB. Subsequent runs
+  verify the remote tip and fetch only that commit from the local cache.
+  No DerivedData or signing state is shared. Existing evidence is retained.
+
+The coordinator considers two healthy readings and ranks eligible Macs by
+estimated queue, setup, transfer, final checks, execution, verification and
+return. Initial costs are assumptions. Later estimates use medians for matching
+host, policy and cache state. The Air carries a 15-second preference for
+keeping it available. A small uncertain gain favors staying local. A recently
+busy local Mac can warrant waiting one sample before a new review.
+
+An identical active run can serve multiple requests. Follow the original
+from the shared row. A different check waits up to ten minutes in approval
+order. Choose Run again when capacity returns. Waiting never starts a job
+unattended. Pause one check with `disable` using workload, ios, tvos, warm,
+mac (KeyPath) or portable. Pausing closes pending reservations for that check
+and leaves launched work alone. Use `enable` to reopen it. The global pause
+below takes precedence.
+
 ## Opt-in KeyPath jobs
 
-In **Work Placement → Activity**, select a check and choose **Review Request**.
-Read the route, source and capacity sample, then approve the reservation. Choose
-**Run** within 90 seconds or cancel before launch. The Air and Mini see the same
-queue. Open any row for its decision timeline, identity and result. Activity
-refreshes every three seconds with active work and every eight seconds otherwise.
-A local agent handoff appears separately for up to ten minutes when the monitor
-writes a transfer event. The integrated window also shows monitor progress.
-No prompts, shell commands or session contents enter the queue.
+Choose **KeyPath** in Checks. Profile tests run on the Mini and portable
+checks run on Linux. KeyPath uses the separate trust file described below.
+The lifecycle commands work for both projects. Only KeyPath jobs enter
+`herd job events` for its independent evaluator.
 
 The CLI returns JSON. An agent can label a request with `--agent codex` or
 `--agent claude`. This is a display label, never authorization.
@@ -237,7 +298,7 @@ Pass `--jobs` to each observer install with `herd-job` beside the installer.
 This adds no daemon. The pilot assumes trusted accounts with verified SSH keys.
 The Air uses `malpern@mini`, the coordinator uses `linux-watchdog` for Linux
 and `mini` for read-only CI slot occupancy. Keep the worker binaries and pins
-outside all submitted checkouts. Only the collector and Linux need matching
+outside all submitted checkouts. For KeyPath, only the collector and Linux need matching
 private `~/.config/little-herd-observe/keypath.json` files (mode 0600).
 An operator must review the exact pushed master, scripts, dependencies and
 submodule before installing pins. The following prints a candidate from a

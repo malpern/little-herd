@@ -2214,13 +2214,13 @@ stop the LaunchAgent and retain the evidence. No automatic phase transition.
 and evidence. The KeyPath maintainer approved five explicit passes from
 KarabinerProfileSelectionTests and separate pilot reporting. They retain the
 product, CI, test semantics, shared workflow and independent evaluator.
-Coordinate before touching those entry points. The Air is a client only.
+Coordinate before touching those entry points. For KeyPath the Air is a client only.
 The Mini serializes approvals and also runs the unsigned Mac check. Linux
 runs the portable check under its existing Rust toolchain. Both Macs have
 the separate Work pilot. The integrated window is on this branch.
 
 Use [the operator guide](../scripts/observation/README.md#opt-in-keypath-jobs)
-for trust pins, commands, recovery and rollback. In Activity, review a plan,
+for trust pins, commands, recovery and rollback. In Checks, review a plan,
 reserve, run or cancel before dispatch, and reconcile the original ID after
 a disconnect. The route diagram distinguishes proposed from acknowledged
 work. Each row records decision evidence, timing and result. Existing local
@@ -2255,28 +2255,43 @@ pause Mini admission, reconcile outstanding IDs and use existing local workflows
 
 #### Phase 3 — Generalize and tune
 
-**CLI and window.** Expose project and job selection, simulator build, expected
-finish with setup and queue costs, cache preparation, duplicate outcomes and
-local overrides in both interfaces. Show the same verification evidence, outcome
-and rollback control in job details and CLI output.
+**Installed on both Macs, December 20.** [Checks and CLI](../scripts/observation/README.md#run-a-check)
+share one opt-in queue. Little Herd owns policy, its ten unsigned workload
+tests, iOS and tvOS simulator library builds and bounded source preparation.
+The simulator targets cover two portable Swift types, with no app or boot.
+Keep KeyPath reporting separate. This branch does not update production.
+The worker pins the reviewed main revision. Review a changed main before
+updating the pin. Keep managed lab and physical devices out of this path.
 
-**Owners.** Little Herd maintains the common policy. Each project owns its
-manifest and artifact verifier. Add Little Herd's unsigned Mac tests as a
-second project, then a simulator lane with exclusive device sets and runtime
-checks. Keep signing and physical device tests on explicitly authorized hosts.
+**Live evidence.** Seven Mini runs and one Air run of Little Herd 805732e passed.
+All times below are seconds from request, including approval. Each check
+covers one distinct revision, so first-success statistics have n = 1 per check.
+The field order for grades is resource use then worst issue.
 
-Rank eligible destinations by expected queue, setup, transfer, build, test,
-verification and return time. Include waiting locally. Learn from comparable
-lanes and cache states. Use prediction uncertainty to avoid needless movement,
-a recovery window to prevent oscillation, and queue aging for fairness.
-Warm versioned caches off peak under disk budgets. Share an in-flight result
-only for equivalent trusted inputs, environments, isolation, permissions and
-outputs. Record evidence for every avoided duplicate.
+| Check | Runs | Median / p95 | Setup by run | Recorded wait by run | Grades in order |
+| --- | ---: | --- | --- | --- | --- |
+| Workload | 2 | 28.79 / 30.64 | 2.30, 2.40 | 0.68, 0.74 | A/B, A/A |
+| iOS | 2 | 5.41 / 5.47 | 2.32, 3.08 | 0.80, 0.76 | B/A, B/A |
+| tvOS Mini | 3 | 5.36 / 8.27 | 2.43, 2.46, 2.06 | 0.82, 4.27, 0.16 | C/B, F/B, A/A |
+| tvOS Air | 1 | 8.58 / 8.58 | 4.09 | 0.14 | A/A |
 
-**Exit gate.** Repeat the phase 2 measurements for both projects. Require a
-better tail or lower interactive pressure without a material CI or lab regression.
-Disable any problematic adapter independently. Keep a local override and never
-retry a genuine failure on a faster host to obtain a pass.
+Two early runs lost status and reconciled while the older client was still
+polling. No failed executions or retries. The Air's later request ran on
+the Mini in 26.4 seconds from launch versus 34.6 predicted. A second request
+reused the same artifact. Cross-Mac pause refused cache preparation.
+Cache publication, reuse and mismatch were tested with isolated fakes.
+The first six runs counted in-slot preflight as wait. Retain those grades.
+The final Mini tvOS run separated 0.16 seconds of build wait and 0.60 seconds of
+preflight. Once healthy, the Air ran a small tvOS library build via This Mac. Both
+platforms produced arm64 simulator libraries for SDK 27.3. See the Phase 2 KeyPath measurements.
+
+**Remaining exit gate.** Do not infer a speedup from repeated checks.
+Collect matched trials for both projects, measure pressure per interactive
+hour and CI/lab impact before wider defaults. The first 98 mixed observations
+included 28 pressure readings with slots free out of 97 available Air samples.
+Validate live warm cache reuse when an idle window permits. Roll back a check
+from its options menu or `herd job disable`. Preserve failures and reconcile
+active IDs before changing workers.
 
 #### Phase 4 — Integrate with people and agents
 

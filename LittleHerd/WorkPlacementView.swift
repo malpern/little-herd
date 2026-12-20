@@ -345,6 +345,7 @@ private func checkName(_ id: String) -> String {
 private struct VerificationRequest: Decodable, Identifiable {
     let id, job, sha, host, owner, state, reason, lane: String
     let kanata, project, runtime, sharedWith, artifact, sharedState: String?
+    let slotAcquired, preflight: Double?
     let local: Bool?
     let expectedFinish, estimate: Double?
     let choices: [HostChoice]?
@@ -386,7 +387,7 @@ private struct VerificationSummary: Decodable {
     struct Duration: Decodable { let n: Int; let median, p95: Double }
     let duplicates: Int?
     let attempts, passed, failed, refused, retries, interrupted, stale: Int
-    let firstVerified, commitToVerified, queue, setup, estimateError: Duration?
+    let firstVerified, commitToVerified, queue, setup, estimateError, preflight: Duration?
 }
 
 private struct ProjectChecks: View {
@@ -405,7 +406,7 @@ private struct ProjectChecks: View {
     @State private var showDetails = false
     private var lanes: [String] { project == "little-herd" ? ["workload", "ios", "tvos", "warm"] : ["mac", "portable"] }
     private var recent: [VerificationRequest] {
-        jobs.filter { showHistory || !["cancelled", "blocked"].contains($0.state) }
+        jobs.filter { showHistory || !["cancelled", "blocked", "shared"].contains($0.state) }
     }
     @State private var refresh = 0
     @State private var opened = false
@@ -413,6 +414,7 @@ private struct ProjectChecks: View {
     @State private var metrics: [String: VerificationSummary] = [:]
     @State private var showReport = false
 
+    private func followers(_ row: VerificationRequest) -> Int { jobs.filter { $0.sharedWith == row.id }.count }
     private var item: VerificationRequest? { jobs.first { $0.id == selected } }
 
     private func send(_ action: String, _ argument: String) {
@@ -438,7 +440,7 @@ private struct ProjectChecks: View {
                 jobs.insert(row, at: 0)
                 selected = row.id
             } catch {
-                message = "Could not confirm the change. Check the queue and reconcile the same ID before another launch."
+                message = "Couldn’t confirm the change. Refresh to see whether the check started."
             }
         }
     }
@@ -503,7 +505,7 @@ private struct ProjectChecks: View {
                 Button { selected = latest.id } label: { RouteDiagram(row: latest, offline: unavailable) }.buttonStyle(.plain)
             }
             if unavailable {
-                Label("Coordinator unavailable. Results may be stale. Refresh before submitting work.", systemImage: "wifi.slash").foregroundStyle(.orange)
+                Label("Can’t reach the Mac mini. Showing the last known results.", systemImage: "wifi.slash").foregroundStyle(.orange)
             }
             if !message.isEmpty, selected == nil { Text(message).foregroundStyle(.orange) }
             HStack {
@@ -522,7 +524,12 @@ private struct ProjectChecks: View {
                             Image(systemName: row.state == "passed" ? "checkmark.circle.fill" : row.active ? "clock" : "doc.text")
                                 .foregroundStyle(tint(row)).frame(width: 22)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(row.title).font(.headline)
+                                HStack {
+                                    Text(row.title).font(.headline)
+                                    if followers(row) > 0 {
+                                        Label("Shared", systemImage: "person.2").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
                                 Text(row.destination + (row.count != nil ? "  ·  " + row.result : "") + (row.agent == "codex" ? "  ·  Codex" : row.agent == "claude" ? "  ·  Claude Code" : "")).font(.callout).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -579,7 +586,8 @@ private struct ProjectChecks: View {
                                     LabeledContent("Retries / interruptions / stale", value: "\(stats.retries) / \(stats.interrupted) / \(stats.stale)")
                                     duration("Request to verification", stats.firstVerified)
                                     duration("Commit to verification", stats.commitToVerified)
-                                    duration("Slot wait", stats.queue)
+                                    duration("Build wait", stats.queue)
+                                    duration("Final checks", stats.preflight)
                                     duration("Setup", stats.setup)
                                     duration("Actual minus estimate", stats.estimateError)
                                 }
@@ -624,18 +632,25 @@ private struct ProjectChecks: View {
             }
             Form {
                 Section {
-                    RouteDiagram(row: row, offline: unavailable)
+                    RouteDiagram(row: jobs.first { $0.id == row.sharedWith } ?? row, offline: unavailable)
+                    if followers(row) > 0 {
+                        Label("\(followers(row) + 1) requests share this run.", systemImage: "person.2")
+                    }
                 }
                 if let seconds = row.estimate, let start = row.sent, let end = row.finished {
                     LabeledContent("Duration", value: String(format: "%.1f s  ·  Estimated %.1f s", end - start, seconds))
                 }
                 if let link = row.sharedWith {
-                    Button("Follow Original Check") { selected = link }
+                    Button("View Shared Result") { selected = link }
                 }
                 if row.state == "planned" || row.state == "queued" || row.active {
                     Section {
                         if let seconds = row.estimate {
+                            let finish = Date(timeIntervalSinceNow: seconds)
                             LabeledContent("Expected duration", value: "About \(Int(seconds.rounded())) seconds")
+                            if row.state == "planned" {
+                                LabeledContent("If you start now") { Text("Done around \(finish, style: .time)") }
+                            }
                         }
                         if let end = row.expectedFinish, row.active, end > Date.now.timeIntervalSince1970 {
                             LabeledContent("Expected finish") { Text(Date(timeIntervalSince1970: end), style: .time) }
@@ -653,7 +668,7 @@ private struct ProjectChecks: View {
                                 Text(choice.host == "air" ? "MacBook Air" : choice.host == "linux" ? "Linux" : "Mac mini").bold()
                                 if choice.reason.isEmpty {
                                     Text("About \(Int(choice.seconds)) s · \(choice.warm ? "Saved source" : "Fresh checkout") · \(choice.n == 0 ? "Initial estimate" : "\(choice.n) earlier runs")")
-                                    Text(["queue", "setup", "transfer", "execution", "verification", "receipt"].map { "\($0.capitalized) \(Int((choice.parts[$0] ?? 0).rounded()))s" }.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary)
+                                    Text(["queue", "setup", "transfer", "preflight", "execution", "verification", "receipt"].filter { choice.parts[$0] != nil }.map { "\($0.capitalized) \(Int((choice.parts[$0] ?? 0).rounded()))s" }.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary)
                                 } else {
                                     Text(choice.reason.capitalizedFirst)
                                     if let wait = choice.wait, wait > 0 {
@@ -686,13 +701,14 @@ private struct ProjectChecks: View {
                             if row.active, let expiry = row.expires { LabeledContent("Lease until") { Text(Date(timeIntervalSince1970: expiry), style: .time) } }
                             if let beat = row.heartbeat { LabeledContent("Last worker update") { Text(Date(timeIntervalSince1970: beat), style: .relative); Text("ago") } }
                             if row.state == "unknown" { Text("The check may still be running. Other launches stay blocked until its status is known.").foregroundStyle(.orange) }
-                            if jobs.contains(where: { $0.active && $0.id != row.id }) { Text("Another request owns the pilot. Wait for its result before reserving.").foregroundStyle(.secondary) }
+                            if jobs.contains(where: { $0.active && $0.id != row.id }) { Text("Another check is running. This one can wait its turn.").foregroundStyle(.secondary) }
                             if let hash = row.resultHash {
                                 if let artifact = row.artifact { Text(artifact).font(.caption.monospaced()) }
                                 if let env = row.environment { Text(env) }
                                 if row.count != nil { LabeledContent("Result", value: row.result) }
                                 if let start = row.sent, let end = row.finished { LabeledContent("Launch to result", value: String(format: "%.2f s", end - start)) }
                                 if let total = row.total { LabeledContent("Request to result", value: String(format: "%.2f s", total)) }
+                                if let preflight = row.preflight { LabeledContent("Final checks", value: String(format: "%.2f s", preflight)) }
                                 if let q = row.queue, let s = row.setup, let e = row.execution { LabeledContent("Queue / setup / execution", value: String(format: "%.2f / %.2f / %.2f s", q, s, e)) }
                                 LabeledContent("Resource use / worst issue", value: "\(row.resourceGrade ?? "N/A") / \(row.issueGrade ?? "N/A")")
                                 Text(hash).font(.caption.monospaced())
@@ -701,7 +717,7 @@ private struct ProjectChecks: View {
                     }
                 }
             }.formStyle(.grouped).textSelection(.enabled)
-            if unavailable || !message.isEmpty { Text(unavailable ? "Coordinator offline. Check status before retrying." : message).foregroundStyle(.orange) }
+            if unavailable || !message.isEmpty { Text(unavailable ? "Can’t reach the Mac mini. Refresh before trying again." : message).foregroundStyle(.orange) }
             HStack {
                 Button("Done") { selected = nil; message = "" }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -714,7 +730,7 @@ private struct ProjectChecks: View {
                         send("plan", row.lane == "workload" ? "mac" : ["ios", "tvos"].contains(row.lane) ? "simulator" : row.lane)
                     }.disabled(unavailable || paused.contains(row.lane))
                 } else if ["planned", "queued"].contains(row.state) {
-                    Button("Run on \(row.destination)") { send("approve", row.id) }
+                    Button(jobs.contains(where: { $0.active && $0.id != row.id }) ? "Join Queue" : "Run on \(row.destination)") { send("approve", row.id) }
                         .disabled(unavailable || paused.contains(row.lane)).buttonStyle(.borderedProminent)
                 } else if row.state == "reserved" {
                     Button("Run on \(row.destination)") { send("launch", row.id) }.disabled(unavailable || paused.contains(row.lane)).buttonStyle(.borderedProminent)
@@ -805,11 +821,11 @@ private struct RouteDiagram: View {
                 }
                 node(row.lane == "ios" ? "iphone" : row.lane == "tvos" ? "appletv" : row.lane == "warm" ? "shippingbox" : "hammer", row.lane == "ios" || row.lane == "tvos" ? "Build" : row.lane == "warm" ? "Source" : "Tests", row.reserved == nil ? "Review" : "Approved", true)
                 link(row.started != nil)
-                node(row.host == "mini" ? "macmini" : row.host == "air" ? "laptopcomputer" : "desktopcomputer", row.destination, row.started == nil ? (row.state == "blocked" ? "Unavailable" : "Suggested") : row.finished == nil ? "Running" : "Ran here", row.started != nil)
+                node(row.host == "mini" ? "macmini" : row.host == "air" ? "laptopcomputer" : "desktopcomputer", row.destination, row.started == nil ? (row.state == "blocked" ? "Unavailable" : "Suggested") : row.finished == nil ? row.outcome : "Ran here", row.started != nil)
                 link(row.finished != nil && row.sent != nil)
                 node(row.state == "passed" ? "checkmark.seal.fill" : row.finished != nil ? "exclamationmark.triangle" : "flag", row.state == "passed" ? "Verified" : "Result", row.result, row.finished != nil)
             }
-            if row.state != "passed" && row.state != "blocked" {
+            if row.finished == nil && row.state != "blocked" {
                 Text(row.route ?? (row.lane == "mac" ? "The Mini runs unsigned Swift tests. The Air stays available for interactive work." : "Linux runs the portable Rust checks. Both Macs stay available.")).font(.callout).foregroundStyle(.secondary)
             }
             if ["blocked", "refused", "unknown", "failed"].contains(row.state) { Label(row.reason, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
@@ -826,9 +842,10 @@ private struct JobTimeline: View {
         add(row.sent, "Dispatched", row.destination)
         add(row.started, "Acknowledged", "The worker started a separate checkout.")
         add(row.prepared, "Inputs checked", "Source and tool versions matched.")
+        add(row.slotAcquired, "Build slot acquired", "Rechecking tools and available capacity.")
         add(row.executionStart, "Running", row.lane == "mac" ? "Acquired build-slot for five tests." : "Started " + row.label.lowercased() + ".")
         add(row.executionEnd, "Checking result", "Recheck source and tool versions.")
-        add(row.interruptedAt, "Connection lost", "Capacity remains held until reconciliation.")
+        add(row.interruptedAt, "Status unavailable", "Waiting for confirmation from the original worker.")
         add(row.reconciledAt, "Reconciled", "Received the original worker record.")
         add(row.finished, row.state.capitalized, row.reason)
         return points.sorted { $0.0 < $1.0 }
