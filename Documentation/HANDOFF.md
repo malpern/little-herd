@@ -2398,6 +2398,27 @@ Stop requesting suite plans, reconcile outstanding IDs, restore the previous
 Work pilot and helpers together, and revert only the placement guidance in
 dotfiles if needed. Leave CI, Linux and the production app alone.
 
+**December 20 checkpoint.** Both developer Macs have the Work pilot and
+the shared instructions (dotfiles e0bafb9). Codex showed UserPromptSubmit
+active after individual review. Both providers returned hints in isolated
+fixtures. Check actual prompt delivery and reported decisions during normal
+work. An enabled setting alone cannot prove receipt. The weekly CLI report
+includes shared lane timing and local slot statistics. Air also reports
+KeyPath fleet finishes independently. A nonzero exit includes unavailable
+attempts. Pressure counts are observations, not continuous minutes.
+
+The Air had no slot records Dec 14–18. As additional context only, Nov 30
+through Dec 4 had 169 Air runs, 29 nonzero, median 26 s and p95 294 s.
+Prioritize matching same-week local checks. If insufficient, report the gap.
+The normal queue, provider reports and slot logs overlap. Never sum them.
+
+Mini qualification on 805732e1 (d75f8ce4155d486a8bd453058755ddb0)
+returned exit 65, with 872 passing and four failing test case lines in
+DesignatedWatcherTests, TransferClearingTests and TransferRehearsalTests.
+Resource grade A, worst issue D. Keep this failure and investigate before
+widening the suite. The 33 focused branch checks passed separately.
+Little Herd owns triage. No changes to KeyPath’s dispatcher or CI.
+
 #### Phase 6 — Cover everyday development work
 
 Planned. Extend the pilot beyond the two full checks to more Xcode

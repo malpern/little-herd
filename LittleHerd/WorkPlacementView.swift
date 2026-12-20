@@ -97,7 +97,7 @@ struct WorkPlacementView: View {
     #endif
     @State private var snapshot: WorkSnapshot?
     @State private var report: WorkReport?
-    @State private var selection: String? = CommandLine.arguments.contains("--handoffs") ? ".moves" : ".jobs"
+    @State private var selection: String? = CommandLine.arguments.contains("--effectiveness") ? ".impact" : CommandLine.arguments.contains("--handoffs") ? ".moves" : ".jobs"
     @State private var chosenMove: String?
     @State private var moves: HandoffFeed?
     @State private var offline = false
@@ -123,7 +123,7 @@ struct WorkPlacementView: View {
                           "full": "Full build", "focused": "Focused check", "simulator": "Simulator", "portable": "Portable check"]
     private var history: Bool { selection == ".history" }
     private var query: [String] {
-        if selection == ".moves" || selection == ".jobs" { return ["dashboard", "--fleet"] }
+        if selection == ".impact" || selection == ".moves" || selection == ".jobs" { return ["dashboard", "--fleet"] }
         if history { return ["report"] }
         var args = ["dashboard"]
         if !runtime.isEmpty { args += ["simulator", "--runtime", runtime] }
@@ -153,6 +153,7 @@ struct WorkPlacementView: View {
                 Section {
                     Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
                     Label("Handoffs", systemImage: "arrow.right.arrow.left").badge(incoming == nil ? 0 : 1).tag(".moves")
+                    Label("Effectiveness", systemImage: "chart.line.uptrend.xyaxis").tag(".impact")
                     Label("Machine Activity", systemImage: "chart.bar").tag(".history")
                 }
                 Section("Toolchains") {
@@ -166,7 +167,9 @@ struct WorkPlacementView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 250)
         } detail: {
             Group {
-                if selection == ".moves" {
+                if selection == ".impact" {
+                    EffectivenessPane(revision: revision)
+                } else if selection == ".moves" {
                     if offline {
                         ContentUnavailableView("Can’t reach Handoffs", systemImage: "wifi.slash", description: Text("Check the Mac mini connection and the handoff installation on both Macs."))
                     } else if let moves {
@@ -414,6 +417,7 @@ private struct HostChoice: Decodable {
 
 private func checkName(_ id: String) -> String {
     switch id {
+    case "suite": "Full Mac suite"
     case "workload": "Workload tests"
     case "ios": "iOS 27.3 build"
     case "tvos": "tvOS 27.3 build"
@@ -485,7 +489,7 @@ private struct ProjectChecks: View {
     @State private var paused = [String]()
     @State private var showHistory = false
     @State private var showDetails = false
-    private var lanes: [String] { project == "little-herd" ? ["workload", "ios", "tvos", "warm"] : ["mac", "portable"] }
+    private var lanes: [String] { project == "little-herd" ? ["workload", "suite", "ios", "tvos", "warm"] : ["mac", "portable"] }
     private var recent: [VerificationRequest] {
         jobs.filter { showHistory || !["cancelled", "blocked", "shared"].contains($0.state) }
     }
@@ -563,6 +567,17 @@ private struct ProjectChecks: View {
                     send("plan", lane == "workload" ? "mac" : ["ios", "tvos"].contains(lane) ? "simulator" : lane)
                 }.buttonStyle(.borderedProminent).keyboardShortcut("n", modifiers: [.command])
                     .disabled(busy || unavailable || loading || paused.contains(lane))
+            }
+            if project == "keypath" {
+                HStack {
+                    Button("Copy Full Verification Command") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("python3 -B Scripts/fleet/fleet.py verify", forType: .string)
+                    }
+                    Text("Run on the Air from a clean, pushed KeyPath checkout.").foregroundStyle(.secondary)
+                }
+            } else if lane == "suite" {
+                Text("Checks pinned main only. Review the revision before running.").foregroundStyle(.secondary)
             }
             if paused.contains(lane) {
                 Label("Paused on both Macs", systemImage: "pause.circle")
@@ -659,7 +674,7 @@ private struct ProjectChecks: View {
                     Text("Run Times").font(.title2.bold())
                     Text("Median and p95 in seconds. First verification includes review time and counts each revision once.").foregroundStyle(.secondary)
                     Form {
-                        ForEach(["workload", "ios", "tvos", "warm", "mac", "portable"], id: \.self) { key in
+                        ForEach(["workload", "suite", "ios", "tvos", "warm", "mac", "portable"], id: \.self) { key in
                             if let stats = metrics[key] {
                                 Section((["mac", "portable"].contains(key) ? "KeyPath · " : "Little Herd · ") + checkName(key)) {
                                     LabeledContent("Shared runs", value: String(stats.duplicates ?? 0))
@@ -1188,5 +1203,149 @@ private struct HandoffPane: View {
                 }
             }.padding(24).frame(width: 430)
         }
+    }
+}
+
+private struct Impact: Decodable {
+    struct Sample: Decodable {
+        let n, failed: Int
+        let median, p95: Double?
+        var label: String {
+            guard let median, let p95 else { return "No samples" }
+            return "\(n) runs · \(failed) nonzero · \(median.formatted())s median · \(p95.formatted())s p95"
+        }
+    }
+
+    struct Hint: Decodable, Identifiable {
+        let id, project, provider, target, choice: String
+    }
+
+    let passed, failed, offloaded, reused, pressure, samples: Int?
+    let role: String
+    let decisions, providers: [String: Int]
+    let recent: [Hint]
+    let baseline, current: Sample?
+    let keypath: [String: Sample]?
+    let start: Double
+    let complete: Bool
+}
+
+private struct EffectivenessPane: View {
+    let revision: Int
+    @State private var trial = false
+    @State private var data: Impact?
+    @State private var error = false
+    @State private var reload = 0
+    @State private var recording = false
+    @State private var rejected = false
+
+    private func record(_ id: String, _ choice: String) {
+        recording = true
+        Task {
+            defer { recording = false; reload += 1 }
+            do {
+                _ = try await Task.detached { try WorkReader.read(["decision", id, choice]) }.value
+                rejected = false
+            } catch { rejected = true }
+        }
+    }
+
+    var body: some View {
+        VStack {
+            Picker("Period", selection: $trial) {
+                Text("Last 7 days").tag(false)
+                Text("Dec 21–25, 2026").tag(true)
+            }.labelsHidden().pickerStyle(.segmented).fixedSize().padding(.top)
+            if error {
+                ContentUnavailableView("Report unavailable", systemImage: "clock.badge.exclamation",
+                                       description: Text("Refresh to check the local Herd installation."))
+            } else if let data {
+                if trial && Date().timeIntervalSince1970 < data.start {
+                    ContentUnavailableView("Starts Monday", systemImage: "calendar",
+                                           description: Text("The pilot follows your normal checks through Friday, Pacific time."))
+                } else {
+                    report(data)
+                }
+            } else { Spacer(); ProgressView(); Spacer() }
+        }
+        .task(id: [revision, reload, trial ? 1 : 0]) {
+            let args = trial ? ["effectiveness", "--week", "2026-12-21"] : ["effectiveness"]
+            data = nil
+            error = false
+            while !Task.isCancelled {
+                do {
+                    let bytes = try await Task.detached(priority: .utility) { try WorkReader.read(args) }.value
+                    guard !Task.isCancelled else { return }
+                    data = try JSONDecoder().decode(Impact.self, from: bytes)
+                    error = false
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.error = true
+                }
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
+    private func report(_ d: Impact) -> some View {
+        Form {
+            Section {
+                if let count = d.offloaded, let passed = d.passed, let failed = d.failed {
+                    HStack(spacing: 15) {
+                        Image(systemName: "laptopcomputer")
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                        Image(systemName: "macmini").foregroundStyle(.tint)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("\(count) verified away from the Air").font(.title2.bold())
+                            Text("Shared queue · \(passed) passed · \(failed) failed · \(d.reused ?? 0) reused")
+                                .font(.body).foregroundStyle(.secondary)
+                        }
+                    }.font(.title).padding(.vertical, 8)
+                } else { Label("Shared queue unavailable", systemImage: "wifi.slash") }
+                if let n = d.samples, n > 0, let pressure = d.pressure {
+                    LabeledContent("Air under memory pressure", value: "\(pressure) of \(n) readings")
+                } else { Text("No Air readings available").foregroundStyle(.secondary) }
+            } header: { Text(trial && !d.complete ? "Checks so far" : "Checks") }
+            Section("Suggestions on this Mac") {
+                LabeledContent("Codex", value: String(d.providers["codex"] ?? 0))
+                LabeledContent("Claude Code", value: String(d.providers["claude"] ?? 0))
+                if d.recent.isEmpty {
+                    Text("Suggestions appear when you prompt an agent in a supported project.").foregroundStyle(.secondary)
+                } else {
+                    DisclosureGroup("Reported decisions · \(d.decisions["followed"] ?? 0) followed · \(d.decisions["unknown"] ?? 0) unknown") {
+                        ForEach(d.recent) { hint in
+                            HStack {
+                                Text("\(hint.provider.capitalized) · \(hint.project) → \(hint.target)")
+                                Spacer()
+                                if hint.choice == "unknown" {
+                                    Menu("Record…") {
+                                        ForEach(["followed", "declined", "bypassed"], id: \.self) { choice in
+                                            Button(choice.capitalized) { record(hint.id, choice) }
+                                        }
+                                    }.fixedSize().disabled(recording)
+                                } else { Text(hint.choice.capitalized) }
+                            }
+                        }
+                    }
+                    if rejected { Text("Couldn’t record that decision. It may have already been answered.") }
+                }
+            }
+            Section("Build slots on this Mac") {
+                LabeledContent(trial ? "Dec 21–25" : "Last 7 days", value: d.current?.label ?? "Unavailable")
+                LabeledContent(trial ? "Dec 14–18" : "Prior 7 days", value: d.baseline?.label ?? "Unavailable")
+                Text("Includes waiting and mixed projects. Only equivalent checks can establish time saved.")
+                    .foregroundStyle(.secondary)
+            }
+            if d.role == "air" {
+                Section("KeyPath fleet") {
+                    if let groups = d.keypath {
+                        if groups.isEmpty { Text("No completed fleet checks").foregroundStyle(.secondary) }
+                        ForEach(groups.keys.sorted(), id: \.self) { key in
+                            LabeledContent(key, value: groups[key]?.label ?? "Unavailable")
+                        }
+                    } else { Text("Fleet history unavailable") }
+                }
+            }
+        }.formStyle(.grouped)
     }
 }
