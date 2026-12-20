@@ -65,6 +65,106 @@ def scenario(provider):
         picks = h["suggestions"](payload, profiles, {}, 10, plan)
         assert picks == [("sample", "simulator", "mini")]
 
+        generic = dict(payload, cwd=str(root / "Documents/Codex/demo"))
+        data = root / "events"
+
+        def deliver(e, age=0, pressure=2):
+            return h["guidance"](
+                e,
+                100,
+                provider,
+                data,
+                profiles,
+                {
+                    "air": dict(
+                        at=100 - age,
+                        pressure=pressure,
+                        load=0.4,
+                        idlePct=54,
+                        swapMiB=0,
+                        slots=3,
+                        busy=0,
+                    )
+                },
+                lambda *args: dict(inspectNext="mini"),
+            )
+
+        assert not deliver(generic, pressure=1)
+        assert not deliver(generic, age=200)
+        result = deliver(generic)
+        assert "mini" in result["hookSpecificOutput"]["additionalContext"]
+        assert "PRIVATE" not in str(result)
+        assert "decision" in deliver(payload)["hookSpecificOutput"]["additionalContext"]
+
+        def tool(command):
+            return dict(
+                generic,
+                hook_event_name="PreToolUse",
+                tool_name="Bash",
+                tool_input=dict(command=command),
+            )
+
+        for cmd in [
+            "echo 'swift test'",
+            "herd plan full",
+            "xcodebuild -version",
+            "git status",
+            "swift test --help",
+            "cargo fmt",
+            "build-slot status",
+            "ssh air 'swift test'",
+            "cat <<EOF\\nswift test\\nEOF",
+        ]:
+            assert not deliver(tool(cmd)), cmd
+        for cmd in [
+            "build-slot swift test --filter PRIVATE",
+            "env FOO=PRIVATE cargo build",
+            "xcrun xcodebuild -scheme PRIVATE test",
+            "cd ./repo && build-slot -- swift build",
+        ]:
+            result = deliver(tool(cmd))
+            assert set(result) == {"hookSpecificOutput"}
+            assert result["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
+            assert "PRIVATE" not in str(result) and "permissionDecision" not in str(
+                result
+            )
+        result = deliver(
+            tool("cd " + str(root / "sample") + " && build-slot xcodebuild test")
+        )
+        assert "sample" in str(result)
+        report = h["summary"](data, 101, [])
+        assert report["coverage"][provider] == dict(
+            prompts=4, matched=1, capacity=1, builds=5, projectBuilds=1
+        )
+        assert report["providers"][provider] == 2
+        assert (
+            h["summary"](data, 200, [], 110, 190)["coverage"][provider]["builds"] == 0
+        )
+        assert b"PRIVATE" not in (data / "suggestions.sqlite").read_bytes()
+        assert str(root) not in str(report)
+        h["decide"](data, report["recent"][0]["id"], "followed", 100)
+        settings = root / "hooks.json"
+        existing = dict(
+            matcher="Bash", hooks=[dict(type="command", command="existing")]
+        )
+        settings.write_text(
+            json.dumps(
+                dict(
+                    hooks=dict(
+                        PreToolUse=[existing], UserPromptSubmit=[h["entry"](provider)]
+                    )
+                )
+            )
+        )
+        for _ in range(2):
+            assert h["configure"](settings, root, provider, "enable")
+        hooks = json.loads(settings.read_text())["hooks"]
+        assert len(hooks["PreToolUse"]) == 2 and hooks["PreToolUse"][0] == existing
+        assert not h["configure"](settings, root, provider, "disable")
+        assert json.loads(settings.read_text()) == dict(
+            hooks=dict(PreToolUse=[existing])
+        )
+
         def record(i):
             return h["record_hint"](root, provider, *picks[0], 10)
 

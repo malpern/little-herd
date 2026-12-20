@@ -3,6 +3,7 @@
 import argparse, math, statistics
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
+import shlex
 import contextlib
 import sqlite3
 import json
@@ -217,20 +218,39 @@ def configure(path, root, provider, action):
         prior = path.read_bytes() if path.exists() else None
         config = json.loads(prior) if prior is not None else {}
         hooks = config.setdefault("hooks", {})
-        events = hooks.setdefault("UserPromptSubmit", [])
-        require(isinstance(events, list), "Unexpected hook settings")
-        item = entry(provider)
-        active = item in events
-        if action == "status" or (action == "enable") == active:
-            return active
-        if action == "enable":
-            events.append(item)
-        else:
-            events.remove(item)
-            if not events:
-                del hooks["UserPromptSubmit"]
-            if not hooks:
-                del config["hooks"]
+        items = {
+            "UserPromptSubmit": entry(provider),
+            "PreToolUse": dict(
+                matcher="Bash",
+                hooks=[
+                    dict(
+                        type="command",
+                        command=f'"$HOME/.local/bin/herd-handoff" hook {provider} hint',
+                        timeout=2,
+                    )
+                ],
+            ),
+        }
+        for name in items:
+            require(isinstance(hooks.get(name, []), list), "Unexpected hook settings")
+        present = [item in hooks.get(name, []) for name, item in items.items()]
+        if action == "status":
+            return all(present)
+        enable = action == "enable"
+        if all(v == enable for v in present):
+            return enable
+        for name, item in items.items():
+            events = hooks.setdefault(name, [])
+            if enable:
+                if item not in events:
+                    events.append(item)
+            else:
+                while item in events:
+                    events.remove(item)
+                if not events:
+                    del hooks[name]
+        if not hooks:
+            del config["hooks"]
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         require(
             not path.is_symlink()
@@ -238,7 +258,7 @@ def configure(path, root, provider, action):
             "Settings changed. Try again.",
         )
         J["atomic"](path, config)
-        return not active
+        return enable
 
 
 def hook_path(provider):
@@ -294,6 +314,10 @@ def ledger(root, now):
             "CREATE TABLE IF NOT EXISTS hints(id TEXT PRIMARY KEY, at INTEGER, provider TEXT, project TEXT, lane TEXT, target TEXT, choice TEXT)"
         )
         db.execute("DELETE FROM hints WHERE at < ?", (now - 2 * WEEK,))
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS coverage(at INTEGER,provider TEXT,kind TEXT,n INTEGER,PRIMARY KEY(at,provider,kind))"
+        )
+        db.execute("DELETE FROM coverage WHERE at < ?", (now - 2 * WEEK,))
         yield db
 
 
@@ -311,7 +335,7 @@ def decide(root, token, choice, now):
     require(choice in CHOICES, "Invalid response")
     with ledger(root, now) as db:
         count = db.execute(
-            "UPDATE hints SET choice=? WHERE id=? AND choice='unknown' AND at >= ? AND at < ?",
+            "UPDATE hints SET choice=? WHERE id=? AND choice='unknown' AND at >= ? AND at <= ?",
             (choice, token, now - WEEK, now),
         ).rowcount
         require(
@@ -325,6 +349,21 @@ def summary(root, now, jobs, start=None, stop=None):
     last = now + 1 if stop is None else min(now + 1, stop)
     with ledger(root, now) as db:
         db.row_factory = sqlite3.Row
+        coverage = {}
+        for provider in PROVIDERS:
+            c = dict(
+                db.execute(
+                    "SELECT kind,SUM(n) FROM coverage WHERE provider=? AND at>=? AND at<? GROUP BY kind",
+                    (provider, first, last),
+                )
+            )
+            coverage[provider] = dict(
+                prompts=sum(c.get(k, 0) for k in ("quiet", "capacity", "matched")),
+                matched=c.get("matched", 0),
+                capacity=c.get("capacity", 0),
+                builds=c.get("projectBuilds", 0) + c.get("otherBuilds", 0),
+                projectBuilds=c.get("projectBuilds", 0),
+            )
         hints = [
             dict(row)
             for row in db.execute(
@@ -354,6 +393,7 @@ def summary(root, now, jobs, start=None, stop=None):
             for k in sorted({r["project"] for r in hints})
         },
         recent=hints[:10],
+        coverage=coverage,
         passed=len(passed) if jobs is not None else None,
         failed=(
             sum(r["state"] == "failed" for r in actual) if jobs is not None else None
@@ -497,26 +537,170 @@ def effectiveness(role, now, week=None):
     return data
 
 
-def hint(payload, now, provider):
-    rows = H["decode"]((H["ROOT"] / "latest.json").read_text())["hosts"]
-    messages = []
-    for project, lane, target in suggestions(
-        payload, H["profiles"](), rows, now, H["plan"]
+def build_directory(payload):
+    # Recognize common direct invocations. No evaluation, filesystem probes,
+    # command logging, or inference about the contents of scripts.
+    if (
+        payload.get("hook_event_name") != "PreToolUse"
+        or payload.get("tool_name") != "Bash"
     ):
-        msg = f"Little Herd suggests {target} for {project} {lane} checks. Before that work verify with herd plan {lane} --project {project}. Advisory only. Keep build-slot, project rules and approval gates."
-        try:
-            key = record_hint(ROOT, provider, project, lane, target, now)
-            msg += f" Only if you make that placement decision, record it once with herd decision {key} followed|declined|bypassed (choose one)."
-        except (OSError, sqlite3.Error):
-            pass
-        messages.append(msg)
+        return None
+    raw = payload.get("tool_input", {})
+    cmd = raw.get("command", "")
+    if not isinstance(cmd, str) or len(cmd) > 16384 or "<<" in cmd:
+        return None
+    cwd = Path(raw.get("workdir") or payload.get("cwd", ""))
+    if not cwd.is_absolute():
+        return None
+
+    def resolve(path):
+        if path.startswith("~/"):
+            path = str(Path.home() / path[2:])
+        elif path.startswith("$HOME/"):
+            path = str(Path.home() / path[6:])
+        return Path(os.path.normpath(cwd / path))
+
+    for line in cmd.splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+        while tokens:
+            end = next(
+                (i for i, x in enumerate(tokens) if x in (";", "&&", "||", "|", "&")),
+                len(tokens),
+            )
+            args, tokens = tokens[:end], tokens[end + 1 :]
+            while args and (
+                Path(args[0]).name in ("env", "build-slot", "xcrun", "--")
+                or re.match(r"^[A-Za-z_]\w*=", args[0])
+            ):
+                args.pop(0)
+            if not args:
+                continue
+            name = Path(args[0]).name
+            if name == "cd" and len(args) == 2:
+                cwd = resolve(args[1])
+                continue
+            if set(args) & {
+                "--help",
+                "-help",
+                "--version",
+                "-version",
+                "-list",
+                "-showBuildSettings",
+                "-showdestinations",
+                "-showsdks",
+                "--list-tests",
+            }:
+                continue
+            if name == "xcodebuild" or (
+                name in ("swift", "cargo")
+                and args[1:2] in (["test"], ["build"], ["check"], ["clippy"], ["run"])
+            ):
+                if "--package-path" in args:
+                    i = args.index("--package-path")
+                    if i + 1 < len(args):
+                        return resolve(args[i + 1])
+                return cwd
+    return None
+
+
+def guidance(payload, now, provider, root, profiles, rows, plan):
+    event = payload.get("hook_event_name")
+    build = event == "PreToolUse"
+    if build:
+        cwd = build_directory(payload)
+        if cwd is None:
+            return {}
+    elif event == "UserPromptSubmit":
+        cwd = Path(payload.get("cwd", ""))
+        if not cwd.is_absolute():
+            return {}
+    else:
+        return {}
+
+    picks = suggestions(
+        dict(hook_event_name="UserPromptSubmit", cwd=str(cwd)),
+        profiles,
+        rows,
+        now,
+        plan,
+    )
+    matched = bool(picks)
+    air = rows.get("air", {})
+    busy = (
+        "error" not in air
+        and "at" in air
+        and 0 <= now - air["at"] <= H["TTL"]
+        and (
+            air.get("pressure", 1) != 1
+            or air.get("load", 0) >= 1.5
+            or (air.get("idlePct") is not None and air["idlePct"] < 15)
+            or (air.get("swapMiB") or 0) >= 128
+            or (air.get("slots") and (air.get("busy") or 0) >= air["slots"])
+        )
+    )
+    if not matched and (busy or build):
+        target = plan(rows, "full", now)["inspectNext"]
+        picks = [("capacity", "full", target)]
+    kind = (
+        ("projectBuilds" if matched else "otherBuilds")
+        if build
+        else ("matched" if matched else "capacity" if picks else "quiet")
+    )
+    try:
+        with ledger(root, now) as db:
+            db.execute(
+                "INSERT INTO coverage VALUES(?,?,?,1) ON CONFLICT(at,provider,kind) DO UPDATE SET n=n+1",
+                (now, provider, kind),
+            )
+    except (OSError, sqlite3.Error):
+        pass
+
+    messages = []
+    for project, lane, target in picks:
+        if matched:
+            msg = f"Little Herd suggests {target} for {project} {lane} checks. Recheck with herd plan {lane} --project {project}."
+        else:
+            why = "The Air is busy. " if busy else ""
+            advice = (
+                "Wait for capacity." if target == "wait" else f"Check {target} first."
+            )
+            msg = (
+                why
+                + f"Little Herd capacity only for heavy Mac work. {advice} Check herd status and project eligibility before placement."
+            )
+        if build:
+            msg = (
+                "Build command detected. For subsequent work only, do not repeat or move this invocation. "
+                + msg
+            )
+        else:
+            try:
+                key = record_hint(root, provider, project, lane, target, now)
+                msg += f" Only if making this placement decision, record once with herd decision {key} followed|declined|bypassed (choose one)."
+            except (OSError, sqlite3.Error):
+                pass
+        messages.append(
+            msg + " Advisory only. Keep build-slot, project rules and approval gates."
+        )
     if not messages:
         return {}
     return dict(
         hookSpecificOutput=dict(
-            hookEventName="UserPromptSubmit", additionalContext=" ".join(messages)
+            hookEventName=event, additionalContext=" ".join(messages)
         )
     )
+
+
+def hint(payload, now, provider):
+    if (
+        payload.get("hook_event_name") == "PreToolUse"
+        and build_directory(payload) is None
+    ):
+        return {}
+    rows = H["decode"]((H["ROOT"] / "latest.json").read_text())["hosts"]
+    return guidance(payload, now, provider, ROOT, H["profiles"](), rows, H["plan"])
 
 
 def status(role):
