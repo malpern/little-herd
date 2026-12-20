@@ -1,0 +1,102 @@
+"""Exercise the live feed without calling SSH, the queue or installed hooks."""
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import json, random, runpy, tempfile
+
+h = runpy.run_path(str(Path(__file__).with_name("herd-handoff")))
+
+
+def check(provider):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        air, mini = root / "air", root / "mini"
+
+        def suggest():
+            return h["record_hint"](air, provider, "little-herd", "full", "mini", 100)
+
+        token = suggest()
+        job = dict(
+            id="e" * 32,
+            owner="air",
+            requested=101,
+            project="little-herd",
+            agent=provider,
+            lane="suite",
+            state="planned",
+            host="mini",
+            reason="PRIVATE",
+        )
+
+        def feed():
+            return h["live"](
+                "air",
+                105,
+                False,
+                lambda peer: h["local_events"](mini, peer, 105),
+                lambda: [job],
+                air,
+            )["events"]
+
+        assert len(feed()) == 2  # Time and provider are not proof.
+        for edit in [
+            dict(owner="mini"),
+            dict(agent="manual"),
+            dict(project="keypath"),
+            dict(requested=90),
+        ]:
+            try:
+                h["decide"](air, token, "followed", 105, dict(job, **edit), "air")
+                assert False
+            except ValueError:
+                pass
+        h["decide"](air, token, "followed", 105, job, "air")
+        assert len(feed()) == 1 and "matched" not in feed()[0]
+        job.update(state="running", executionStart=102)
+        assert feed()[0]["matched"] is True
+        job.update(host="air", state="failed", finished=104)
+        assert feed()[0]["matched"] is False and feed()[0]["state"] == "failed"
+        job["sharedWith"] = "c" * 32
+        assert "matched" not in feed()[0]
+        second = suggest()
+        try:
+            h["decide"](air, second, "followed", 105, job, "air")
+            assert False
+        except ValueError:
+            pass
+        with h["ledger"](mini, 105) as db:
+            db.execute(
+                "INSERT INTO coverage VALUES(?,?,?,?)",
+                (103, provider, "otherBuilds", 2),
+            )
+        move = dict(
+            id="a" * 32,
+            source="air",
+            target="mini",
+            provider=provider,
+            at=105,
+            state="accepted",
+            seal="PRIVATE",
+            note="PRIVATE",
+        )
+        (mini / "sessions.json").write_text(json.dumps({"move": move}))
+        rows = feed()
+        assert any(r["choice"] == "handoff" for r in rows) and any(
+            r.get("count") == 2 for r in rows
+        )
+        assert rows[-1]["choice"] == "unknown" and "PRIVATE" not in json.dumps(rows)
+
+        def offline(*args):
+            raise TimeoutError
+
+        data = h["live"]("air", 105, False, offline, offline, air)
+        assert set(data["missing"]) == {"mini", "checks"} and len(data["events"]) == 2
+        assert not h["local_events"](air, "air", 3 * h["WEEK"])
+
+
+if __name__ == "__main__":
+    cases = list(h["PROVIDERS"])
+    random.shuffle(cases)
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(check, cases))
+    print("Live placement evidence passed for both agents")

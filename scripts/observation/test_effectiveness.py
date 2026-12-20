@@ -137,6 +137,9 @@ def scenario(provider):
             tool("cd " + str(root / "sample") + " && build-slot xcodebuild test")
         )
         assert "sample" in str(result)
+        events = h["local_events"](data, "air", 101)
+        assert any(e.get("nextTarget") and e["project"] == "sample" for e in events)
+        assert "PRIVATE" not in str(events) and str(root) not in str(events)
         report = h["summary"](data, 101, [])
         assert report["coverage"][provider] == dict(
             prompts=4, matched=1, capacity=1, builds=7, projectBuilds=1

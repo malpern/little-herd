@@ -1,5 +1,15 @@
 # Little Herd — handoff
 
+**Dec 20 · Live activity.** Work → Live and `herd live` combine the
+development Macs' metadata over existing SSH. Suggestions opens first.
+Choose All for build guidance and handoffs or Checks for queue activity.
+Update both herd and herd-handoff together on each development Mac.
+A reported choice is distinct from linked execution. See the
+[decision command](../scripts/observation/README.md#live-activity).
+KeyPath fleet and direct local work still need a reported choice.
+Test the feed with test_live.py. Roll back both helpers and the prior
+app together. The added SQLite tables are additive. Keep trial data.
+
 **December 20, 2026 · Mac suite.** Reproduced four failures on 805732e1
 under parallel Swift Testing. The main actor could resume a test before
 the work it expected had even started. Rehearsals now wait at controlled

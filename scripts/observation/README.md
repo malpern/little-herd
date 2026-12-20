@@ -429,3 +429,26 @@ prompts counts observed prompt callbacks. Subtract matched and capacity
 to find quiet callbacks. projectBuilds is a subset of builds. These are
 attempts, including commands that might never run. Missing callbacks
 remain unobservable. Check provider trust separately from installation.
+
+## Live activity
+
+Open Work → Live in the Mac app or run `herd live` on either configured
+development Mac. Suggestions shows recent recommendations and reported
+decisions. All also includes build attempts, managed handoffs and checks.
+Checks filters to jobs. The window polls every five seconds while visible.
+An unavailable source is flagged and retried. `herd live --local` reads
+this Mac's events without SSH. The Mini also supplies handoff states.
+The feed shows up to 100 suggestions and 50 build groups per Mac from the
+last seven days. The stored metadata expires after 14 days on ledger access.
+Only configured Mac peers exchange this data. No prompts, command text,
+paths, session secrets or handoff notes are included.
+
+When acting on a suggestion with a Herd check, use
+`herd decision SUGGESTION_ID followed --job JOB_ID` on the suggesting
+Mac, substituting the actual choice and exact job ID. The check must be
+requested after the suggestion by the same provider on the same Mac
+for the same project (capacity hints are generic). Link once. A report
+alone cannot prove execution. Only a linked worker execution timestamp
+confirms the destination. A failed test can still have run on the
+recommended machine. Reuse, plans and build detection never prove this.
+Build guidance applies to subsequent work and has no decision ID.

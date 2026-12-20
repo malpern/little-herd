@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -IB
 """Little Herd Mac handoffs. Only foreground sessions started here can move."""
 import argparse, math, statistics
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 import shlex
@@ -319,6 +320,11 @@ def ledger(root, now):
             "CREATE TABLE IF NOT EXISTS coverage(at INTEGER,provider TEXT,kind TEXT,n INTEGER,PRIMARY KEY(at,provider,kind))"
         )
         db.execute("DELETE FROM coverage WHERE at < ?", (now - 2 * WEEK,))
+        links(db)
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS advice(at INTEGER, provider TEXT, kind TEXT, project TEXT, target TEXT, n INTEGER, PRIMARY KEY(at,provider,kind,project,target))"
+        )
+        db.execute("DELETE FROM advice WHERE at < ?", (now - 2 * WEEK,))
         yield db
 
 
@@ -332,9 +338,40 @@ def record_hint(root, provider, project, lane, target, now):
     return token
 
 
-def decide(root, token, choice, now):
+def links(db):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS links(hint TEXT PRIMARY KEY, job TEXT UNIQUE)"
+    )
+    db.execute("DELETE FROM links WHERE hint NOT IN (SELECT id FROM hints)")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS responses(hint TEXT PRIMARY KEY, answered INTEGER)"
+    )
+    db.execute("DELETE FROM responses WHERE hint NOT IN (SELECT id FROM hints)")
+
+
+def decide(root, token, choice, now, job=None, role=None):
     require(choice in CHOICES, "Invalid response")
     with ledger(root, now) as db:
+        if job is not None:
+            hint = db.execute(
+                "SELECT provider,project,at FROM hints WHERE id=?", (token,)
+            ).fetchone()
+            require(
+                hint
+                and job.get("owner") == role
+                and job.get("agent") == hint[0]
+                and hint[1] in ("capacity", job.get("project", "keypath"))
+                and hint[2] <= job["requested"] <= now + 5
+                and re.fullmatch("[a-f0-9]{32}", job["id"]),
+                "Job must follow this suggestion on the same Mac, provider and project.",
+            )
+            require(
+                db.execute(
+                    "INSERT OR IGNORE INTO links VALUES(?,?)", (token, job["id"])
+                ).rowcount
+                == 1,
+                "Job already linked.",
+            )
         count = db.execute(
             "UPDATE hints SET choice=? WHERE id=? AND choice='unknown' AND at >= ? AND at <= ?",
             (choice, token, now - WEEK, now),
@@ -342,6 +379,7 @@ def decide(root, token, choice, now):
         require(
             count == 1, "Suggestion expired, missing or already answered on this Mac."
         )
+        db.execute("INSERT INTO responses VALUES(?,?)", (token, now))
     return dict(recorded=choice)
 
 
@@ -658,6 +696,12 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
                 "INSERT INTO coverage VALUES(?,?,?,1) ON CONFLICT(at,provider,kind) DO UPDATE SET n=n+1",
                 (now, provider, kind),
             )
+            if build:
+                for project, _, target in picks:
+                    db.execute(
+                        "INSERT INTO advice VALUES(?,?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1",
+                        (now, provider, kind, project, target),
+                    )
     except (OSError, sqlite3.Error):
         pass
 
@@ -682,7 +726,7 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
         else:
             try:
                 key = record_hint(root, provider, project, lane, target, now)
-                msg += f" Only if making this placement decision, record once with herd decision {key} followed|declined|bypassed (choose one)."
+                msg += f" Only if making this placement decision, record once with herd decision {key} followed|declined|bypassed (choose one). If using a Herd check, append --job and its exact job ID to link execution."
             except (OSError, sqlite3.Error):
                 pass
         messages.append(
@@ -767,9 +811,16 @@ def name_new_thread(rpc, work, title):
 def prepare_codex(tool, work, env, title):
     # Private stdio connection. Never touch a running desktop server or its files.
     with sp.Popen(
-        [str(tool), "app-server"], cwd=work, env=env, stdin=sp.PIPE,
-        stdout=sp.PIPE, stderr=sp.DEVNULL, text=True, encoding="utf-8",
+        [str(tool), "app-server"],
+        cwd=work,
+        env=env,
+        stdin=sp.PIPE,
+        stdout=sp.PIPE,
+        stderr=sp.DEVNULL,
+        text=True,
+        encoding="utf-8",
     ) as server:
+
         def rpc(method, params):
             key = uuid.uuid4().hex
             message = dict(method=method, params=params, id=key)
@@ -778,7 +829,9 @@ def prepare_codex(tool, work, env, title):
             for line in server.stdout:
                 reply = json.loads(line)
                 if reply.get("id") == key:
-                    require("result" in reply, "Codex could not prepare a named session.")
+                    require(
+                        "result" in reply, "Codex could not prepare a named session."
+                    )
                     return reply["result"]
             raise ValueError("Codex closed before the session was named.")
 
@@ -905,6 +958,164 @@ def session(role, rid, provider=None, task=None):
     return result
 
 
+def local_events(root, role, now):
+    # Only send display metadata. No prompt, paths, commands or session identifiers.
+    with ledger(root, now) as db:
+        db.row_factory = sqlite3.Row
+        rows = [
+            dict(row, source=role)
+            for row in db.execute(
+                "SELECT id,coalesce(answered,at) AS at,provider,project,target,choice,job FROM hints "
+                "LEFT JOIN responses ON responses.hint=id "
+                "LEFT JOIN links ON links.hint=id WHERE hints.at>=? ORDER BY coalesce(answered,at) DESC LIMIT 100",
+                (now - WEEK,),
+            )
+        ]
+        for row in db.execute(
+            "SELECT at,provider,kind,coalesce(advice.n,coverage.n) AS n,project,target FROM coverage "
+            "LEFT JOIN advice USING(at,provider,kind) WHERE kind IN ('projectBuilds','otherBuilds') "
+            "AND at>=? ORDER BY at DESC LIMIT 50",
+            (now - WEEK,),
+        ):
+            rows.append(
+                dict(
+                    id=f"build-{role}-{row['provider']}-{row['kind']}-{row['at']}-{row['project']}-{row['target']}",
+                    source=role,
+                    at=row["at"],
+                    provider=row["provider"],
+                    project=row["project"]
+                    or ("known" if row["kind"] == "projectBuilds" else "capacity"),
+                    nextTarget=row["target"],
+                    choice="detected",
+                    count=row["n"],
+                )
+            )
+    if role == "mini":
+        path = root / "sessions.json"
+        if path.exists():
+            for move in json.loads(path.read_text()).values():
+                if move["at"] >= now - WEEK:
+                    rows.append(
+                        dict(
+                            id="move-" + move["id"],
+                            source=move["source"],
+                            provider=move["provider"],
+                            project="little-herd",
+                            choice="handoff",
+                            host=move["target"],
+                            state=move["state"],
+                            at=move["at"],
+                        )
+                    )
+    return rows
+
+
+def queue_events():
+    return json.loads(
+        sp.check_output(
+            [str(HERE.with_name("herd-job")), "list"], timeout=6, stderr=sp.DEVNULL
+        )
+    )
+
+
+def peer_events(peer):
+    host = "malpern@mini" if peer == "mini" else "air"
+    return json.loads(
+        sp.check_output(
+            [
+                "/usr/bin/ssh",
+                "-T",
+                "-oBatchMode=yes",
+                "-oConnectTimeout=3",
+                "-oForwardAgent=no",
+                "-oClearAllForwardings=yes",
+                "-oStrictHostKeyChecking=yes",
+                host,
+                "~/.local/bin/herd live --local",
+            ],
+            timeout=5,
+            stderr=sp.DEVNULL,
+            stdin=sp.DEVNULL,
+        )
+    )
+
+
+def timeline(events, jobs, now):
+    by_id = {j["id"]: j for j in jobs}
+    linked = set()
+    for row in events:
+        job = by_id.get(row.get("job"))
+        if (
+            job
+            and row["source"] == job["owner"]
+            and row["provider"] == job.get("agent")
+        ):
+            linked.add(job["id"])
+            row.update(check_status(job))
+            row["at"] = max(
+                row["at"], job.get("finished") or job.get("started") or job["requested"]
+            )
+            if row["executed"] and row["target"] in ("mini", "air", "linux"):
+                row["matched"] = row["host"] == row["target"]
+    for job in jobs:
+        if job["id"] not in linked and job["requested"] >= now - WEEK:
+            events.append(
+                dict(
+                    id=job["id"],
+                    job=job["id"],
+                    source=job["owner"],
+                    provider=job.get("agent", "manual"),
+                    at=job.get("finished") or job.get("started") or job["requested"],
+                    project=job.get("project", "keypath"),
+                    choice="check",
+                    **check_status(job),
+                )
+            )
+    return sorted(
+        events,
+        key=lambda r: (
+            r.get("state")
+            in ("starting", "running", "queued", "reserved", "preparing"),
+            r["at"],
+            r["id"],
+        ),
+        reverse=True,
+    )
+
+
+def check_status(job):
+    return dict(
+        host=job.get("host"),
+        state=job["state"],
+        lane=job["lane"],
+        executed=bool(job.get("executionStart")) and not job.get("sharedWith"),
+    )
+
+
+def live(role, now, local, peer=peer_events, queue=queue_events, root=ROOT):
+    if local:
+        return local_events(root, role, now)
+    missing = []
+    with ThreadPoolExecutor(3) as pool:
+        tasks = {
+            role: pool.submit(local_events, root, role, now),
+            OTHER[role]: pool.submit(peer, OTHER[role]),
+            "checks": pool.submit(queue),
+        }
+        parts = {}
+        for key, task in tasks.items():
+            try:
+                parts[key] = task.result()
+            except (OSError, ValueError, sqlite3.Error, sp.SubprocessError):
+                missing.append(key)
+                parts[key] = []
+    return dict(
+        at=now,
+        missing=missing,
+        events=timeline(parts["air"] + parts["mini"], parts["checks"], now),
+    )
+
+
 def main():
     os.umask(0o077)
     role = json.loads(H["CONFIG"].read_text())["role"]
@@ -914,14 +1125,24 @@ def main():
         require(os.environ.get("SSH_CONNECTION"), "Remote inbox only")
         return serve(ROOT, "air", json.load(sys.stdin), int(time.time()))
     p = argparse.ArgumentParser(prog="herd " + sys.argv[1], description=__doc__)
+    if sys.argv[1] == "live":
+        p.add_argument(
+            "--local", action="store_true", help="only this Mac’s hook events"
+        )
+        return live(role, int(time.time()), p.parse_args(sys.argv[2:]).local)
     if sys.argv[1] == "effectiveness":
         p.add_argument("--week", help="Monday YYYY-MM-DD for five Pacific weekdays")
         return effectiveness(role, int(time.time()), p.parse_args(sys.argv[2:]).week)
     if sys.argv[1] == "decision":
         p.add_argument("id")
         p.add_argument("choice", choices=CHOICES)
+        p.add_argument("--job", help="exact Herd check ID for execution evidence")
         a = p.parse_args(sys.argv[2:])
-        return decide(ROOT, a.id, a.choice, int(time.time()))
+        job = None
+        if a.job:
+            job = next((j for j in queue_events() if j["id"] == a.job), None)
+            require(job, "Check ID not found.")
+        return decide(ROOT, a.id, a.choice, int(time.time()), job, role)
     if sys.argv[1] == "hook":
         p.add_argument("provider", choices=PROVIDERS)
         p.add_argument("action", choices=["status", "enable", "disable", "hint"])

@@ -97,7 +97,7 @@ struct WorkPlacementView: View {
     #endif
     @State private var snapshot: WorkSnapshot?
     @State private var report: WorkReport?
-    @State private var selection: String? = CommandLine.arguments.contains("--effectiveness") ? ".impact" : CommandLine.arguments.contains("--handoffs") ? ".moves" : ".jobs"
+    @State private var selection: String? = CommandLine.arguments.contains("--effectiveness") ? ".impact" : CommandLine.arguments.contains("--handoffs") ? ".moves" : ".live"
     @State private var chosenMove: String?
     @State private var moves: HandoffFeed?
     @State private var offline = false
@@ -123,6 +123,7 @@ struct WorkPlacementView: View {
                           "full": "Full build", "focused": "Focused check", "simulator": "Simulator", "portable": "Portable check"]
     private var history: Bool { selection == ".history" }
     private var query: [String] {
+        if selection == ".live" { return [] }
         if selection == ".impact" || selection == ".moves" || selection == ".jobs" { return ["dashboard", "--fleet"] }
         if history { return ["report"] }
         var args = ["dashboard"]
@@ -151,6 +152,7 @@ struct WorkPlacementView: View {
         NavigationSplitView {
             List(selection: $selection) {
                 Section {
+                    Label("Live", systemImage: "waveform.path.ecg").tag(".live")
                     Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
                     Label("Handoffs", systemImage: "arrow.right.arrow.left").badge(incoming == nil ? 0 : 1).tag(".moves")
                     Label("Effectiveness", systemImage: "chart.line.uptrend.xyaxis").tag(".impact")
@@ -167,7 +169,9 @@ struct WorkPlacementView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 250)
         } detail: {
             Group {
-                if selection == ".impact" {
+                if selection == ".live" {
+                    LiveWorkPane(revision: revision) { selection = ".jobs" }
+                } else if selection == ".impact" {
                     EffectivenessPane(revision: revision)
                 } else if selection == ".moves" {
                     if offline {
@@ -1368,5 +1372,185 @@ private struct EffectivenessPane: View {
                 }
             }
         }.formStyle(.grouped)
+    }
+}
+
+private struct LiveWork: Decodable {
+    let at: Double
+    let missing: [String]
+    let events: [Event]
+
+    struct Event: Decodable, Identifiable {
+        let id, source, provider, project, choice: String
+        let at: Double
+        let target, job, host, state, lane, nextTarget: String?
+        let matched, executed: Bool?
+        let count: Int?
+
+        var agent: String {
+            switch provider {
+            case "claude": "Claude Code"
+            case "codex": "Codex"
+            default: "Manual"
+            }
+        }
+
+        var title: String {
+            switch project {
+            case "little-herd": "Little Herd"
+            case "keypath": "KeyPath"
+            case "known": "Known project"
+            default: "Mac capacity"
+            }
+        }
+
+        var responseSymbol: String {
+            switch choice {
+            case "followed": "checkmark.bubble"
+            case "declined": "xmark.bubble"
+            case "bypassed": "arrow.turn.up.right"
+            case "detected": "hammer"
+            case "check": "checklist"
+            case "handoff": "arrow.right.arrow.left"
+            default: "bubble.left"
+            }
+        }
+
+        var response: String {
+            switch choice {
+            case "followed": "Reported followed"
+            case "declined": "Declined"
+            case "bypassed": "Bypassed"
+            case "detected": "Build detected" + ((count ?? 1) > 1 ? " × \(count ?? 1)" : "")
+            case "check": "Herd check"
+            case "handoff": "Handoff · " + (state?.capitalized ?? "Unknown")
+            default: "No response yet"
+            }
+        }
+    }
+}
+
+private struct LiveWorkPane: View {
+    let revision: Int
+    let checks: () -> Void
+    @State private var feed: LiveWork?
+    @State private var failed = false
+    @State private var filter = "suggestions"
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Live activity").font(.title2.bold())
+                    if let feed {
+                        let missing = feed.missing.map { $0.capitalized }.joined(separator: ", ")
+                        HStack(spacing: 5) {
+                            Circle().fill(failed || !missing.isEmpty ? Color.orange : .green).frame(width: 7, height: 7)
+                            Text(failed ? "Updates paused" : missing.isEmpty ? "Air and Mini" : "Unavailable · " + missing)
+                            Text(Date(timeIntervalSince1970: feed.at), style: .time)
+                        }.font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Picker("Show", selection: $filter) {
+                    Text("All").tag("all")
+                    Text("Suggestions").tag("suggestions")
+                    Text("Checks").tag("checks")
+                }.labelsHidden().pickerStyle(.segmented).fixedSize()
+            }.padding()
+            Divider()
+            if let feed {
+                let rows = feed.events.filter {
+                    filter == "all" || (filter == "suggestions" ? $0.target != nil : $0.job != nil)
+                }
+                if rows.isEmpty {
+                    ContentUnavailableView(feed.missing.isEmpty && !failed ? "No recent activity" : "No activity available",
+                                           systemImage: "waveform.path.ecg",
+                                           description: Text(filter == "suggestions" ? "Suggestions appear here as you work. Choose All to see build attempts and handoffs." : "Checks appear here as you work."))
+                } else {
+                    List(rows) { event in
+                        LiveWorkRow(event: event)
+                    }.listStyle(.inset)
+                }
+            } else if failed {
+                ContentUnavailableView("Can’t load activity", systemImage: "wifi.slash",
+                                       description: Text("Check the Herd helper on this Mac. Retrying automatically."))
+            } else {
+                Spacer()
+                ProgressView()
+                Spacer()
+            }
+            Divider()
+            HStack {
+                Text("Recent activity · Only linked checks confirm where work ran.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("View Checks", action: checks)
+            }.padding(12)
+        }
+        .task(id: "\(revision)-\(phase == .background)") {
+            guard phase != .background else { return }
+            while !Task.isCancelled {
+                do {
+                    let bytes = try await Task.detached(priority: .utility) { try WorkReader.read(["live"]) }.value
+                    guard !Task.isCancelled else { return }
+                    feed = try JSONDecoder().decode(LiveWork.self, from: bytes)
+                    failed = false
+                } catch { failed = true }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+}
+
+private struct LiveWorkRow: View {
+    let event: LiveWork.Event
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: event.source == "air" ? "laptopcomputer" : "macmini")
+                .font(.title2).foregroundStyle(.tint).frame(width: 32, height: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(event.agent).fontWeight(.semibold)
+                    Text("· " + event.title).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(Date(timeIntervalSince1970: event.at), style: .relative)
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 6) {
+                    Text(event.source.capitalized)
+                    if event.choice == "handoff", let destination = event.host {
+                        Image(systemName: "arrow.right.arrow.left").foregroundStyle(.tint)
+                        Text(destination.capitalized)
+                    } else if let next = event.nextTarget {
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                        Text(next == "wait" ? "Wait next time" : "Next check on " + next.capitalized)
+                    } else if let target = event.target {
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                        Text(target == "wait" ? "Wait suggested" : "\(target.capitalized) suggested")
+                    }
+                    Spacer()
+                    Label(event.response, systemImage: event.responseSymbol)
+                        .foregroundStyle(event.choice == "followed" ? Color.accentColor : .secondary)
+                }
+                if let job = event.job {
+                    HStack(spacing: 6) {
+                        if let matched = event.matched {
+                            Label(matched ? "Ran as suggested" : "Ran elsewhere",
+                                  systemImage: matched ? "checkmark.circle.fill" : "arrow.triangle.branch")
+                                .foregroundStyle(matched ? Color.green : .orange)
+                        }
+                        if let state = event.state {
+                            Text([event.lane?.capitalized, event.host?.capitalized, state.capitalized]
+                                .compactMap { $0 }.joined(separator: " · "))
+                                .foregroundStyle(state == "failed" ? Color.red : .primary)
+                        } else { Text("Check unavailable") }
+                    }.font(.callout).help(job)
+                }
+            }
+        }.padding(.vertical, 8)
     }
 }
