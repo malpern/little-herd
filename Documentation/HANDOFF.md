@@ -2452,9 +2452,19 @@ Macs. The Air then detected two continued probes and the trailing escape
 replay. Mini Claude detected a continued probe. No real build ran.
 Quiet prompt callbacks are expected outside a recognized folder when the
 Air is healthy. Codex recorded more than one callback per submitted turn.
-Report callbacks as events only. No evidence yet of desktop prompt advice
-in a matched directory. Air-local Claude desktop still needs verification.
-Keep this separate from CLI delivery and from adoption.
+Report callbacks as events only. Air-local Claude desktop confirmed a
+quiet prompt at 14:19:38 Pacific and generic build advice four seconds
+later. All four desktop combinations demonstrated build guidance.
+Project-specific desktop delivery remains unconfirmed.
+
+**Working week ready, Dec 20.** Both Macs reported fresh snapshots,
+both providers enabled and zero events, decisions and samples in the
+Dec 21–25 window. Installed guidance matched KeyPath and Little Herd
+for both providers, both hooks and repository and worktree paths on
+both Macs (32 checks using temporary ledgers, no commands executed by
+the hooks). The thread review is scheduled for 09:00 Pacific Dec 22
+and Dec 26. Flag generic-only activity by Mac and provider. The ledger
+cannot distinguish desktop from CLI. Leave the pilot advisory.
 
 **Linux as a client.** Read-only inspection confirmed a fresh local generic
 snapshot, portable planning, a KeyPath pin file and a worker-only herd-job.
