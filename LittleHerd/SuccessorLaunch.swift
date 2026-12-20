@@ -152,7 +152,9 @@ nonisolated enum SuccessorLaunch {
         // `acceptEdits` in `-p` mode is the boundary that stops a carried
         // session's stale memory reaching a path outside this directory, so it
         // is precisely the case that must not be allowed to differ.
-        let guardrails = ["--permission-mode", "acceptEdits", "--disallowedTools"] + deniedTools
+        let label = provider == .claude
+            ? ["--name", "🐑 Little Herd transfer · \(expectedCommit.prefix(8))"] : []
+        let guardrails = label + ["--permission-mode", "acceptEdits", "--disallowedTools"] + deniedTools
 
         if let carriedSession {
             return .success(

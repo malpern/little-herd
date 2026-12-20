@@ -27,6 +27,30 @@ def scenario(case):
         assert env["PATH"] == f"/usr/bin:/bin:{root}/.local/bin:/opt/homebrew/bin"
         assert h["provider_environment"](env, root) == env
         rid = uuid.uuid4().hex
+        tid = str(uuid.uuid4())
+        title = "🐑 Review test coverage · " + rid[:6]
+        calls = []
+
+        def rpc(method, params):
+            calls.append((method, params))
+            if method == "thread/start":
+                return {"thread": {"id": tid}}
+            return {}
+
+        def prepare(tool, work, env, name):
+            return h["name_new_thread"](rpc, work, name)
+
+        args = h["launch_args"]("tool", agent, "tests", rid, "wait", root, env, prepare)
+        if agent == "claude":
+            assert args == ["tool", "--name", title, "--append-system-prompt", "wait"]
+            assert not calls
+        else:
+            assert args == ["tool", "resume", "--no-alt-screen", tid]
+            assert calls == [
+                ("thread/start", {"cwd": str(root)}),
+                ("thread/name/set", {"threadId": tid, "name": title}),
+            ]
+            reject(lambda: h["name_new_thread"](lambda *_: {"thread":{"id":"--last"}}, root, title))
         proof = uuid.uuid4().hex
         src = "air" if index % 2 else "mini"
         dst = h["OTHER"][src]

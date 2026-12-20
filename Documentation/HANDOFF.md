@@ -2435,6 +2435,14 @@ build attempts and reported decisions separately. Never infer compliance
 from an attempt. Use the provider toggles to disable both hooks per provider
 on each Mac if noisy. No change to CI, Linux or automatic placement.
 
+**Session names, Dec 20.** Work Placement and CLI start and pickup now
+set a 🐑 task title with a short handoff ID. Codex uses thread/start,
+thread/name/set and resume. Claude uses --name. Only a newly created
+session gets a name. The separate main app's fresh and forked Claude
+transfer plans also set a name in source, pending a main app release.
+Verify visibility separately in each desktop sidebar. The title alone
+does not import a terminal session into the desktop app.
+
 **Desktop preflight, Dec 20.** Mini Codex and local Claude Code (the
 active desktop profile) returned build context from an inert executable.
 Codex on the Mini also used the paired Air desktop connection. The Air

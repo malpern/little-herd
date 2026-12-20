@@ -14,6 +14,7 @@ import runpy
 import subprocess as sp
 import sys
 import time
+import threading
 import uuid
 
 HERE = Path(__file__).resolve()
@@ -754,6 +755,57 @@ def provider_environment(env, home):
     return dict(env, PATH=os.pathsep.join(paths))
 
 
+def name_new_thread(rpc, work, title):
+    # No turn/start. Only the ID returned by this creation can be renamed.
+    result = rpc("thread/start", {"cwd": str(work)})
+    tid = result["thread"]["id"]
+    require(str(uuid.UUID(tid)) == tid, "Unexpected Codex thread ID.")
+    rpc("thread/name/set", {"threadId": tid, "name": title})
+    return tid
+
+
+def prepare_codex(tool, work, env, title):
+    # Private stdio connection. Never touch a running desktop server or its files.
+    with sp.Popen(
+        [str(tool), "app-server"], cwd=work, env=env, stdin=sp.PIPE,
+        stdout=sp.PIPE, stderr=sp.DEVNULL, text=True, encoding="utf-8",
+    ) as server:
+        def rpc(method, params):
+            key = uuid.uuid4().hex
+            message = dict(method=method, params=params, id=key)
+            server.stdin.write(json.dumps(message) + "\n")
+            server.stdin.flush()
+            for line in server.stdout:
+                reply = json.loads(line)
+                if reply.get("id") == key:
+                    require("result" in reply, "Codex could not prepare a named session.")
+                    return reply["result"]
+            raise ValueError("Codex closed before the session was named.")
+
+        timer = threading.Timer(20, server.kill)
+        timer.start()
+        try:
+            rpc("initialize", {"clientInfo": {"name": "little_herd", "version": "1"}})
+            server.stdin.write('{"method":"initialized"}\n')
+            return name_new_thread(rpc, work, title)
+        finally:
+            try:
+                server.stdin.close()
+                server.wait(timeout=3)
+            except (OSError, sp.TimeoutExpired):
+                server.kill()
+            finally:
+                timer.cancel()
+
+
+def launch_args(tool, provider, task, rid, prompt, work, env, prepare=prepare_codex):
+    title = f"🐑 {TASKS[task]} · {rid[:6]}"
+    if provider == "claude":
+        return [str(tool), "--name", title, "--append-system-prompt", prompt]
+    tid = prepare(tool, work, env, title)
+    return [str(tool), "resume", "--no-alt-screen", tid]
+
+
 def session(role, rid, provider=None, task=None):
     require(
         sys.stdin.isatty() and sys.stdout.isatty(),
@@ -813,12 +865,8 @@ def session(role, rid, provider=None, task=None):
             )
             if row.get("note"):
                 print("Your note ·", row["note"], flush=True)
-        args = [str(tool)]
-        if row["provider"] == "claude":
-            args += ["--append-system-prompt", prompt]
-        else:
-            args += ["--no-alt-screen"]
         env = provider_environment(os.environ, Path.home())
+        args = launch_args(tool, row["provider"], row["task"], rid, prompt, work, env)
         with sp.Popen(args, cwd=work, env=env) as proc:
             with transaction(ROOT, rid) as local:
                 local["pid"] = proc.pid

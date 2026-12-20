@@ -345,6 +345,12 @@ to reopen admission. Run `python3 -B test_jobs.py` for isolated checks.
 Install the pilot with `install-observer --jobs --handoffs` and `install-window`
 on each development Mac. Keep the Mini coordinator and observers running.
 Use **Work Placement → Handoffs → New Session** or use Terminal.
+New sessions and pickups have matching names such as
+`🐑 Review test coverage · a1b2c3`. The suffix is the first six characters
+of the handoff ID. Use the full ID for commands. Claude uses `--name`.
+Codex creates an empty named thread before opening it with `resume`.
+No prompt is submitted to set the title. Provider filters still determine
+which CLI sessions appear in a desktop sidebar.
 
 1. Run `herd handoff start codex review` or `herd handoff start claude plan`.
    Both support review, plan and tests. Each opens a fresh foreground session
