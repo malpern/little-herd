@@ -72,7 +72,7 @@ struct WorkPlacementView: View {
     #endif
     @State private var snapshot: WorkSnapshot?
     @State private var report: WorkReport?
-    @State private var selection: String? = CommandLine.arguments.contains("--jobs") ? ".jobs" : nil
+    @State private var selection: String? = ".jobs"
     @State private var lane = "full"
     @State private var runtime = ""
     @State private var revision = 0
@@ -113,18 +113,16 @@ struct WorkPlacementView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
-                Section("Projects") {
+                Section {
+                    Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
+                    Label("Machine Activity", systemImage: "chart.bar").tag(".history")
+                }
+                Section("Toolchains") {
+                    Label("All Macs", systemImage: "desktopcomputer").tag(".fleet")
                     ForEach(snapshot?.projects ?? [], id: \.self) { name in
-                        Label(name, systemImage: "folder")
+                        Label(name == "little-herd" ? "Little Herd" : name == "keypath" ? "KeyPath" : name, systemImage: "folder")
                             .badge(snapshot?.alerts[name]?.count ?? 0).tag(name)
                     }
-                }
-                Section("Verification") {
-                    Label("Activity", systemImage: "point.3.connected.trianglepath.dotted").tag(".jobs")
-                }
-                Section("Fleet") {
-                    Label("All machines", systemImage: "network").tag(".fleet")
-                    Label("Last 24 hours", systemImage: "chart.bar").tag(".history")
                 }
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 250)
@@ -145,7 +143,7 @@ struct WorkPlacementView: View {
                                 }
                             }
                         #endif
-                        KeyPathJobs(revision: revision)
+                        ProjectChecks(revision: revision)
                     }
                 } else if failed {
                     ContentUnavailableView("Observation unavailable", systemImage: "antenna.radiowaves.left.and.right.slash",
@@ -158,9 +156,8 @@ struct WorkPlacementView: View {
             }
             .navigationTitle("Work Placement")
             .toolbar {
-                Text(selection == ".jobs" ? "Opt-in pilot" : "Observation only").font(.callout).foregroundStyle(.secondary)
-                Button { revision += 1 } label: { Label("Refresh mirror view", systemImage: "arrow.clockwise") }
-                    .keyboardShortcut("r").help("Read the latest local observations")
+                Button { revision += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    .keyboardShortcut("r").help("Refresh checks and machine availability")
             }
         }
         .frame(minWidth: 840, minHeight: 620)
@@ -194,7 +191,7 @@ struct WorkPlacementView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text(data.project ?? "Fleet").font(.title.bold())
+                    Text(data.project == "little-herd" ? "Little Herd" : data.project == "keypath" ? "KeyPath" : data.project ?? "All Macs").font(.title.bold())
                     Spacer()
                     if data.lanes.count > 1 {
                         Picker("Job", selection: $lane) {
@@ -215,7 +212,7 @@ struct WorkPlacementView: View {
                             .font(.largeTitle).foregroundStyle(wait ? Color.orange : Color.accentColor)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(wait ? "Wait for capacity or compatible tools" : "Check \(labels[plan.inspectNext] ?? plan.inspectNext) first").font(.title2.bold())
-                            Text("Verify the revision and available capacity before starting work.").foregroundStyle(.secondary)
+                            Text("Based on the latest tool and activity checks.").foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button(copied ? "Copied" : "Copy CLI") {
@@ -239,8 +236,10 @@ struct WorkPlacementView: View {
                                         .foregroundStyle(reasons.isEmpty ? Color.green : Color.primary)
                                     if let host = data.hosts[id], let idle = host.idlePct, !reasons.contains("outside lane") {
                                         let slots = host.slots.map { "   ·   " + String(host.busy ?? 0) + "/" + String($0) + " slots used" } ?? ""
-                                        Text("\(Int(idle))% idle\(slots)   ·   \(host.runners ?? 0) CI   ·   \(host.guests ?? 0) VM   ·   \(host.simulators ?? 0) simulator processes")
-                                            .font(.callout).foregroundStyle(.secondary)
+                                        DisclosureGroup("Machine details") {
+                                            Text("\(Int(idle))% idle\(slots)   ·   \(host.runners ?? 0) CI   ·   \(host.guests ?? 0) VM   ·   \(host.simulators ?? 0) simulator processes")
+                                                .font(.callout).foregroundStyle(.secondary)
+                                        }
                                     }
                                 }
                                 Spacer()
@@ -323,8 +322,53 @@ private extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 
+private struct HostChoice: Decodable {
+    let host, reason: String
+    let seconds: Double
+    let parts: [String: Double]
+    let n: Int
+    let margin, wait: Double?
+    let warm: Bool
+}
+
+private func checkName(_ id: String) -> String {
+    switch id {
+    case "workload": "Workload tests"
+    case "ios": "iOS 27.3 build"
+    case "tvos": "tvOS 27.3 build"
+    case "warm": "Prepare source"
+    case "mac": "Profile tests"
+    default: "Portable checks"
+    }
+}
+
 private struct VerificationRequest: Decodable, Identifiable {
-    let id, job, sha, kanata, host, owner, state, reason, lane: String
+    let id, job, sha, host, owner, state, reason, lane: String
+    let kanata, project, runtime, sharedWith, artifact, sharedState: String?
+    let local: Bool?
+    let expectedFinish, estimate: Double?
+    let choices: [HostChoice]?
+    var projectName: String { project == "little-herd" ? "Little Herd" : "KeyPath" }
+    var label: String { checkName(lane) }
+    var outcome: String {
+        switch state {
+        case "planned": "Ready"
+        case "blocked": "Waiting"
+        case "unknown": "Checking connection"
+        case "shared": "Shared · " + (sharedState?.capitalized ?? "Following")
+        case "running": phase == "staging" ? "Preparing" : phase == "slot" ? "Waiting to build" : phase == "verifying" ? "Verifying" : "Running"
+        default: state.capitalized
+        }
+    }
+    var result: String {
+        guard let count else { return ["failed", "refused", "cancelled"].contains(state) ? "Stopped" : "Pending" }
+        switch lane {
+        case "portable": return "\(count) simulations"
+        case "ios", "tvos": return "Swift library"
+        case "warm": return "Source ready"
+        default: return "\(count) tests"
+        }
+    }
     let generation, count: Int?
     let requested: Double
     let expires, heartbeat, queue, setup, execution, total, sample: Double?
@@ -333,18 +377,19 @@ private struct VerificationRequest: Decodable, Identifiable {
     let evidence, admission: AdmissionSnapshot?
     let reserved, started, prepared, executionStart, executionEnd, interruptedAt, reconciledAt: Double?
     let phase, resultHash, resourceGrade, issueGrade, environment: String?
-    var destination: String { host == "mini" ? "Mac mini" : "Linux" }
+    var destination: String { host == "mini" ? "Mac mini" : host == "air" ? "MacBook Air" : "Linux" }
     var active: Bool { ["starting", "unknown", "running", "reserved"].contains(state) }
-    var title: String { lane == "mac" ? "Focused Mac tests" : "Portable checks" }
+    var title: String { projectName + " · " + label }
 }
 
 private struct VerificationSummary: Decodable {
     struct Duration: Decodable { let n: Int; let median, p95: Double }
+    let duplicates: Int?
     let attempts, passed, failed, refused, retries, interrupted, stale: Int
-    let firstVerified, commitToVerified, queue, setup: Duration?
+    let firstVerified, commitToVerified, queue, setup, estimateError: Duration?
 }
 
-private struct KeyPathJobs: View {
+private struct ProjectChecks: View {
     let revision: Int
     @State private var jobs: [VerificationRequest] = []
     @State private var selected: String?
@@ -352,7 +397,16 @@ private struct KeyPathJobs: View {
     @State private var loading = true
     @State private var unavailable = false
     @State private var message = ""
-    @State private var lane = "mac"
+    @State private var project = "little-herd"
+    @State private var lane = "workload"
+    @State private var local = false
+    @State private var paused = [String]()
+    @State private var showHistory = false
+    @State private var showDetails = false
+    private var lanes: [String] { project == "little-herd" ? ["workload", "ios", "tvos", "warm"] : ["mac", "portable"] }
+    private var recent: [VerificationRequest] {
+        jobs.filter { showHistory || !["cancelled", "blocked"].contains($0.state) }
+    }
     @State private var refresh = 0
     @State private var opened = false
     @State private var handoff: HandoffSignal?
@@ -365,12 +419,20 @@ private struct KeyPathJobs: View {
         guard !busy else { return }
         busy = true
         message = ""
+        var args = ["job", action, argument]
+        if action == "plan" {
+            args += ["--project", project]
+            if local && project == "little-herd" { args.append("--local") }
+            if lane == "ios" || lane == "tvos" { args += ["--runtime", lane == "ios" ? "iOS-27.3@24C64" : "tvOS-27.3@24K310"] }
+        }
+        let command = args
         Task {
             defer { busy = false; refresh += 1 }
             do {
                 let data = try await Task.detached(priority: .utility) {
-                    try WorkReader.read(["job", action, argument])
+                    try WorkReader.read(command)
                 }.value
+                if action == "disable" || action == "enable" { return }
                 let row = try JSONDecoder().decode(VerificationRequest.self, from: data)
                 jobs.removeAll { $0.id == row.id }
                 jobs.insert(row, at: 0)
@@ -384,9 +446,48 @@ private struct KeyPathJobs: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Work activity").font(.title2.bold())
+                Text("Run a Check").font(.title.bold())
                 Spacer()
                 if busy || loading { ProgressView().controlSize(.small) }
+                Menu {
+                    Button("Compare Run Times…") { showReport = true }.disabled(metrics.isEmpty)
+                    Toggle("Show All Requests", isOn: $showHistory)
+                    Divider()
+                    ForEach(lanes, id: \.self) { code in
+                        Button((paused.contains(code) ? "Resume " : "Pause ") + checkName(code)) {
+                            send(paused.contains(code) ? "enable" : "disable", code)
+                        }
+                    }
+                } label: { Image(systemName: "ellipsis.circle").font(.title2) }
+                    .menuStyle(.borderlessButton).fixedSize().help("Check history and settings")
+            }
+            HStack(spacing: 8) {
+                Picker("Project", selection: $project) {
+                    Text("Little Herd").tag("little-herd")
+                    Text("KeyPath").tag("keypath")
+                }.labelsHidden().fixedSize().onChange(of: project) { lane = lanes[0]; local = false }
+                Picker("Check", selection: $lane) {
+                    ForEach(lanes, id: \.self) { Text(checkName($0)).tag($0) }
+                }.labelsHidden().fixedSize()
+                if project == "little-herd" {
+                    Picker("Run on", selection: $local) {
+                        Text("Best Mac").tag(false)
+                        Text("This Mac").tag(true)
+                    }.labelsHidden().fixedSize().help("Choose where the check runs")
+                }
+                Spacer()
+                Button("Review…") {
+                    send("plan", lane == "workload" ? "mac" : ["ios", "tvos"].contains(lane) ? "simulator" : lane)
+                }.buttonStyle(.borderedProminent).keyboardShortcut("n", modifiers: [.command])
+                    .disabled(busy || unavailable || loading || paused.contains(lane))
+            }
+            if paused.contains(lane) {
+                Label("Paused on both Macs", systemImage: "pause.circle")
+                Button("Resume") { send("enable", lane) }
+            } else if lane == "ios" || lane == "tvos" {
+                Text("Builds shared Swift code for the simulator. No device starts.").foregroundStyle(.secondary)
+            } else if lane == "warm" {
+                Text("Saves the approved source on an idle Mac for future checks.").foregroundStyle(.secondary)
             }
             if let handoff {
                 HStack {
@@ -397,44 +498,36 @@ private struct KeyPathJobs: View {
                     Text(handoff.updatedAt, style: .time).foregroundStyle(.secondary)
                 }.padding(10).background(.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
             }
-            if let latest = jobs.first(where: { $0.active }) ?? jobs.first(where: { $0.state != "cancelled" }) ?? jobs.first {
+            if let latest = jobs.first(where: { $0.active }) ?? jobs.first(where: { $0.sent != nil }) ?? jobs.first {
+                Text(latest.active ? "In Progress" : latest.sent == nil ? "For Review" : "Last Run").font(.headline).padding(.top, 8)
                 Button { selected = latest.id } label: { RouteDiagram(row: latest, offline: unavailable) }.buttonStyle(.plain)
-            }
-            HStack {
-                Picker("Check", selection: $lane) {
-                    Text("Mac mini · 5 profile tests").tag("mac")
-                    Text("Linux · Portable checks").tag("portable")
-                }.labelsHidden().pickerStyle(.segmented)
-                Button("Review Request…") { send("plan", lane) }
-                    .disabled(busy || unavailable || loading)
             }
             if unavailable {
                 Label("Coordinator unavailable. Results may be stale. Refresh before submitting work.", systemImage: "wifi.slash").foregroundStyle(.orange)
             }
             if !message.isEmpty, selected == nil { Text(message).foregroundStyle(.orange) }
-            Divider()
             HStack {
-                Text("KeyPath requests").font(.headline)
+                Text(showHistory ? "All Requests" : "Recent Checks").font(.headline)
                 Spacer()
-                Button("Timing Report…") { showReport = true }.disabled(metrics.isEmpty)
+                Button(showHistory ? "Show Recent" : "Show All") { showHistory.toggle() }.buttonStyle(.link)
             }
             if jobs.isEmpty && (loading || unavailable) {
                 Spacer()
-            } else if jobs.isEmpty {
-                ContentUnavailableView("No requests", systemImage: "tray", description: Text("Review a check to see the exact source and destination before reserving capacity."))
+            } else if recent.isEmpty {
+                ContentUnavailableView("No requests", systemImage: "tray", description: Text("Choose a check and click Review to see where it can run."))
             } else {
-                List(jobs) { row in
+                List(recent) { row in
                     Button { message = ""; selected = row.id } label: {
                         HStack {
                             Image(systemName: row.state == "passed" ? "checkmark.circle.fill" : row.active ? "clock" : "doc.text")
                                 .foregroundStyle(tint(row)).frame(width: 22)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(row.title + (row.agent == "codex" ? " · Codex" : row.agent == "claude" ? " · Claude Code" : "")).font(.headline)
-                                Text("\(row.destination)  ·  \(row.sha.prefix(9))  ·  \(row.id.prefix(8))").font(.callout.monospaced()).foregroundStyle(.secondary)
+                                Text(row.title).font(.headline)
+                                Text(row.destination + (row.count != nil ? "  ·  " + row.result : "") + (row.agent == "codex" ? "  ·  Codex" : row.agent == "claude" ? "  ·  Claude Code" : "")).font(.callout).foregroundStyle(.secondary)
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 4) {
-                                Text(row.state == "running" ? row.phase?.capitalized ?? "Running" : row.state.capitalized).foregroundStyle(tint(row))
+                                Text(row.outcome).foregroundStyle(tint(row))
                                 Text(Date(timeIntervalSince1970: row.requested), style: .time).font(.caption).foregroundStyle(.secondary)
                             }
                             Image(systemName: "chevron.right").foregroundStyle(.secondary)
@@ -442,7 +535,6 @@ private struct KeyPathJobs: View {
                     }.buttonStyle(.plain)
                 }.listStyle(.inset)
             }
-            Text("These checks cover a subset of KeyPath verification. Signing, deployment and device input are disabled.").font(.callout).foregroundStyle(.secondary)
         }.padding(20)
             .task(id: [revision, refresh]) {
                 while !Task.isCancelled {
@@ -453,6 +545,7 @@ private struct KeyPathJobs: View {
                             let state = try JSONDecoder().decode(JobActivity.self, from: data)
                             jobs = state.jobs
                             metrics = state.metrics
+                            paused = state.disabled ?? []
                         }
                         if !opened, !busy {
                             opened = true
@@ -475,18 +568,20 @@ private struct KeyPathJobs: View {
             }
             .sheet(isPresented: $showReport) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("KeyPath timing").font(.title2.bold())
+                    Text("Run Times").font(.title2.bold())
                     Text("Median and p95 in seconds. First verification includes review time and counts each revision once.").foregroundStyle(.secondary)
                     Form {
-                        ForEach(["mac", "portable"], id: \.self) { key in
+                        ForEach(["workload", "ios", "tvos", "warm", "mac", "portable"], id: \.self) { key in
                             if let stats = metrics[key] {
-                                Section(key == "mac" ? "Mac mini" : "Linux") {
+                                Section((["mac", "portable"].contains(key) ? "KeyPath · " : "Little Herd · ") + checkName(key)) {
+                                    LabeledContent("Shared runs", value: String(stats.duplicates ?? 0))
                                     LabeledContent("Passed / failed / refused", value: "\(stats.passed) / \(stats.failed) / \(stats.refused)")
                                     LabeledContent("Retries / interruptions / stale", value: "\(stats.retries) / \(stats.interrupted) / \(stats.stale)")
                                     duration("Request to verification", stats.firstVerified)
                                     duration("Commit to verification", stats.commitToVerified)
                                     duration("Slot wait", stats.queue)
                                     duration("Setup", stats.setup)
+                                    duration("Actual minus estimate", stats.estimateError)
                                 }
                             }
                         }
@@ -514,48 +609,95 @@ private struct KeyPathJobs: View {
     private func review(_ row: VerificationRequest) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(row.title).font(.title2.bold())
+                Text(row.state == "planned" ? "Review Check" : "Check Details").font(.title2.bold())
                 Spacer()
-                Text(row.state.capitalized).foregroundStyle(tint(row))
+                Menu {
+                    if ["planned", "queued"].contains(row.state) {
+                        Button("Reserve Only") { send("reserve", row.id) }.disabled(unavailable || paused.contains(row.lane))
+                    }
+                    if ["planned", "queued", "reserved"].contains(row.state) { Button("Cancel Request") { send("cancel", row.id) } }
+                    Button(paused.contains(row.lane) ? "Resume This Check" : "Pause This Check") {
+                        send(paused.contains(row.lane) ? "enable" : "disable", row.lane)
+                    }
+                } label: { Image(systemName: "ellipsis.circle").font(.title2) }.menuStyle(.borderlessButton).fixedSize()
+                    .disabled(unavailable || busy).help("Check options")
             }
             Form {
                 Section {
                     RouteDiagram(row: row, offline: unavailable)
                 }
-                Section("Decision timeline") {
-                    JobTimeline(row: row).padding(.vertical, 6)
+                if let seconds = row.estimate, let start = row.sent, let end = row.finished {
+                    LabeledContent("Duration", value: String(format: "%.1f s  ·  Estimated %.1f s", end - start, seconds))
                 }
-                Section("Approved inputs") {
-                    LabeledContent("Destination", value: row.destination)
-                    LabeledContent("Verifier", value: row.job)
-                    LabeledContent("KeyPath", value: row.sha)
-                    LabeledContent("Kanata", value: row.kanata)
-                    LabeledContent("Request", value: row.id)
-                    LabeledContent("Submitted from", value: row.owner)
-                    if let sample = row.sample { LabeledContent("Capacity sample") { Text(Date(timeIntervalSince1970: sample), style: .time) } }
+                if let link = row.sharedWith {
+                    Button("Follow Original Check") { selected = link }
                 }
-                Section("Admission") {
-                    Text(row.reason)
-                    if row.state == "planned" || row.state == "blocked" {
-                        if let remedy = row.remedy { Text(remedy).foregroundStyle(.secondary) }
-                        LabeledContent("Expected setup", value: row.estimatedSetup.map { String(format: "%.1f s", $0) } ?? "No matching history")
+                if row.state == "planned" || row.state == "queued" || row.active {
+                    Section {
+                        if let seconds = row.estimate {
+                            LabeledContent("Expected duration", value: "About \(Int(seconds.rounded())) seconds")
+                        }
+                        if let end = row.expectedFinish, row.active, end > Date.now.timeIntervalSince1970 {
+                            LabeledContent("Expected finish") { Text(Date(timeIntervalSince1970: end), style: .time) }
+                        }
+                        LabeledContent("Revision", value: String(row.sha.prefix(9)))
+                        if let rt = row.runtime { LabeledContent("Simulator", value: rt) }
+                        if row.state == "queued" { Text(row.reason) }
                     }
-                    if let phase = row.phase { LabeledContent("Stage", value: phase.capitalized) }
-                    if let number = row.generation { LabeledContent("Lease generation", value: String(number)) }
-                    if row.active, let expiry = row.expires { LabeledContent("Lease until") { Text(Date(timeIntervalSince1970: expiry), style: .time) } }
-                    if let beat = row.heartbeat { LabeledContent("Last worker update") { Text(Date(timeIntervalSince1970: beat), style: .relative); Text("ago") } }
-                    if row.state == "unknown" { Text("The check may still be running. Other launches stay blocked until its status is known.").foregroundStyle(.orange) }
-                    if jobs.contains(where: { $0.active && $0.id != row.id }) { Text("Another request owns the pilot. Wait for its result before reserving.").foregroundStyle(.secondary) }
                 }
-                if let hash = row.resultHash {
-                    Section("Evidence") {
-                        if let env = row.environment { Text(env) }
-                        if let count = row.count { LabeledContent(row.lane == "mac" ? "Passed tests" : "Simulations", value: String(count)) }
-                        if let start = row.sent, let end = row.finished { LabeledContent("Launch to result", value: String(format: "%.2f s", end - start)) }
-                        if let total = row.total { LabeledContent("Request to result", value: String(format: "%.2f s", total)) }
-                        if let q = row.queue, let s = row.setup, let e = row.execution { LabeledContent("Queue / setup / execution", value: String(format: "%.2f / %.2f / %.2f s", q, s, e)) }
-                        LabeledContent("Resource use / worst issue", value: "\(row.resourceGrade ?? "N/A") / \(row.issueGrade ?? "N/A")")
-                        Text(hash).font(.caption.monospaced())
+                Section {
+                    DisclosureGroup(row.state == "blocked" ? "Availability" : "Why here?") {
+                        if let evidence = row.admission ?? row.evidence { Text(evidence.summary).foregroundStyle(.secondary) }
+                        ForEach(row.choices ?? [], id: \.host) { choice in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(choice.host == "air" ? "MacBook Air" : choice.host == "linux" ? "Linux" : "Mac mini").bold()
+                                if choice.reason.isEmpty {
+                                    Text("About \(Int(choice.seconds)) s · \(choice.warm ? "Saved source" : "Fresh checkout") · \(choice.n == 0 ? "Initial estimate" : "\(choice.n) earlier runs")")
+                                    Text(["queue", "setup", "transfer", "execution", "verification", "receipt"].map { "\($0.capitalized) \(Int((choice.parts[$0] ?? 0).rounded()))s" }.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary)
+                                } else {
+                                    Text(choice.reason.capitalizedFirst)
+                                    if let wait = choice.wait, wait > 0 {
+                                        Text("Allow another \(Int(wait)) seconds before checking again.").foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                        if let remedy = row.remedy { Text(remedy) }
+                    }
+                    DisclosureGroup("Timeline", isExpanded: $showDetails) { JobTimeline(row: row).padding(.vertical, 6) }
+                    DisclosureGroup("Technical Details") {
+                        VStack(alignment: .leading, spacing: 8) {
+
+                            LabeledContent("Destination", value: row.destination)
+                            LabeledContent("Verifier", value: row.job)
+                            LabeledContent(row.projectName, value: row.sha)
+                            if let pin = row.kanata { LabeledContent("Kanata", value: pin) }
+                            LabeledContent("Request", value: row.id)
+                            LabeledContent("Submitted from", value: row.owner)
+                            if let sample = row.sample { LabeledContent("Capacity sample") { Text(Date(timeIntervalSince1970: sample), style: .time) } }
+
+                            Text(row.reason)
+                            if row.state == "planned" || row.state == "blocked" {
+                                if let remedy = row.remedy { Text(remedy).foregroundStyle(.secondary) }
+                                LabeledContent("Expected setup", value: row.estimatedSetup.map { String(format: "%.1f s", $0) } ?? "No matching history")
+                            }
+                            if let phase = row.phase { LabeledContent("Stage", value: phase.capitalized) }
+                            if let number = row.generation { LabeledContent("Lease generation", value: String(number)) }
+                            if row.active, let expiry = row.expires { LabeledContent("Lease until") { Text(Date(timeIntervalSince1970: expiry), style: .time) } }
+                            if let beat = row.heartbeat { LabeledContent("Last worker update") { Text(Date(timeIntervalSince1970: beat), style: .relative); Text("ago") } }
+                            if row.state == "unknown" { Text("The check may still be running. Other launches stay blocked until its status is known.").foregroundStyle(.orange) }
+                            if jobs.contains(where: { $0.active && $0.id != row.id }) { Text("Another request owns the pilot. Wait for its result before reserving.").foregroundStyle(.secondary) }
+                            if let hash = row.resultHash {
+                                if let artifact = row.artifact { Text(artifact).font(.caption.monospaced()) }
+                                if let env = row.environment { Text(env) }
+                                if row.count != nil { LabeledContent("Result", value: row.result) }
+                                if let start = row.sent, let end = row.finished { LabeledContent("Launch to result", value: String(format: "%.2f s", end - start)) }
+                                if let total = row.total { LabeledContent("Request to result", value: String(format: "%.2f s", total)) }
+                                if let q = row.queue, let s = row.setup, let e = row.execution { LabeledContent("Queue / setup / execution", value: String(format: "%.2f / %.2f / %.2f s", q, s, e)) }
+                                LabeledContent("Resource use / worst issue", value: "\(row.resourceGrade ?? "N/A") / \(row.issueGrade ?? "N/A")")
+                                Text(hash).font(.caption.monospaced())
+                            }
+                        }
                     }
                 }
             }.formStyle(.grouped).textSelection(.enabled)
@@ -564,14 +706,20 @@ private struct KeyPathJobs: View {
                 Button("Done") { selected = nil; message = "" }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
-                if ["planned", "reserved"].contains(row.state) { Button("Cancel Request") { send("cancel", row.id) } }
-                if row.state == "planned" {
-                    Button("Approve & Reserve") { send("reserve", row.id) }
-                        .disabled(unavailable || jobs.contains(where: \.active)).buttonStyle(.borderedProminent)
+                if ["blocked", "refused"].contains(row.state) {
+                    Button("Review Again") {
+                        project = row.project ?? "keypath"
+                        lane = row.lane
+                        local = row.local ?? false
+                        send("plan", row.lane == "workload" ? "mac" : ["ios", "tvos"].contains(row.lane) ? "simulator" : row.lane)
+                    }.disabled(unavailable || paused.contains(row.lane))
+                } else if ["planned", "queued"].contains(row.state) {
+                    Button("Run on \(row.destination)") { send("approve", row.id) }
+                        .disabled(unavailable || paused.contains(row.lane)).buttonStyle(.borderedProminent)
                 } else if row.state == "reserved" {
-                    Button("Run on \(row.destination)") { send("launch", row.id) }.disabled(unavailable).buttonStyle(.borderedProminent)
+                    Button("Run on \(row.destination)") { send("launch", row.id) }.disabled(unavailable || paused.contains(row.lane)).buttonStyle(.borderedProminent)
                 } else if row.active {
-                    Button("Reconcile") { send("reconcile", row.id) }
+                    Button("Check Status") { send("reconcile", row.id) }
                 }
             }.disabled(busy).padding(.top, 4)
         }.padding(20).frame(width: 620, height: 570)
@@ -579,6 +727,7 @@ private struct KeyPathJobs: View {
 }
 
 private struct JobActivity: Decodable {
+    let disabled: [String]?
     let jobs: [VerificationRequest]
     let metrics: [String: VerificationSummary]
 }
@@ -645,21 +794,24 @@ private struct RouteDiagram: View {
                 Text(row.title).font(.headline)
                 Spacer()
                 if row.state == "running" && !offline && !reduceMotion { ProgressView().controlSize(.mini) }
-                Text(offline ? "Last known state" : row.state == "running" ? row.phase?.capitalized ?? "Running" : row.state.capitalized).font(.callout.bold()).foregroundStyle(color)
+                Text(offline ? "Last known state" : row.outcome).font(.callout.bold()).foregroundStyle(color)
                 if let start = row.sent, let end = row.finished { Text(String(format: "%.1f s", end - start)).monospacedDigit() }
                 else if let start = row.started, row.state == "running", !offline { Text(Date(timeIntervalSince1970: start), style: .timer).monospacedDigit() }
             }
             HStack(spacing: 4) {
-                node(row.owner == "air" ? "laptopcomputer" : "macmini", row.owner == "air" ? "Air" : "Mac mini", row.agent == "codex" ? "Codex" : row.agent == "claude" ? "Claude Code" : "Request", true)
-                link(row.reserved != nil)
-                node("point.3.connected.trianglepath.dotted", "Little Herd", row.reserved == nil ? "Review" : "Lease #\(row.generation ?? 0)", row.reserved != nil)
+                if row.owner != row.host {
+                    node(row.owner == "air" ? "laptopcomputer" : "macmini", row.owner == "air" ? "MacBook Air" : "Mac mini", row.agent == "codex" ? "Codex" : row.agent == "claude" ? "Claude Code" : "Requested", true)
+                    link(row.reserved != nil)
+                }
+                node(row.lane == "ios" ? "iphone" : row.lane == "tvos" ? "appletv" : row.lane == "warm" ? "shippingbox" : "hammer", row.lane == "ios" || row.lane == "tvos" ? "Build" : row.lane == "warm" ? "Source" : "Tests", row.reserved == nil ? "Review" : "Approved", true)
                 link(row.started != nil)
-                node(row.host == "mini" ? "macmini" : "desktopcomputer", row.destination, row.started == nil ? "Proposed" : "Worker", row.started != nil)
+                node(row.host == "mini" ? "macmini" : row.host == "air" ? "laptopcomputer" : "desktopcomputer", row.destination, row.started == nil ? (row.state == "blocked" ? "Unavailable" : "Suggested") : row.finished == nil ? "Running" : "Ran here", row.started != nil)
                 link(row.finished != nil && row.sent != nil)
-                node(row.state == "passed" ? "checkmark.seal.fill" : row.finished != nil ? "exclamationmark.triangle" : "flag", row.state == "passed" ? "Verified" : "Result", row.count.map { "\($0) " + (row.lane == "mac" ? "tests" : "simulations") } ?? (row.state == "blocked" ? "Blocked" : row.finished == nil ? "Pending" : "Stopped"), row.finished != nil)
+                node(row.state == "passed" ? "checkmark.seal.fill" : row.finished != nil ? "exclamationmark.triangle" : "flag", row.state == "passed" ? "Verified" : "Result", row.result, row.finished != nil)
             }
-            Text(row.route ?? (row.lane == "mac" ? "The Mini runs unsigned Swift tests. The Air stays available for interactive work." : "Linux runs the portable Rust checks. Both Macs stay available.")).font(.callout).foregroundStyle(.secondary)
-            if let evidence = row.admission ?? row.evidence, !evidence.summary.isEmpty { Text(evidence.summary).font(.caption).foregroundStyle(.secondary) }
+            if row.state != "passed" && row.state != "blocked" {
+                Text(row.route ?? (row.lane == "mac" ? "The Mini runs unsigned Swift tests. The Air stays available for interactive work." : "Linux runs the portable Rust checks. Both Macs stay available.")).font(.callout).foregroundStyle(.secondary)
+            }
             if ["blocked", "refused", "unknown", "failed"].contains(row.state) { Label(row.reason, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
         }.padding(14).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
     }
@@ -673,8 +825,8 @@ private struct JobTimeline: View {
         add(row.reserved, "Approved", "Reserved on the Mini by " + (row.approvedBy ?? "a pilot client"))
         add(row.sent, "Dispatched", row.destination)
         add(row.started, "Acknowledged", "The worker started a separate checkout.")
-        add(row.prepared, "Inputs checked", "Pinned source, Kanata and toolchain matched.")
-        add(row.executionStart, "Running", row.lane == "mac" ? "Acquired build-slot for five tests." : "Started portable checks and simulation.")
+        add(row.prepared, "Inputs checked", "Source and tool versions matched.")
+        add(row.executionStart, "Running", row.lane == "mac" ? "Acquired build-slot for five tests." : "Started " + row.label.lowercased() + ".")
         add(row.executionEnd, "Checking result", "Recheck source and tool versions.")
         add(row.interruptedAt, "Connection lost", "Capacity remains held until reconciliation.")
         add(row.reconciledAt, "Reconciled", "Received the original worker record.")

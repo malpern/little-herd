@@ -12,6 +12,7 @@ from pathlib import Path
 import platform
 import re
 import runpy
+import sqlite3
 import subprocess as sp
 import sys
 import tempfile
@@ -104,6 +105,221 @@ def policy():
     ):
         require(re.fullmatch("[0-9a-f]{40}", p[key]), "invalid trust pin")
     return p
+
+
+# Reviewed independently of the checkout. These jobs never accept build flags from a client.
+HERD_ORIGIN = "https://github.com/malpern/little-herd.git"
+HERD_LOCK = (
+    "LittleHerd.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+)
+HERD_PIN = dict(
+    sha="805732e15607faf20be5ef2eeb924fcde1ed8916",
+    implemented=1794696714,
+    lock="e91495ac90c022e8fbbaca405a5d879c70a7d455",
+    origin=HERD_ORIGIN,
+    xcode="27C47",
+    swift="6.4.4",
+    sdk="26C57",
+    verifier=1,
+)
+SIM = {
+    "ios": ("iOS-27.3@24C64", "iphonesimulator", "24C60", "IOSSimulator"),
+    "tvos": ("tvOS-27.3@24K310", "appletvsimulator", "24K308", "TVOSSimulator"),
+}
+HERD = {
+    "workload": "HerdWorkloadTests",
+    "ios": "iOS shared Swift build",
+    "tvos": "tvOS shared Swift build",
+    "warm": "Prepare source cache",
+}
+TEST_NAMES = set(
+    """aSaturatedMachineCarryingTheSessionsIsSaidOnce theSentenceObservesRatherThanRecommends
+aMachineWithNoSustainedAverageIsNotCalledIdle anUnmeasuredMachineDoesNotCrowdOutARealIdleOne
+anOfflineMachineIsNeverTheIdleOne loadWithNoAgentSessionBehindItSaysNothingHere
+aUniformlyBusyHerdSaysNothing aHerdOfOneSaysNothing theBusyMachineIsJudgedOnWorkThatIsActuallyRunning
+oneSessionIsNotPluralised""".split()
+)
+
+
+def manifest(lane):
+    return (
+        dict(HERD_PIN, lane=lane, runtime=SIM.get(lane), signing=False)
+        if lane in HERD
+        else policy()
+    )
+
+
+def cache_dir():
+    return ROOT / ("source-" + identity(HERD_PIN))
+
+
+def herd_inputs(work, p):
+    require(
+        git(work, "remote", "get-url", "origin") == HERD_ORIGIN
+        and git(work, "rev-parse", "HEAD") == p["sha"],
+        "source mismatch",
+    )
+    require(
+        git(work, "hash-object", HERD_LOCK) == p["lock"]
+        and not git(work, "status", "--porcelain", "--untracked-files=no"),
+        "changed package lock or source",
+    )
+
+
+def herd_stage(work, p):
+    work.mkdir(mode=0o700, parents=True, exist_ok=False)
+    git(work, "init", "-q")
+    git(work, "remote", "add", "origin", HERD_ORIGIN)
+    refs = git(work, "ls-remote", "origin", "refs/heads/main").split()
+    require(len(refs) == 2, "main unavailable")
+    remote = refs[0]
+    require(remote == p["sha"], "main moved since approval")
+    cache = cache_dir()
+    require(not cache.exists() or p["lane"] != "warm", "source already prepared")
+    warm = cache.exists()
+    if warm:
+        require(git(cache, "rev-parse", "HEAD") == remote, "cache identity mismatch")
+        git(work, "fetch", "--no-tags", "--update-shallow", cache.as_uri(), "HEAD")
+    else:
+        git(work, "fetch", "--no-tags", "--depth=1", "origin", "refs/heads/main")
+    require(git(work, "rev-parse", "FETCH_HEAD") == remote, "unexpected revision")
+    git(work, "checkout", "--detach", remote)
+    herd_inputs(work, p)
+    return warm
+
+
+def herd_tools(lane, work):
+    require(
+        platform.system() == "Darwin" and platform.machine() == "arm64",
+        "requires Apple silicon",
+    )
+    require(
+        output("/usr/bin/xcodebuild", "-version").split()[-1] == HERD_PIN["xcode"]
+        and "Swift version 6.4.4 " in output("/usr/bin/swift", "--version", cwd=work)
+        and output("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-build-version")
+        == HERD_PIN["sdk"],
+        "Xcode, SDK or Swift changed",
+    )
+    env = "macOS-arm64-27C47-26C57-swift6.4.4"
+    if lane in SIM:
+        rt, sdk, build, _ = SIM[lane]
+        require(
+            output("/usr/bin/xcrun", "--sdk", sdk, "--show-sdk-build-version") == build,
+            "simulator SDK mismatch",
+        )
+        devices = work / ".herd-devices"
+        devices.mkdir(mode=0o700, exist_ok=True)
+        runtimes = json.loads(
+            output(
+                "/usr/bin/xcrun",
+                "simctl",
+                "--set",
+                devices,
+                "list",
+                "runtimes",
+                "-j",
+                timeout=20,
+            )
+        )["runtimes"]
+        require(
+            any(
+                r.get("isAvailable")
+                and r["name"].split()[0] + "-" + r["version"] + "@" + r["buildversion"]
+                == rt
+                for r in runtimes
+            ),
+            "missing " + rt,
+        )
+        env += "-" + rt + "-" + build
+    return env
+
+
+def test_count(tree):
+    def cases(node):
+        if node.get("nodeType") == "Test Case":
+            require(node["result"] == "Passed", "test failed or skipped")
+            yield node["nodeIdentifier"]
+        for child in node.get("children", []):
+            yield from cases(child)
+
+    names = [n for root in tree["testNodes"] for n in cases(root)]
+    require(
+        sorted(names) == sorted("HerdWorkloadTests/" + n + "()" for n in TEST_NAMES),
+        "expected ten named workload tests",
+    )
+    return len(names)
+
+
+def herd_command(lane, work):
+    if lane == "workload":
+        return [
+            "/usr/bin/xcodebuild",
+            "test",
+            "-scheme",
+            "LittleHerd",
+            "-destination",
+            "platform=macOS",
+            "-derivedDataPath",
+            work / ".herd-derived",
+            "-resultBundlePath",
+            work / "Tests.xcresult",
+            "-onlyUsePackageVersionsFromResolvedFile",
+            "-parallel-testing-enabled",
+            "YES",
+            "-maximum-parallel-testing-workers",
+            "2",
+            "-only-testing:LittleHerdTests/HerdWorkloadTests",
+            "CODE_SIGNING_ALLOWED=NO",
+        ]
+    rt, sdk, _, _ = SIM[lane]
+    return [
+        "/usr/bin/xcrun",
+        "--sdk",
+        sdk,
+        "swiftc",
+        "-sdk",
+        output("/usr/bin/xcrun", "--sdk", sdk, "--show-sdk-path"),
+        "-target",
+        f"arm64-{lane}27.3-simulator",
+        "-swift-version",
+        "6",
+        "-module-cache-path",
+        work / ".herd-modules",
+        "-emit-library",
+        "-o",
+        work / "Shared.dylib",
+        "LittleHerd/HerdByteCount.swift",
+        "LittleHerd/SSHHostName.swift",
+    ]
+
+
+def herd_verify(lane, work):
+    if lane == "workload":
+        raw = output(
+            "/usr/bin/xcrun",
+            "xcresulttool",
+            "get",
+            "test-results",
+            "tests",
+            "--path",
+            work / "Tests.xcresult",
+            timeout=30,
+        )
+        return test_count(json.loads(raw)), digest(raw.encode())
+    if lane == "warm":
+        size = int(output("/usr/bin/du", "-sk", work).split()[0])
+        require(size < 512 * 1024, "cache exceeds 512 MiB budget")
+        require(not cache_dir().exists(), "already prepared")
+        work.rename(cache_dir())
+        return 1, HERD_PIN["sha"]
+    artifact = work / "Shared.dylib"
+    target = output("/usr/bin/xcrun", "vtool", "-show-build", artifact)
+    require(
+        SIM[lane][3].lower() in target.lower()
+        and output("/usr/bin/lipo", "-archs", artifact) == "arm64",
+        "unexpected simulator artifact",
+    )
+    return 1, digest(artifact.read_bytes())
 
 
 def toolchain(lane, root, read=output):
@@ -236,7 +452,7 @@ def limits(row, role, now, inside=False):
         return "pressure or high load"
     if row["freeGiB"] < (80 if role == "mini" else 30):
         return "disk reserve"
-    if role == "mini":
+    if role in ("mini", "air"):
         if row["runners"] or row["guests"] >= 2:
             return "CI or VM reserve"
         if (
@@ -290,7 +506,7 @@ print(busy)
     )
 
 
-def capacity(role, inside=False):
+def capacity(role, inside=False, lane=None):
     require(not (ROOT / "paused").exists(), "admission paused")
     h = runpy.run_path(str(HERE.with_name("herd")))
     old = h["decode"]((h["ROOT"] / "latest.json").read_text())["hosts"][role]
@@ -307,6 +523,18 @@ def capacity(role, inside=False):
     fresh = h["sample"](role)
     reason = limits(fresh, role, time.time(), inside)
     require(not reason, reason)
+    if lane in HERD:
+        require(not disabled(lane).exists(), "check paused")
+    if lane in SIM:
+        require(not fresh["simulators"], "simulator in use")
+    if lane == "warm":
+        require(
+            old["idlePct"] >= 75
+            and not fresh["busy"]
+            and not fresh["guests"]
+            and fresh["freeGiB"] >= 100,
+            "wait for idle capacity",
+        )
     if role == "mini":
         # Includes processes from the CI account. Never inspect their arguments.
         names = output("/bin/ps", "-A", "-o", "ucomm=").splitlines()
@@ -364,14 +592,23 @@ def in_slot(rid):
         row = records[rid]
         require(
             row["state"] == "running"
-            and row["lane"] == "mac"
+            and (row["lane"] == "mac" or row["lane"] in HERD)
             and row["phase"] == "slot",
             "invalid slot",
         )
-        require(row["policy"] == identity(policy()), "policy changed")
+        require(row["policy"] == identity(manifest(row["lane"])), "policy changed")
         row.update(phase="admitting")
-    capacity("mini", True)
-    require(Path.cwd() == workdir(rid), "wrong worktree")
+    lane = row["lane"]
+    capacity(row.get("host", "mini"), True, lane)
+    require(Path.cwd() == workdir(rid, lane), "wrong worktree")
+    if lane in HERD:
+        herd_inputs(Path.cwd(), manifest(lane))
+        require(
+            herd_tools(lane, Path.cwd()) == row["environment"], "environment changed"
+        )
+        cmd = herd_command(lane, Path.cwd())
+        worker_record(ROOT, rid, phase="executing", executionStart=time.time())
+        os.execve(cmd[0], cmd, ENV)
     toolchain("mac", Path.cwd())
     source(Path.cwd(), policy())
     worker_record(ROOT, rid, phase="executing", executionStart=time.time())
@@ -386,7 +623,9 @@ def in_slot(rid):
     os.execve("./Scripts/run-tests-safe.sh", ["./Scripts/run-tests-safe.sh"], env)
 
 
-def workdir(rid):
+def workdir(rid, lane="mac"):
+    if lane in HERD:
+        return HOME / "local-code/little-herd-worktrees" / ("herd-" + rid)
     return HOME / "local-code/keypath-worktrees" / ("herd-" + rid)
 
 
@@ -401,30 +640,38 @@ def execute(rid):
     threading.Thread(target=heartbeat, args=(done, rid), daemon=True).start()
     result = {"state": "refused", "reason": "preflight failed"}
     lane = row["lane"]
-    work = workdir(rid)
+    work = workdir(rid, lane)
     log = ROOT / (rid + ".log")
     try:
-        p = policy()
+        p = manifest(lane)
         require(row["policy"] == identity(p), "policy changed")
-        capacity(TARGET[lane])
-        stage(work, p)
-        envID = toolchain(lane, work)
-        capacity(TARGET[lane])
+        host = row.get("host") or TARGET[lane]
+        capacity(host, lane=lane)
+        if lane in HERD:
+            warm = herd_stage(work, p)
+            envID = herd_tools(lane, work)
+            worker_record(ROOT, rid, warm=warm)
+        else:
+            stage(work, p)
+            envID = toolchain(lane, work)
+        capacity(host, lane=lane)
         now = time.time()
         worker_record(
             ROOT,
             rid,
-            phase="slot" if lane == "mac" else "executing",
+            phase="executing" if lane in ("portable", "warm") else "slot",
             prepared=now,
             environment=envID,
             cache=identity([envID, p, lane]),
-            **({"executionStart": now} if lane == "portable" else {}),
+            **({"executionStart": now} if lane in ("portable", "warm") else {}),
         )
         command = (
             [HOME / ".local/bin/build-slot", "--", HERE, "slot", rid]
-            if lane == "mac"
+            if lane != "portable"
             else ["/usr/bin/python3", "-B", "Scripts/fleet/portable.py"]
         )
+        if lane == "warm":
+            command = ["/usr/bin/git", "-C", work, "fsck", "--no-dangling"]
         with log.open("xb") as f:
             code = sp.call(
                 command,
@@ -437,10 +684,16 @@ def execute(rid):
         worker_record(ROOT, rid, phase="verifying", executionEnd=time.time())
         raw = log.read_bytes()
         result["resultHash"] = digest(raw)
-        source(work, p)
-        require(toolchain(lane, work) == envID, "environment changed")
-        require(code == 0, "verifier returned nonzero")
-        count = verify(lane, raw.decode(errors="replace"), p)
+        if lane in HERD:
+            herd_inputs(work, p)
+            require(herd_tools(lane, work) == envID, "environment changed")
+            require(code == 0, "check returned nonzero")
+            count, result["artifact"] = herd_verify(lane, work)
+        else:
+            source(work, p)
+            require(toolchain(lane, work) == envID, "environment changed")
+            require(code == 0, "verifier returned nonzero")
+            count = verify(lane, raw.decode(errors="replace"), p)
         result.update(state="passed", reason="verified", count=count)
     except Exception as exc:
         result["reason"] = (
@@ -468,7 +721,12 @@ def boot():
 def worker(action, request, role, root=ROOT, boot_id=boot):
     rid = request["id"]
     valid_id(rid)
-    require(TARGET[request["lane"]] == role, "wrong worker")
+    lane = request["lane"]
+    require(
+        (lane in HERD and role in ("mini", "air") and request["host"] == role)
+        or TARGET.get(lane) == role,
+        "wrong worker",
+    )
     with transaction(root, "worker") as records:
         if rid in records:
             row = records[rid]
@@ -495,7 +753,7 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
                 finished=time.time(),
             )
         elif action == "start":
-            require(request["policy"] == identity(policy()), "policy changed")
+            require(request["policy"] == identity(manifest(lane)), "policy changed")
             require(0 <= request["expires"] - time.time() <= LEASE + 5, "lease expired")
             require(
                 not any(r["state"] in ACTIVE for r in records.values()), "worker busy"
@@ -505,6 +763,7 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
                 lane=request["lane"],
                 policy=request["policy"],
                 generation=request["generation"],
+                host=role,
                 boot=boot_id(),
                 state="starting",
                 heartbeat=time.time(),
@@ -527,7 +786,8 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
 
 def rpc(host, endpoint, data):
     require(
-        host in ("linux-watchdog", "malpern@mini") and endpoint in ("worker", "client"),
+        host in ("linux-watchdog", "malpern@mini", "air")
+        and endpoint in ("worker", "client"),
         "unknown endpoint",
     )
     result = sp.run(
@@ -555,10 +815,19 @@ def rpc(host, endpoint, data):
 def contact(action, row):
     if row["host"] == "mini":
         return worker(action, row, "mini")
-    return rpc("linux-watchdog", "worker", dict(action=action, row=row))
+    return rpc(
+        "air" if row["host"] == "air" else "linux-watchdog",
+        "worker",
+        dict(action=action, row=row),
+    )
 
 
 def expire(records, now):
+    for item in records.values():
+        if item["state"] == "queued" and now - item["queued"] > 600:
+            item.update(
+                state="refused", finished=now, reason="Queue expired. Review again."
+            )
     for row in records.values():
         if row["state"] == "reserved" and now > row["expires"]:
             row.update(
@@ -574,7 +843,7 @@ def expire(records, now):
 
 
 def reserve(records, row, now):
-    require(row["state"] == "planned", "request is not pending")
+    require(row["state"] in ("planned", "queued"), "request is not pending")
     require(
         not any(r["state"] in ACTIVE for r in records.values()),
         "another request owns the pilot",
@@ -620,6 +889,8 @@ def grade(row):
             execution=round(row["executionEnd"] - row["executionStart"], 3),
             verification=round(row["finished"] - row["executionEnd"], 3),
         )
+    if row["state"] == "passed" and row.get("estimate"):
+        row["estimateError"] = round(row["finished"] - row["sent"] - row["estimate"], 3)
     if row["state"] == "passed":
         row["issueGrade"] = (
             "B" if share > 0.15 or row.get("interrupted") or row.get("retryOf") else "A"
@@ -655,9 +926,25 @@ def sync(root, rid, operation, call=contact, pinned=policy):
                     receipt["count"] == 5
                     if request["lane"] == "mac"
                     else receipt["count"] > 0
+                    if request["lane"] == "portable"
+                    else receipt["count"]
+                    == (10 if request["lane"] == "workload" else 1)
+                    and (
+                        receipt["artifact"] == request["sha"]
+                        if request["lane"] == "warm"
+                        else re.fullmatch("[0-9a-f]{64}", receipt["artifact"])
+                    )
                 )
                 and receipt["cache"]
-                == identity([receipt["environment"], pinned(), request["lane"]])
+                == identity(
+                    [
+                        receipt["environment"],
+                        manifest(request["lane"])
+                        if request["lane"] in HERD
+                        else pinned(),
+                        request["lane"],
+                    ]
+                )
                 and re.fullmatch("[a-f0-9]{64}", receipt["resultHash"]),
                 "invalid result",
             )
@@ -707,7 +994,7 @@ def readiness(lane):
             spec,
         )
         reason = ", ".join(reasons)
-    if (ROOT / "paused").exists():
+    if (ROOT / "paused").exists() or disabled(lane).exists():
         reason = "admission paused"
     evidence = {
         k: row[k]
@@ -730,7 +1017,7 @@ def readiness(lane):
 def events(rows):
     # KeyPath's independent evaluator consumes events. Plans have no execution grade.
     for row in reversed(rows):
-        if "sent" not in row:
+        if "sent" not in row or row["lane"] in HERD:
             continue
         base = dict(
             run=row["id"],
@@ -763,7 +1050,7 @@ def events(rows):
 
 def report(rows):
     result = {}
-    for lane in TARGET:
+    for lane in (*TARGET, *HERD):
         items = [r for r in rows if r["lane"] == lane and r["state"] in FINAL]
         passed = [r for r in items if r["state"] == "passed"]
         first = {}
@@ -782,10 +1069,14 @@ def report(rows):
             refused=sum(r["state"] == "refused" for r in items),
             interrupted=sum(bool(r.get("interrupted")) for r in items),
             retries=sum(bool(r.get("retryOf")) for r in items),
+            duplicates=sum(r["lane"] == lane and "sharedWith" in r for r in rows),
             stale=sum(
                 r["lane"] == lane and "stale" in r.get("reason", "") for r in rows
             ),
         )
+        for r in passed:
+            if r.get("estimate") and "sent" in r:
+                r["estimateError"] = round(r["finished"] - r["sent"] - r["estimate"], 3)
         for field in (
             "total",
             "firstVerified",
@@ -795,6 +1086,7 @@ def report(rows):
             "setup",
             "execution",
             "verification",
+            "estimateError",
             "transfer",
         ):
             subset = (
@@ -816,9 +1108,318 @@ def report(rows):
     return result
 
 
-def coordinator(action, arg, owner, agent="manual"):
+def disabled(lane):
+    return ROOT / ("paused-" + lane)
+
+
+def destination_cost(lane, host, sample, previous, rows, now, owner, local, pin):
+    import statistics
+
+    reason = limits(sample, host, now)
+    if not reason:
+        t = sample.get("tools", {})
+        project = t.get("projects", {}).get("little-herd", {})
+        if not 0 <= now - t.get("at", 0) <= 1800:
+            reason = "Refresh tool versions"
+        elif (
+            not t.get("wrapper")
+            or project.get("xcode") != pin["xcode"]
+            or project.get("swift") != pin["swift"]
+        ):
+            reason = "Check Xcode and Swift"
+        elif lane in SIM and SIM[lane][0] not in t.get("runtimes", []):
+            reason = "Missing " + SIM[lane][0]
+        elif lane in SIM and sample["simulators"]:
+            reason = "Simulator in use"
+        elif sample["busy"] >= sample["slots"] - 1:
+            reason = "Keep a free build slot"
+        elif (
+            sample.get("idlePct") is None
+            or sample["idlePct"] < 15
+            or sample.get("swapMiB") is None
+            or sample["swapMiB"] >= 128
+        ):
+            reason = "Low idle time or swapping"
+        elif lane == "warm" and (
+            sample["busy"]
+            or sample["guests"]
+            or sample["idlePct"] < 75
+            or sample["freeGiB"] < 100
+        ):
+            reason = "Prepare when idle with 100 GiB free"
+        elif (
+            not previous
+            or limits(previous, host, now)
+            or previous.get("idlePct", 0) is None
+            or previous["idlePct"] < 15
+            or previous.get("swapMiB") is None
+            or previous["swapMiB"] >= 128
+        ):
+            reason = "Waiting for two healthy readings"
+    if local and host != owner:
+        reason = "This Mac only"
+    warm = any(
+        r["host"] == host
+        and r["lane"] == "warm"
+        and r["state"] == "passed"
+        and r.get("policy") == identity(manifest("warm"))
+        for r in rows
+    )
+    if lane == "warm" and warm:
+        reason = "Already prepared"
+    history = [
+        r
+        for r in rows
+        if r["state"] == "passed"
+        and r["host"] == host
+        and r.get("policy") == identity(pin)
+        and r.get("warm") == warm
+    ]
+
+    def cost(field, default):
+        return round(
+            statistics.median([r[field] for r in history if field in r] or [default]), 2
+        )
+
+    active = next((r for r in rows if r["state"] in ACTIVE), None)
+    wait = max(1, (active.get("expectedFinish") or now + 30) - now) if active else 0
+    parts = dict(
+        queue=round(wait, 1) + cost("queue", 1) + 3 * (sample.get("busy") or 0),
+        setup=cost("setup", 2 if warm else 8),
+        transfer=cost("transfer", 0.2 if host == owner else 1),
+        execution=cost(
+            "execution", 60 if lane == "workload" else 1 if lane == "warm" else 12
+        ),
+        verification=cost("verification", 1),
+        receipt=0.2 if host == owner else 1,
+    )
+    seconds = round(sum(parts.values()), 1)
+    return dict(
+        host=host,
+        reason=reason,
+        seconds=seconds,
+        parts=parts,
+        n=len(history),
+        warm=warm,
+        wait=30
+        if reason
+        in (
+            "Waiting for two healthy readings",
+            "slot reserve",
+            "Keep a free build slot",
+        )
+        else 0,
+        margin=round(seconds * (0.25 if len(history) < 3 else 0.1), 1),
+    )
+
+
+def placement(lane, owner, local, pin, rows):
+    try:
+        return observed_placement(lane, owner, local, pin, rows)
+    except (ValueError, OSError, sqlite3.Error, KeyError, TypeError):
+        return dict(
+            host=owner if local else "mini",
+            choices=[],
+            evidence={},
+            sample=None,
+            reason="Refresh machine availability.",
+            state="blocked",
+            readiness="unknown",
+            route="Waiting for recent readings.",
+        )
+
+
+def observed_placement(lane, owner, local, pin, rows):
+    now = time.time()
+    h = runpy.run_path(str(HERE.with_name("herd")))
+    latest = h["decode"]((h["ROOT"] / "latest.json").read_text())
+    with contextlib.closing(
+        sqlite3.connect(
+            (h["ROOT"] / "history.sqlite").as_uri() + "?mode=ro", uri=True, timeout=1
+        )
+    ) as db:
+        prev = db.execute(
+            "SELECT body FROM observations WHERE at < ? ORDER BY at DESC LIMIT 1",
+            (latest["at"],),
+        ).fetchone()
+    previous = json.loads(prev[0])["hosts"] if prev else {}
+    choices = [
+        destination_cost(
+            lane, k, latest["hosts"][k], previous.get(k), rows, now, owner, local, pin
+        )
+        for k in ("mini", "air")
+    ]
+    best, why = choose(choices, owner, local)
+    host = best["host"]
+    if (ROOT / "paused").exists() or disabled(lane).exists():
+        why = "Paused"
+    evidence = latest["hosts"][host]
+    return dict(
+        host=host,
+        choices=choices,
+        evidence={
+            k: evidence[k]
+            for k in (
+                "at",
+                "pressure",
+                "freeGiB",
+                "slots",
+                "busy",
+                "idlePct",
+                "guests",
+                "runners",
+            )
+            if k in evidence
+        },
+        sample=evidence.get("at"),
+        estimatedSetup=best["parts"]["setup"],
+        estimate=best["seconds"],
+        expectedFinish=now + best["seconds"] if not why else None,
+        reason=why or "Ready to run",
+        state="blocked" if why else "planned",
+        readiness="blocked" if why else "safely preparable",
+        route="Waiting for capacity."
+        if why
+        else "This Mac only."
+        if local
+        else "Keeping the Air free for editing."
+        if host == "mini"
+        else "The Air can finish sooner or is the only available Mac.",
+    )
+
+
+def choose(choices, owner, local):
+    choices.sort(
+        key=lambda c: (
+            bool(c["reason"]),
+            c["seconds"] + (15 if c["host"] == "air" and not local else 0),
+        )
+    )
+    best = choices[0]
+    if local:
+        best = next(c for c in choices if c["host"] == owner)
+    why = best["reason"]
+    if why and not local:
+        why = " · ".join(c["host"].capitalize() + " — " + c["reason"] for c in choices)
+    here = next(c for c in choices if c["host"] == owner)
+    if not local and not why and best is not here:
+        premium = 15 if owner == "air" else 0
+        if (
+            here["wait"]
+            and here["n"]
+            and here["seconds"] + premium + here["wait"] + here["margin"]
+            < best["seconds"]
+        ):
+            return here, "Check again in 30 seconds. Waiting here may finish sooner."
+        if not here["reason"] and here["seconds"] + premium <= best["seconds"] + min(
+            10, best["margin"]
+        ):
+            return here, ""
+    return best, why
+
+
+def outcome(row, rows):
+    item = dict(row)
+    if "sharedWith" in item:
+        original = rows[item["sharedWith"]]
+        item["sharedState"] = original["state"]
+        item["sharedResult"] = {
+            k: original[k]
+            for k in (
+                "reason",
+                "resultHash",
+                "artifact",
+                "count",
+                "finished",
+                "environment",
+            )
+            if k in original
+        }
+    return item
+
+
+def equivalent(a, b):
+    return (
+        b["state"] in ("starting", "running")
+        and not b.get("interrupted")
+        and a["lane"] != "warm"
+        and all(
+            a.get(k) == b.get(k)
+            for k in ("lane", "policy", "sha", "host", "project", "runtime")
+        )
+    )
+
+
+def queue_turn(rows, row, now):
+    # Only approved contenders enter the line. Older requests have first refusal until expiry.
+    waiting = [r for r in rows if r["state"] == "queued"]
+    if any(r["state"] in ACTIVE for r in rows) or (
+        waiting and min(waiting, key=lambda r: r["queued"])["id"] != row["id"]
+    ):
+        row.setdefault("queued", now)
+        row.update(
+            state="queued",
+            reason="Waiting for another check. Reserve again when it finishes.",
+        )
+        return False
+    return True
+
+
+def coordinator(
+    action, arg, owner, agent="manual", project="keypath", runtime=None, local=False
+):
     require(agent in ("manual", "codex", "claude"), "unknown requester")
+    require(project in ("keypath", "little-herd"), "unknown project")
+    if action in ("disable", "enable"):
+        require(arg in (*HERD, *TARGET), "unknown check")
+        with transaction(ROOT, "queue") as rows:
+            if action == "disable":
+                for row in rows.values():
+                    if row["lane"] == arg and row["state"] in ("queued", "reserved"):
+                        row.update(
+                            state="refused", finished=time.time(), reason="Check paused"
+                        )
+                        grade(row)
+                disabled(arg).touch(mode=0o600)
+            else:
+                disabled(arg).unlink(missing_ok=True)
+        return dict(lane=arg, disabled=disabled(arg).exists())
+    if action == "plan" and project == "little-herd":
+        lane = {
+            "mac": "workload",
+            "simulator": next((k for k, v in SIM.items() if v[0] == runtime), None),
+            "warm": "warm",
+        }.get(arg)
+        require(
+            lane in HERD and (lane in SIM or runtime is None),
+            "choose mac, warm or simulator with exact approved runtime",
+        )
+        pin = manifest(lane)
+        rid = uuid.uuid4().hex
+        with transaction(ROOT, "queue") as rows:
+            expire(rows, time.time())
+            decision = placement(lane, owner, local, pin, list(rows.values()))
+            row = rows[rid] = dict(
+                id=rid,
+                project=project,
+                requested=time.time(),
+                owner=owner,
+                agent=agent,
+                job=HERD[lane],
+                lane=lane,
+                policy=identity(pin),
+                sha=pin["sha"],
+                implemented=pin["implemented"],
+                local=local,
+                runtime=runtime,
+                **decision,
+            )
+            return row
     if action == "plan":
+        require(
+            not local or TARGET.get(arg) == owner, "this check is unavailable locally"
+        )
+        require(runtime is None, "no simulator for KeyPath")
         require(arg in TARGET, "choose mac or portable")
         p = policy()
         try:
@@ -839,7 +1440,33 @@ def coordinator(action, arg, owner, agent="manual"):
                 for r in prior
                 if "setup" in r and r.get("policy") == identity(p)
             ]
+            history = [
+                r
+                for r in prior
+                if r["state"] == "passed" and r["policy"] == identity(p)
+            ]
+            costs = {
+                k: sorted(r[k] for r in history)[len(history) // 2]
+                for k in ("queue", "transfer", "setup", "execution", "verification")
+                if history and all(k in r for r in history)
+            }
+            estimate = round(sum(costs.values()), 2) if costs else None
             row = rows[rid] = dict(
+                project="keypath",
+                estimate=estimate,
+                expectedFinish=time.time() + estimate if estimate and not why else None,
+                choices=[
+                    dict(
+                        host=TARGET[arg],
+                        reason=why,
+                        parts=costs,
+                        n=len(history),
+                        warm=False,
+                        seconds=estimate,
+                    )
+                ]
+                if estimate
+                else [],
                 implemented=p.get("implemented"),
                 retryOf=prior[-1]["id"]
                 if prior and prior[-1]["state"] == "refused"
@@ -888,9 +1515,9 @@ def coordinator(action, arg, owner, agent="manual"):
         for rid in pending:
             sync(ROOT, rid, "status")
         with transaction(ROOT, "queue") as rows:
-            items = [dict(r) for r in reversed(rows.values())]
-            pin = policy()
+            items = [outcome(r, rows) for r in reversed(rows.values())]
             for row in items:
+                pin = manifest(row["lane"])
                 if row["policy"] == identity(pin) and pin.get("implemented"):
                     row.setdefault("implemented", pin["implemented"])
                     if (
@@ -901,7 +1528,12 @@ def coordinator(action, arg, owner, agent="manual"):
                             row["finished"] - pin["implemented"], 3
                         )
             if action == "activity":
-                return dict(jobs=items, metrics=report(items), at=time.time())
+                return dict(
+                    jobs=items,
+                    metrics=report(items),
+                    disabled=[k for k in (*TARGET, *HERD) if disabled(k).exists()],
+                    at=time.time(),
+                )
             if action == "events":
                 return list(events(items))
             return report(items) if action == "report" else items
@@ -909,13 +1541,18 @@ def coordinator(action, arg, owner, agent="manual"):
     if action in ("status", "reconcile"):
         with transaction(ROOT, "queue") as rows:
             expire(rows, time.time())
+            original = rows[arg].get("sharedWith")
+        if original:
+            sync(ROOT, original, "status")
+            with transaction(ROOT, "queue") as rows:
+                return outcome(rows[arg], rows)
         return sync(ROOT, arg, action)
     with transaction(ROOT, "queue") as rows:
         expire(rows, time.time())
         row = rows[arg]
         if action == "cancel":
             require(
-                row["state"] in ("planned", "reserved"),
+                row["state"] in ("planned", "queued", "reserved"),
                 "only unstarted requests can be cancelled",
             )
             row.update(
@@ -925,12 +1562,59 @@ def coordinator(action, arg, owner, agent="manual"):
             )
             return row
         require(action in ("reserve", "launch", "approve"), "invalid action")
-        require(row["policy"] == identity(policy()), "policy changed")
-        require(row["state"] in ("planned", "reserved"), "already launched")
-        why, _, evidence = readiness(row["lane"])
+        require(row["policy"] == identity(manifest(row["lane"])), "policy changed")
+        require(row["state"] in ("planned", "queued", "reserved"), "already launched")
+        lane = row["lane"]
+        if lane in HERD:
+            d = placement(
+                lane,
+                row["owner"],
+                row["local"],
+                manifest(lane),
+                [r for r in rows.values() if r["id"] != arg],
+            )
+            if not d["choices"]:
+                row.update(state="refused", reason=d["reason"], finished=time.time())
+                grade(row)
+                return row
+            picked = next(c for c in d["choices"] if c["host"] == row["host"])
+            why = (
+                "Paused"
+                if disabled(lane).exists() or (ROOT / "paused").exists()
+                else picked["reason"]
+            )
+            if not why and d["state"] == "blocked":
+                why = d["reason"]
+            if d["host"] != row["host"] and not why:
+                why = "Best Mac changed. Review again."
+            evidence = d["evidence"]
+            row.update(
+                choices=d["choices"],
+                expectedFinish=time.time() + picked["seconds"],
+                estimate=picked["seconds"],
+            )
+        else:
+            why, _, evidence = readiness(lane)
+            if row.get("estimate"):
+                row["expectedFinish"] = time.time() + row["estimate"]
+        if (
+            action in ("approve", "reserve")
+            and row["state"] != "reserved"
+            and not disabled(lane).exists()
+            and not (ROOT / "paused").exists()
+        ):
+            same = next((r for r in rows.values() if equivalent(row, r)), None)
+            if same:
+                row.update(
+                    state="shared",
+                    sharedWith=same["id"],
+                    reason="Following the identical check already running.",
+                )
+                return outcome(row, rows)
+            if not why and not queue_turn(list(rows.values()), row, time.time()):
+                return row
         row["admission"] = evidence
         if why:
-            require(row["state"] in ("planned", "reserved"), "already launched")
             row.update(state="refused", reason=why, finished=time.time())
             grade(row)
             return row
@@ -960,6 +1644,8 @@ def main():
         "action",
         choices=[
             "plan",
+            "disable",
+            "enable",
             "approve",
             "reserve",
             "launch",
@@ -980,27 +1666,45 @@ def main():
     parser.add_argument(
         "--agent", choices=("manual", "codex", "claude"), default="manual"
     )
+    parser.add_argument(
+        "--project", choices=["keypath", "little-herd"], default="keypath"
+    )
+    parser.add_argument("--runtime")
+    parser.add_argument("--local", action="store_true")
     args = parser.parse_args()
     action, arg = args.action, args.arg
+    if action != "plan" and (
+        args.runtime
+        or args.local
+        or args.project != "keypath"
+        or args.agent != "manual"
+    ):
+        parser.error("placement options apply only to plan")
     if action in ("execute", "slot"):
         valid_id(arg)
         return (execute if action == "execute" else in_slot)(arg)
     if action == "worker":
-        require(role == "linux", "wrong worker")
+        require(role in ("linux", "air"), "wrong worker")
         data = json.loads(sys.stdin.read(8192))
         result = worker(data["action"], data["row"], role)
     elif action == "client":
         require(role == "mini", "wrong coordinator")
         data = json.loads(sys.stdin.read(4096))
         result = coordinator(
-            data["action"], data["arg"], "air", data.get("agent", "manual")
+            data["action"],
+            data["arg"],
+            "air",
+            data.get("agent", "manual"),
+            data.get("project", "keypath"),
+            data.get("runtime"),
+            data.get("local", False),
         )
     elif role == "mini":
-        result = coordinator(action, arg, role, args.agent)
-    elif role == "air":
-        result = rpc(
-            "malpern@mini", "client", dict(action=action, arg=arg, agent=args.agent)
+        result = coordinator(
+            action, arg, role, args.agent, args.project, args.runtime, args.local
         )
+    elif role == "air":
+        result = rpc("malpern@mini", "client", vars(args))
     else:
         raise ValueError("client not enabled")
     print(json.dumps(result))

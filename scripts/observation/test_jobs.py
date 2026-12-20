@@ -216,9 +216,110 @@ def test(i):
 
             reject(lambda: h["toolchain"]("mac", root, fake))
 
+        elif 27 <= i <= 31:
+            cases = [
+                dict(
+                    nodeIdentifier="HerdWorkloadTests/" + n + "()",
+                    nodeType="Test Case",
+                    result="Passed",
+                )
+                for n in h["TEST_NAMES"]
+            ]
+
+            def count():
+                return h["test_count"](dict(testNodes=[dict(children=cases)]))
+
+            if i == 27:
+                assert count() == 10
+                return
+            if i == 28:
+                cases.pop()
+            if i == 29:
+                cases[0]["result"] = "Skipped"
+            if i == 30:
+                cases[0] = cases[1]
+            if i == 31:
+                cases[0]["result"] = "Failed"
+            reject(count)
+        elif 32 <= i <= 37:
+            lane = "tvos"
+            pin = h["manifest"](lane)
+            sample.update(
+                idlePct=90,
+                swapMiB=0,
+                simulators=0,
+                tools=dict(
+                    at=99,
+                    wrapper=True,
+                    projects={"little-herd": dict(swift="6.4.4", xcode="27C47")},
+                    runtimes=[h["SIM"][lane][0]],
+                ),
+            )
+            previous = dict(sample)
+            if i == 33:
+                sample["tools"]["runtimes"] = []
+            if i == 34:
+                sample["tools"]["runtimes"] = ["tvOS-27.3@wrong"]
+            if i == 35:
+                sample["simulators"] = 1
+            if i == 36:
+                previous["pressure"] = 2
+            if i == 37:
+                sample["tools"]["projects"]["little-herd"]["swift"] = "other"
+            result = h["destination_cost"](
+                lane, "air", sample, previous, [], 100, "mini", False, pin
+            )
+            assert bool(result["reason"]) == (i != 32)
+        elif 38 <= i <= 42:
+            row.update(lane="ios", project="little-herd", runtime="approved")
+            other = dict(row, state="running")
+            if i == 39:
+                other["runtime"] = "other"
+            if i == 40:
+                other["policy"] = "other"
+            if i == 41:
+                other["state"] = "failed"
+            if i == 42:
+                other["host"] = "air"
+            assert h["equivalent"](row, other) == (i == 38)
+        elif i == 43:
+            a = dict(row, state="running")
+            b = dict(row, id="b")
+            later = dict(row, id="c")
+            assert not h["queue_turn"]([a], b, 100)
+            a.update(state="passed")
+            assert not h["queue_turn"]([a, b], later, 110)
+            assert h["queue_turn"]([b, later], b, 112)
+            h["expire"]({"b": b}, 701)
+            assert b["state"] == "refused"
+        elif i == 44:
+            original = dict(row, state="failed", resultHash="abc")
+            copied = h["outcome"](
+                dict(state="shared", sharedWith="one"), {"one": original}
+            )
+            assert (
+                copied["sharedState"] == "failed"
+                and copied["sharedResult"]["resultHash"] == "abc"
+            )
+        elif i in (45, 46, 47):
+            air = dict(host="air", seconds=8, n=2, margin=2, reason="", wait=0)
+            mini = dict(air, host="mini", seconds=12)
+            if i == 47:
+                air.update(reason="slot reserve", wait=30)
+                mini["seconds"] = 80
+            pick, reason = h["choose"]([air, mini], "air", i == 46)
+            assert pick["host"] == ("mini" if i == 45 else "air")
+            assert bool(reason) == (i == 47)
+        elif i == 48:
+            row.update(
+                lane="workload", state="passed", sent=100, finished=112, estimate=15
+            )
+            assert not list(h["events"]([row]))
+            assert h["report"]([row])["workload"]["estimateError"]["median"] == -3
+
 
 if __name__ == "__main__":
-    cases = list(range(27))
+    cases = list(range(49))
     random.shuffle(cases)
     with cf.ThreadPoolExecutor(6) as pool:
         list(pool.map(test, cases))
