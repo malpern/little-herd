@@ -49,9 +49,15 @@ nonisolated struct SuccessorOutcome: Equatable {
     /// What happened to the original after a live landing; nil when nothing
     /// was tried. See `TransferDriver.retireOriginal`.
     var originalRetired: TransferDriver.Retired? = nil
+    /// Whether the old copy was archived in the Claude desktop app's sidebar.
+    var desktopSidebar: DesktopAppSessions.Sidebar? = nil
 
     /// What a live landing says, on the Mac and as the phone's notification.
     var liveLandingSentence: String {
+        landingSentence + DesktopAppSessions.sentence(desktopSidebar)
+    }
+
+    private var landingSentence: String {
         originalRetired == .leftRunning
             ? "It’s running there as a background session. The original was busy, "
                 + "so it’s still open too. Continue it in the Claude app."

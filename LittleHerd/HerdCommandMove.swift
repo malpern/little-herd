@@ -97,6 +97,16 @@ extension HerdCommand {
     /// not mention a thing that will not happen.
     static func carryNotice(for plan: Plan) -> String {
         guard carriesTranscript, TranscriptCarry.canCarry(plan.session) else { return "" }
+        // Only this Mac's transcripts are carried (`TransferDriver.Carry`), so
+        // a session elsewhere arrives with a brief, and the plan says so
+        // rather than promising a history it will not send.
+        guard willCarry(plan) else {
+            return """
+
+                Its history stays on \(plan.origin.shortName): only sessions on this Mac \
+                are carried, so the successor starts from a brief the session writes.
+                """
+        }
         return """
 
             This will carry the session's TRANSCRIPT to \(plan.destination.shortName) \
@@ -106,6 +116,10 @@ extension HerdCommand {
                 : "Recognisable secrets are scrubbed first, which is best-effort and not a guarantee.") \
             Turn off the carriesTranscript preference to send a brief instead.
             """
+    }
+
+    static func willCarry(_ plan: Plan) -> Bool {
+        carriesTranscript && TranscriptCarry.canCarry(plan.session) && plan.origin.connection == .local
     }
 
     static func plannedChange(_ plan: Plan, remedy: TransferRemedy = .none, json: Bool) -> String {
@@ -118,7 +132,7 @@ extension HerdCommand {
                 "from": plan.origin.shortName,
                 "to": plan.destination.shortName,
                 "branch": plan.branch,
-                "carries_transcript": (carriesTranscript && TranscriptCarry.canCarry(plan.session)) ? "true" : "false",
+                "carries_transcript": willCarry(plan) ? "true" : "false",
             ]
             if case .offer(_, let command) = remedy { row["fix_command"] = command }
             return jsonArray([row])
@@ -281,6 +295,11 @@ extension HerdCommand {
                     sourceCommand: TransferRunners.command(for: origin)
                 )
                 if let retired = landed.originalRetired { log("original: \(retired)") }
+                if origin.connection == .local,
+                   landed.originalRetired == .retired || landed.originalRetired == .gone {
+                    landed.desktopSidebar = await DesktopAppSessions.tidy(cliSession: request.sessionIdentifier)
+                    if let sidebar = landed.desktopSidebar { log("claude app: \(sidebar)") }
+                }
                 outcome.value = landed
             }
             semaphore.signal()

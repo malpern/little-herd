@@ -129,8 +129,15 @@ nonisolated struct TransferDeparture: Equatable {
         // rather than a summary assembled from the outside. It gets no shell
         // for the same reason the successor gets none — it is writing one
         // file, and everything else it could reach is somebody's live machine.
+        //
+        // **Forked, never resumed as itself.** A background session refuses a
+        // plain `--resume` while it runs ("That session is running in the
+        // background … Add --fork-session"), and every live move leaves one,
+        // so moving a session a second time always failed here. A fork also
+        // keeps the note's turn out of the history of a session someone may
+        // still be talking to.
         let resume = switch provider {
-        case .claude: ["-p", "--resume", sessionIdentifier]
+        case .claude: ["-p", "--resume", sessionIdentifier, "--fork-session"]
         case .codex: ["exec", "resume", sessionIdentifier]
         }
         steps.append(

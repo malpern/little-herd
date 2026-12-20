@@ -25,6 +25,7 @@ jobs:
           python3 -B scripts/observation/test_handoff.py
           python3 -B scripts/observation/test_effectiveness.py
           python3 -B scripts/observation/test_live.py
+          python3 -B scripts/observation/test_observe.py
 
   test:
     runs-on: macos-15

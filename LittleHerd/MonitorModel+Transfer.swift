@@ -135,6 +135,7 @@ extension MonitorModel {
                 transfers.record(departure: commit, for: request.transfer)
                 let sourceCommand = TransferRunners.command(for: source.configuration)
                 let session = request.sessionIdentifier
+                let sourceIsLocal = source.isLocal
                 transfers.begin(request.transfer, steps: steps) { outcome in
                     var outcome = outcome
                     outcome.originalRetired = await TransferDriver.retireOriginal(
@@ -142,6 +143,9 @@ extension MonitorModel {
                         sessionIdentifier: session,
                         sourceCommand: sourceCommand
                     )
+                    if sourceIsLocal, outcome.originalRetired == .retired || outcome.originalRetired == .gone {
+                        outcome.desktopSidebar = await DesktopAppSessions.tidy(cliSession: session)
+                    }
                     return outcome
                 }
             }

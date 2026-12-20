@@ -122,6 +122,16 @@ HERD_PIN = dict(
     sdk="26C57",
     verifier=1,
 )
+# A release archive carries its exact committed revision in the signed bundle.
+# Checkout workers and test fixtures retain the independently reviewed pin.
+if HERE.parent.parts[-3:]==("Contents","Resources","Placement"):
+    revision = HERE.with_name("revision")
+    if revision.is_file():
+        stamp=revision.read_text().strip()
+        if not re.fullmatch("[0-9a-f]{40}",stamp):
+            raise ValueError("Invalid release revision")
+        HERD_PIN["sha"] = stamp
+        HERD_PIN["implemented"] = int(HERE.with_name("revision-time").read_text().strip())
 SIM = {
     "ios": ("iOS-27.3@24C64", "iphonesimulator", "24C60", "IOSSimulator"),
     "tvos": ("tvOS-27.3@24K310", "appletvsimulator", "24K308", "TVOSSimulator"),

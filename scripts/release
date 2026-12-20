@@ -22,7 +22,7 @@ set -euo pipefail
 
 repo=malpern/little-herd
 team=${LITTLE_HERD_TEAM_ID:-X2RKZ5TG99}
-key_id=${LITTLE_HERD_ASC_KEY_ID:-XQ4565NYZ7}
+key_id=${LITTLE_HERD_ASC_KEY_ID:-62KY64SQQB}
 issuer=${LITTLE_HERD_ASC_ISSUER:-60b8eb46-ca64-4580-a43b-850d92fcc7ab}
 key_path=${LITTLE_HERD_ASC_KEY:-$HOME/.appstoreconnect/private_keys/AuthKey_$key_id.p8}
 
@@ -154,9 +154,15 @@ archive=$work/LittleHerd.xcarchive
 export_dir=$work/export
 zip=$work/LittleHerd-$version.zip
 
+# Pin the exact source inside the signed archive. Publication still waits for notarization.
+if [ $dry_run -eq 0 ]; then
+  git add "$plist" LittleHerd.xcodeproj
+  git commit -q -m "Little Herd $version" -m "Build $build."
+fi
+revision=$(git rev-parse HEAD)
 step "Archiving $version"
 xcodebuild -project LittleHerd.xcodeproj -scheme LittleHerd -configuration Release \
-  archive -archivePath "$archive" \
+  archive -archivePath "$archive" HERD_RELEASE_REVISION="$revision" HERD_RELEASE_TIME="$(git show -s --format=%ct HEAD)" \
   DEVELOPMENT_TEAM="$team" \
   CODE_SIGN_IDENTITY="Developer ID Application" \
   CODE_SIGN_STYLE=Manual \
@@ -194,6 +200,12 @@ xcodebuild -exportArchive -archivePath "$archive" \
 
 app="$export_dir/Little Herd.app"
 [ -d "$app" ] || die "export failed"
+helpers="$app/Contents/Resources/Placement"
+[ "$(cat "$helpers/revision")" = "$revision" ] || die "missing release pin"
+[ "$(cat "$helpers/revision-time")" = "$(git show -s --format=%ct HEAD)" ] || die "missing commit time"
+for helper in herd herd-job herd-handoff; do
+  [ -x "$helpers/$helper" ] && cmp "$helpers/$helper" "$root/scripts/observation/$helper" || die "helper mismatch"
+done
 
 # Guard against a stale generated project quietly shipping the previous
 # version: what got built is the only version that matters from here on.
@@ -250,9 +262,8 @@ fi
 
 # ------------------------------------------------- irreversible from here on
 
-step "Committing and pushing"
-git add "$plist" LittleHerd.xcodeproj
-git commit -q -m "Little Herd $version" -m "Build $build."
+step "Pushing verified release"
+[ "$(git rev-parse HEAD)" = "$revision" ] || die "release commit changed"
 git push -q origin "HEAD:$branch"
 commit=$(git rev-parse HEAD)
 print "  $(git rev-parse --short HEAD) pushed to $branch"

@@ -1,4 +1,6 @@
+import UserNotifications
 import AppKit
+import ApplicationServices
 import SwiftUI
 
 private final class LittleHerdAppDelegate: NSObject, NSApplicationDelegate {
@@ -46,6 +48,7 @@ struct LittleHerdApp: App {
     private var appDelegate
     @State private var model: MonitorModel
     @State private var machineStore: MachineConfigurationStore
+    private let pickupAlerts = PickupAlerts()
     @State private var updater = SoftwareUpdater()
     /// Serves the herd to a phone while this Mac is the watcher. Held here
     /// because, like the thresholds seed below, it has to exist from launch
@@ -55,6 +58,7 @@ struct LittleHerdApp: App {
     private var menuBarEnabled = false
 
     init() {
+        UNUserNotificationCenter.current().delegate = pickupAlerts
         NSWindow.allowsAutomaticWindowTabbing = false
         LittleHerdPreferences.migrateLegacySettingsIfNeeded()
         let machineStore = MachineConfigurationStore()
@@ -127,6 +131,7 @@ struct LittleHerdApp: App {
                     updater.checkForUpdates()
                 }
                 .disabled(!updater.canCheckForUpdates)
+                Toggle("Install Updates Automatically", isOn: $updater.automatic)
             }
             AddMachinesCommands()
             DashboardCommands(model: model)
@@ -135,6 +140,7 @@ struct LittleHerdApp: App {
         Window("Work Placement", id: "placement") {
             WorkPlacementView(monitor: model)
         }
+        .handlesExternalEvents(matching: ["live", "handoff", "updates"])
         .defaultSize(width: 920, height: 650)
         .defaultLaunchBehavior(.suppressed)
 
@@ -685,6 +691,8 @@ private struct LittleHerdSettingsView: View {
     /// The second confirmation. Turning the scrub off is a two-step action on
     /// purpose — see `carriesUnscrubbedTranscriptKey`.
     @State private var confirmingUnscrubbed = false
+    /// Read when Settings appears and after asking; macOS does not announce a grant.
+    @State private var canArchiveInClaudeApp = AXIsProcessTrusted()
     @State private var configuringNAS: MachineConfiguration?
     /// Bumped when a password is saved.
     ///
@@ -846,6 +854,33 @@ private struct LittleHerdSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Archive a moved session in the Claude app")
+                    .font(.body.weight(.medium))
+                Text(
+                    canArchiveInClaudeApp
+                        ? "On. After a move from this Mac, Little Herd archives the old copy "
+                            + "in the Claude app’s sidebar, so it isn’t continued twice. It does "
+                            + "this only while the Claude window is open on this desktop, and "
+                            + "only for a session with its own worktree and a title no other "
+                            + "session shares; otherwise the move tells you to."
+                        : "Little Herd can archive the old copy in the Claude app’s sidebar "
+                            + "after a move, so it isn’t continued twice. It needs Accessibility "
+                            + "access to press Archive there."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if !canArchiveInClaudeApp {
+                    Button("Allow in Accessibility…") {
+                        DesktopAppSessions.requestAccess()
+                        canArchiveInClaudeApp = AXIsProcessTrusted()
+                    }
+                    .controlSize(.small)
+                }
+            }
+            .onAppear { canArchiveInClaudeApp = AXIsProcessTrusted() }
 
             VStack(alignment: .leading, spacing: 7) {
                 Toggle("Carry the session’s transcript when moving work", isOn: $carriesTranscript)
