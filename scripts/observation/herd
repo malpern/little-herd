@@ -343,13 +343,19 @@ def comparison(rows, spec, now, needs):
             action = (
                 "Check the project rustup override and installed components."
                 if key in ("rust", "cargo")
-                else "Check the pinned mise installation."
-                if key == "swiftformat"
-                else "Verify the project’s XcodeGen installation."
-                if key == "xcodegen"
-                else "Match the runtime build in Xcode Settings → Components."
-                if key == "runtime"
-                else "Check the worker’s selected Xcode and installed SDKs."
+                else (
+                    "Check the pinned mise installation."
+                    if key == "swiftformat"
+                    else (
+                        "Verify the project’s XcodeGen installation."
+                        if key == "xcodegen"
+                        else (
+                            "Match the runtime build in Xcode Settings → Components."
+                            if key == "runtime"
+                            else "Check the worker’s selected Xcode and installed SDKs."
+                        )
+                    )
+                )
             )
         result.append(
             dict(
@@ -401,9 +407,11 @@ def fleet_comparison(rows, now):
                 tool=release,
                 expected=None,
                 values={r: ", ".join(sorted(v)) or None for r, v in builds.items()},
-                action="Choose a common build in Xcode Settings → Components for shared tests."
-                if conflict
-                else "",
+                action=(
+                    "Choose a common build in Xcode Settings → Components for shared tests."
+                    if conflict
+                    else ""
+                ),
             )
         )
     return result
@@ -926,10 +934,16 @@ def show(obj, lane):
 
 
 def main():
+    if sys.argv[1:2] in (["handoff"], ["hook"]):
+        adapter = Path(__file__).resolve().with_name("herd-handoff")
+        os.execv(adapter, [str(adapter), *sys.argv[1:]])
     if sys.argv[1:2] == ["job"]:
         job = Path(__file__).resolve().with_name("herd-job")
         os.execv(job, [str(job), *sys.argv[2:]])
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="See herd job --help, herd handoff --help or herd hook --help.",
+    )
     p.add_argument(
         "action",
         choices=(

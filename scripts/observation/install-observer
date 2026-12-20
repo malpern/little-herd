@@ -15,6 +15,9 @@ p.add_argument("role", choices=["mini", "air", "linux"])
 p.add_argument(
     "--jobs", action="store_true", help="install the optional KeyPath job executable"
 )
+p.add_argument(
+    "--handoffs", action="store_true", help="install the Mac session pilot with --jobs"
+)
 p.add_argument("--air")
 p.add_argument("--linux")
 a = p.parse_args()
@@ -49,6 +52,21 @@ if a.jobs:
     ):
         p.error("refusing to replace another herd-job command")
     payload = Path(__file__).with_name("herd-job").read_bytes()
+if a.handoffs:
+    adapter = cli.with_name("herd-handoff")
+    if (
+        not a.jobs
+        or a.role == "linux"
+        or adapter.is_symlink()
+        or (
+            adapter.exists()
+            and b"Little Herd Mac handoffs" not in adapter.read_bytes()[:160]
+        )
+    ):
+        p.error(
+            "handoffs require --jobs on a Mac and an unused or managed adapter path"
+        )
+    code = Path(__file__).with_name("herd-handoff").read_bytes()
 os.umask(0o077)
 
 
@@ -63,6 +81,8 @@ def install(file, data, mode):
 install(cfg, json.dumps(config).encode(), 0o600)
 if a.jobs:
     install(job, payload, 0o700)
+if a.handoffs:
+    install(adapter, code, 0o700)
 install(cli, Path(__file__).with_name("herd").read_bytes(), 0o700)
 subprocess.run([str(cli), "sample"], check=True)
 if a.role == "mini":

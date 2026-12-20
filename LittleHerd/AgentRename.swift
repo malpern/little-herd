@@ -234,6 +234,9 @@ nonisolated enum AppServerSession {
                 // there is no point asking for a rename of a server that
                 // refused to say hello.
                 if reply.error != nil { return reply }
+                if requests[offset].method == "initialize" {
+                    inPipe.fileHandleForWriting.write(Data("{\"method\":\"initialized\"}\n".utf8))
+                }
             }
             return answer
         }.value

@@ -1,0 +1,429 @@
+#!/usr/bin/python3 -IB
+"""Little Herd Mac handoffs. Only foreground sessions started here can move."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess as sp
+import sys
+import time
+import uuid
+
+HERE = Path(__file__).resolve()
+J = runpy.run_path(str(HERE.with_name("herd-job")))
+H = runpy.run_path(str(HERE.with_name("herd")))
+ROOT = J["ROOT"] / "handoffs"
+PIN = J["manifest"]("workload")
+PROVIDERS = ("codex", "claude")
+TASKS = {
+    "review": "Review workload recommendations",
+    "tests": "Review test coverage",
+    "plan": "Plan the next change",
+}
+OTHER = {"air": "mini", "mini": "air"}
+require = J["require"]
+transaction = J["transaction"]
+
+
+def valid(rid):
+    require(
+        isinstance(rid, str) and re.fullmatch("[a-f0-9]{32}", rid), "Invalid handoff ID"
+    )
+
+
+def evidence(host, now):
+    try:
+        rows = H["decode"]((H["ROOT"] / "latest.json").read_text())["hosts"]
+        spec = dict(H["profiles"]()["little-herd"], id="little-herd")
+        reasons = H["plan"](rows, "focused", now, {}, spec)["reasons"][host]
+        row = rows[host]
+        return dict(
+            reason=", ".join(reasons),
+            age=now - row["at"],
+            agents=row["agents"],
+            builds=row["busy"] or 0,
+            runners=row["runners"],
+            guests=row["guests"],
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return dict(reason="Waiting for a fresh machine report")
+
+
+def transition(rows, data, role, now, check=evidence):
+    op, rid = data["action"], data["id"]
+    valid(rid)
+    if op == "start":
+        require(
+            rid not in rows and data["provider"] in PROVIDERS and data["task"] in TASKS,
+            "Invalid session",
+        )
+        row = dict(
+            id=rid,
+            source=role,
+            target=OTHER[role],
+            provider=data["provider"],
+            task=data["task"],
+            sha=PIN["sha"],
+            state="starting",
+            at=now,
+            history=[],
+        )
+        rows[rid] = row
+    else:
+        require(rid in rows, "Unknown handoff")
+        row = rows[rid]
+        state = row["state"]
+        source = role == row["source"]
+        rules = {
+            "opened": (True, ["starting"], "working"),
+            "close": (True, ["working"], "review"),
+            "confirm": (True, ["review"], "offered"),
+            "cancel": (True, ["review", "offered"], "cancelled"),
+            "accept": (False, ["offered"], "preparing"),
+            "launched": (False, ["preparing"], "waiting"),
+            "ack": (False, ["waiting"], "accepted"),
+            "finish": (False, ["accepted"], "finished"),
+            "failed": (
+                source,
+                (
+                    ["starting", "working"]
+                    if source
+                    else ["preparing", "waiting", "accepted"]
+                ),
+                "stopped",
+            ),
+        }
+        require(op in rules, "Unknown action")
+        owner, allowed, new = rules[op]
+        if (
+            state == new
+            and source == owner
+            and op in ("close", "finish", "failed", "ack")
+        ):
+            return row
+        require(
+            source == owner and state in allowed,
+            "This session changed. Refresh before continuing.",
+        )
+        if op in ("accept", "confirm"):
+            require(
+                row["sha"] == PIN["sha"] and now - row["at"] in range(0, 86401),
+                "Review expired. Start a new session.",
+            )
+            reason = check(row["target"], now)["reason"]
+            require(not reason, reason)
+        row.update(state=new, at=now)
+    row["history"].append(dict(state=row["state"], at=now))
+    return row
+
+
+def serve(root, role, data, now, check=evidence):
+    with transaction(root, "sessions") as rows:
+        if data["action"] == "list":
+            return dict(
+                rows=sorted(rows.values(), key=lambda r: r["at"], reverse=True),
+                hosts={k: check(k, now) for k in OTHER},
+            )
+        return transition(rows, data, role, now, check)
+
+
+def request(role, action, rid="", **args):
+    data = dict(action=action, id=rid, **args)
+    if role == "mini":
+        return serve(ROOT, role, data, int(time.time()))
+    result = sp.run(
+        [
+            "/usr/bin/ssh",
+            "-T",
+            "-oBatchMode=yes",
+            "-oConnectTimeout=4",
+            "-oControlPath=none",
+            "-oForwardAgent=no",
+            "-oClearAllForwardings=yes",
+            "-oStrictHostKeyChecking=yes",
+            "malpern@mini",
+            "~/.local/bin/herd-handoff inbox",
+        ],
+        input=json.dumps(data),
+        text=True,
+        capture_output=True,
+        timeout=10,
+        check=True,
+    )
+    response = json.loads(result.stdout)
+    if "error" in response:
+        raise ValueError(response["error"])
+    return response
+
+
+def entry(provider):
+    return dict(
+        hooks=[
+            dict(
+                type="command",
+                command=f'"$HOME/.local/bin/herd" hook {provider} hint',
+                timeout=2,
+            )
+        ]
+    )
+
+
+def configure(path, root, provider, action):
+    # Keep unrelated hooks, including other commands for the same event.
+    with transaction(root, "settings"):
+        require(not path.is_symlink(), "Edit linked settings manually")
+        prior = path.read_bytes() if path.exists() else None
+        config = json.loads(prior) if prior is not None else {}
+        hooks = config.setdefault("hooks", {})
+        events = hooks.setdefault("UserPromptSubmit", [])
+        require(isinstance(events, list), "Unexpected hook settings")
+        item = entry(provider)
+        active = item in events
+        if action == "status" or (action == "enable") == active:
+            return active
+        if action == "enable":
+            events.append(item)
+        else:
+            events.remove(item)
+            if not events:
+                del hooks["UserPromptSubmit"]
+            if not hooks:
+                del config["hooks"]
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        require(
+            not path.is_symlink()
+            and (path.read_bytes() if path.exists() else None) == prior,
+            "Settings changed. Try again.",
+        )
+        J["atomic"](path, config)
+        return not active
+
+
+def hook_path(provider):
+    return Path.home() / (
+        ".codex/hooks.json" if provider == "codex" else ".claude/settings.json"
+    )
+
+
+def hint(payload, now):
+    # Never persist input, inspect the prompt or run a probe in a provider hook.
+    if payload.get("hook_event_name") != "UserPromptSubmit":
+        return {}
+    cwd = Path(payload.get("cwd", ""))
+    if not cwd.is_absolute():
+        return {}
+    for key, spec in H["profiles"]().items():
+        root = Path(spec["root"]).expanduser()
+        if (
+            cwd == root
+            or root in cwd.parents
+            or root.with_name(root.name + "-worktrees") in cwd.parents
+        ):
+            rows = H["decode"]((H["ROOT"] / "latest.json").read_text())["hosts"]
+            lane = "full" if "full" in spec["lanes"] else "focused"
+            pick = H["plan"](rows, lane, now, {}, dict(spec, id=key))["inspectNext"]
+            if pick == "wait":
+                return {}
+            return dict(
+                hookSpecificOutput=dict(
+                    hookEventName="UserPromptSubmit",
+                    additionalContext=f"Little Herd suggests {pick} for {key} {lane} checks. Advisory only. Verify with herd plan {lane} --project {key} before building. Keep build-slot and project permissions.",
+                )
+            )
+    return {}
+
+
+def status(role):
+    data = request(role, "list")
+    data.update(
+        role=role,
+        sha=PIN["sha"],
+        hooks={p: configure(hook_path(p), ROOT, p, "status") for p in PROVIDERS},
+    )
+    return data
+
+
+def receipt(root, rid, action, send):
+    # Write exit evidence before contacting the coordinator. Reconciliation never launches a process.
+    with transaction(root, rid) as local:
+        if action:
+            local.clear()
+            local["pending"] = action
+        else:
+            require(
+                local.get("pending") in ("failed", "close", "finish"),
+                "No exit receipt. Check the original Terminal. Never restart an uncertain launch.",
+            )
+        try:
+            result = send(local["pending"])
+        except (OSError, sp.SubprocessError, ValueError):
+            return None
+        local.clear()
+        return result
+
+
+def acknowledge(root, rid, send, alive=os.kill):
+    with transaction(root, rid) as local:
+        require("pid" in local, "The successor is no longer open on this Mac.")
+        alive(local["pid"], 0)
+        return send("ack")
+
+
+def session(role, rid, provider=None, task=None):
+    require(
+        sys.stdin.isatty() and sys.stdout.isatty(),
+        "Open a foreground Terminal for this action.",
+    )
+    valid(rid)
+
+    def send(op):
+        return request(role, op, rid)
+
+    original = provider is not None
+    row = (
+        request(role, "start", rid, provider=provider, task=task)
+        if original
+        else send("accept")
+    )
+    print("Little Herd ·", rid, flush=True)
+    exit_action = "failed"
+    try:
+        require(
+            row["sha"] == PIN["sha"] and row["provider"] in PROVIDERS,
+            "Revision or provider changed",
+        )
+        tool = Path.home() / ".local/bin" / row["provider"]
+        require(os.access(tool, os.X_OK), "Install the provider on this Mac.")
+        work = J["workdir"]("session-" + rid, "workload")
+        J["herd_stage"](work, PIN)
+        J["herd_tools"]("workload", work)
+        if not original:
+            reason = evidence(role, int(time.time()))["reason"]
+            require(not reason, reason)
+        print(TASKS[row["task"]], "·", row["sha"][:8], "\n", work, flush=True)
+        if not original:
+            print(
+                "After the session opens, confirm receipt in Little Herd or another Terminal with\nherd handoff ack",
+                rid,
+                flush=True,
+            )
+        prompt = f'Little Herd · {TASKS[row["task"]]} at {row["sha"][:8]}. Wait for my instructions before taking action.'
+        args = [str(tool)]
+        if row["provider"] == "claude":
+            args += ["--append-system-prompt", prompt]
+        else:
+            args += ["-c", "user_instructions=" + json.dumps(prompt)]
+        with sp.Popen(args, cwd=work) as proc:
+            with transaction(ROOT, rid) as local:
+                local["pid"] = proc.pid
+            try:
+                send("opened" if original else "launched")
+            except (OSError, sp.SubprocessError, ValueError):
+                print(
+                    "Connection lost. Exit this session before attempting recovery.",
+                    file=sys.stderr,
+                )
+            code = proc.wait()
+        if code == 0:
+            J["herd_inputs"](work, PIN)
+            require(
+                not J["git"](work, "status", "--porcelain", "--untracked-files=all"),
+                "Changes stay here. Handoff stopped.",
+            )
+            if original:
+                exit_action = "close"
+            elif any(
+                r["id"] == rid and r["state"] == "accepted"
+                for r in request(role, "list")["rows"]
+            ):
+                exit_action = "finish"
+    finally:
+        result = receipt(ROOT, rid, exit_action, send)
+        if not result:
+            print("Reconnect and run herd handoff recover", rid, file=sys.stderr)
+        else:
+            print("Little Herd ·", result["state"])
+    return result
+
+
+def main():
+    os.umask(0o077)
+    role = json.loads(H["CONFIG"].read_text())["role"]
+    require(role in OTHER, "Mac pilot only")
+    if sys.argv[1:] == ["inbox"]:
+        require(role == "mini", "Only the Mini coordinates sessions")
+        return serve(ROOT, "air", json.load(sys.stdin), int(time.time()))
+    p = argparse.ArgumentParser(prog="herd " + sys.argv[1], description=__doc__)
+    if sys.argv[1] == "hook":
+        p.add_argument("provider", choices=PROVIDERS)
+        p.add_argument("action", choices=["status", "enable", "disable", "hint"])
+        a = p.parse_args(sys.argv[2:])
+        if a.action == "hint":
+            return hint(json.loads(sys.stdin.buffer.read(1048576)), int(time.time()))
+        return dict(
+            enabled=configure(hook_path(a.provider), ROOT, a.provider, a.action)
+        )
+    subs = p.add_subparsers(dest="action", required=True)
+    subs.add_parser("list", help="Review requests and readiness")
+    start = subs.add_parser(
+        "start", help="Start an isolated Little Herd session. Exit cleanly to review."
+    )
+    start.add_argument("provider", choices=PROVIDERS)
+    start.add_argument("task", choices=TASKS, nargs="?", default="review")
+    for op, help_text in dict(
+        confirm="Offer this closed session",
+        accept="Open the successor on the destination",
+        ack="Confirm you see the successor in Terminal",
+        cancel="Withdraw an unclaimed offer",
+        recover="Replay a saved exit receipt",
+        show="Open this request in Little Herd Work",
+    ).items():
+        subs.add_parser(op, help=help_text).add_argument("id")
+    a = p.parse_args(sys.argv[2:])
+    if a.action == "list":
+        return status(role)
+    if a.action == "start":
+        return session(role, uuid.uuid4().hex, a.provider, a.task)
+    valid(a.id)
+    if a.action == "show":
+        sp.run(
+            [
+                "/usr/bin/open",
+                "-b",
+                "com.malpern.LittleHerd.WorkPilot",
+                "littleherd-work://handoff/" + a.id,
+            ],
+            check=True,
+        )
+        return {}
+    if a.action == "accept":
+        return session(role, a.id)
+
+    def send(op):
+        return request(role, op, a.id)
+
+    if a.action == "ack":
+        return acknowledge(ROOT, a.id, send)
+    if a.action == "recover":
+        result = receipt(ROOT, a.id, None, send)
+        require(result, "Could not reconcile. Refresh the list before retrying.")
+        return result
+    return send(a.action)
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main()))
+    except Exception as exc:
+        if sys.argv[-1:] == ["hint"]:
+            print("{}")
+        else:
+            message = (
+                str(exc)
+                if type(exc) is ValueError
+                else "Check the Mini connection, project revision and provider setup."
+            )
+            print(json.dumps(dict(error=message)))
+            sys.exit(0 if sys.argv[1:] == ["inbox"] else 1)
