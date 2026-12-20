@@ -1,5 +1,22 @@
 # Little Herd — handoff
 
+**Dec 20, 2026 · Released and installed.** Sparkle v0.1.72 build 76
+(f0ab32d) is live and running on the Air. The Mini had a private build
+87 with additional session-transfer features. It now runs a locally
+notarized Mac build 0.1.84 (88) from 52577cc with the same Live view.
+Keep that build private. Only supersede it with a feature-compatible
+release and a build number above 88. Prior apps are under
+`~/.local/state/little-herd-backups`. The Work pilot and both helpers
+were updated on both development Macs. No iPhone changes.
+
+After the first hosted compiler timed out in placement, edf7b8b split
+the view. Release CI passed. The public and private Mac test runs
+reported 864 and 945 tests respectively, each with five opt-in skips.
+Sparkle signing used the encrypted key via stdin and verified the
+archive against the pinned public key before and after publication.
+Both Macs saw 47 events including a new Mini build hint. Linked matches
+and mismatches were demonstrated with isolated fixtures only.
+
 **Dec 20 · Live activity.** Work → Live and `herd live` combine the
 development Macs' metadata over existing SSH. Suggestions opens first.
 Choose All for build guidance and handoffs or Checks for queue activity.
