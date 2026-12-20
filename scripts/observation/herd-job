@@ -144,7 +144,13 @@ oneSessionIsNotPluralised""".split()
 
 def manifest(lane):
     return (
-        dict(HERD_PIN, lane=lane, runtime=SIM.get(lane), signing=False)
+        dict(
+            HERD_PIN,
+            lane=lane,
+            runtime=SIM.get(lane),
+            signing=False,
+            verifier=2 if lane == "suite" else HERD_PIN["verifier"],
+        )
         if lane in HERD
         else policy()
     )
@@ -235,17 +241,42 @@ def herd_tools(lane, work):
     return env
 
 
+# These five opt-in harnesses touch real accounts, machines or transcripts.
+# A skip is expected only for these exact cases and never counts as a pass.
+LIVE_HARNESSES = {
+    "LiveTransferHarness/moveASessionFromThisMacToTheMini()",
+    "LiveRemoteSwapHarness/theMiniReportsSwapTotalAndUsed()",
+    "LiveRedactionHarness/measureAgainstARealTranscript()",
+    "LiveAuthProbeHarness/theProbeAgainstTheMiniReturns()",
+    "LiveCodexCloudHarness/therealCommandStillParses()",
+}
+REQUIRED_SUITE_CASES = {
+    "TransferClearingTests/aFailureWaitsToBeRead()",
+    "TransferClearingTests/aSuccessClearsItself()",
+    "TransferRehearsalTests/aRehearsalReportsProgress()",
+    "DesignatedWatcherTests/watcherDeliversAnAlertAndRecoveryAfterTheDashboardCloses()",
+}
+
+
 def test_count(tree, suite=False):
     def cases(node):
         if node.get("nodeType") == "Test Case":
-            require(node["result"] == "Passed", "test failed or skipped")
+            if (
+                suite
+                and node["result"] == "Skipped"
+                and node["nodeIdentifier"] in LIVE_HARNESSES
+            ):
+                return
+            require(node["result"] == "Passed", "test failed or unexpected skip")
             yield node["nodeIdentifier"]
         for child in node.get("children", []):
             yield from cases(child)
 
     names = [n for root in tree["testNodes"] for n in cases(root)]
     if suite:
-        required = {"HerdWorkloadTests/" + n + "()" for n in TEST_NAMES}
+        required = REQUIRED_SUITE_CASES | {
+            "HerdWorkloadTests/" + n + "()" for n in TEST_NAMES
+        }
         require(
             len(set(names)) >= 600 and required.issubset(names),
             "Full suite missing expected tests",

@@ -2199,8 +2199,8 @@ one-host simulator selection, a conflicting Rust request and the window on Mac.
 The 41 isolated CLI checks passed on both Macs. Full parallel Xcode runs had
 four then three failures. Three transfer timing failures also occurred on the
 unchanged main branch. The watcher delivery failure occurred in both feature
-runs. All nine focused tests in these suites passed together. Keep the full
-suite failure open and investigate timing with controlled clocks before release.
+runs. All nine focused tests in these suites passed together. The December 20
+controlled-delay fix above resolved all four failures in both full runs.
 
 **Observation review.** Collect a representative work week including a CI
 peak and a lab session. Count fresh samples, long gaps, pressure with spare
@@ -2424,9 +2424,15 @@ The normal queue, provider reports and slot logs overlap. Never sum them.
 Mini qualification on 805732e1 (d75f8ce4155d486a8bd453058755ddb0)
 returned exit 65, with 872 passing and four failing test case lines in
 DesignatedWatcherTests, TransferClearingTests and TransferRehearsalTests.
-Resource grade A, worst issue D. Keep this failure and investigate before
-widening the suite. The 33 focused branch checks passed separately.
-Little Herd owns triage. No changes to KeyPath’s dispatcher or CI.
+Resource grade A, worst issue D. Preserve that original failed job.
+The separate fix/test-clocks branch and the integrated pilot each passed
+858 tests in Xcode’s result summary. Console lines include parameterized
+invocations and differ from that count. Suite verifier 2 requires the four
+regressions and the ten workload cases to pass. Only the five named opt-in
+live harnesses may skip. Replay rejected the original failure and accepted
+both passing bundles. Keep the trusted job pin at 805732e1 until the test
+fix lands on main. Update and verify the pin on both Macs before considering
+the routed suite qualified. No changes to KeyPath’s dispatcher or CI.
 
 #### Phase 6 — Cover everyday development work
 

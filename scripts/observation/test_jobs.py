@@ -244,8 +244,32 @@ def test(i):
                     )
                     for n in range(590)
                 )
-                assert suite() == 600
+                reject(suite)  # Even 600 passes cannot replace the four regressions.
+                regressions = [
+                    "TransferClearingTests/aFailureWaitsToBeRead()",
+                    "TransferClearingTests/aSuccessClearsItself()",
+                    "TransferRehearsalTests/aRehearsalReportsProgress()",
+                    "DesignatedWatcherTests/watcherDeliversAnAlertAndRecoveryAfterTheDashboardCloses()",
+                ]
+                cases.extend(dict(cases[0], nodeIdentifier=n) for n in regressions)
+                assert suite() == 604
+                live = dict(
+                    cases[0],
+                    nodeIdentifier="LiveTransferHarness/moveASessionFromThisMacToTheMini()",
+                    result="Skipped",
+                )
+                cases.append(live)
+                assert suite() == 604
                 reject(count)
+                live["result"] = "Failed"
+                reject(suite)
+                live.update(
+                    result="Skipped", nodeIdentifier="LiveTransferHarness/anotherTest()"
+                )
+                reject(suite)
+                cases.pop()
+                cases[-1]["result"] = "Skipped"
+                reject(suite)
                 cases[-1]["result"] = "Failed"
                 reject(suite)
                 assert not any(
