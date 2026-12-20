@@ -111,6 +111,9 @@ def scenario(provider):
             "git status",
             "swift test --help",
             "cargo fmt",
+            "swift test \\\n  --help",
+            "echo 'start\\\nswift test'",
+            "swift test\\\\\n",
             "build-slot status",
             "ssh air 'swift test'",
             "cat <<EOF\\nswift test\\nEOF",
@@ -118,6 +121,8 @@ def scenario(provider):
             assert not deliver(tool(cmd)), cmd
         for cmd in [
             "build-slot swift test --filter PRIVATE",
+            "/tmp/example/swift test\\\n",
+            "build-slot \\\n swift test --filter PRIVATE",
             "env FOO=PRIVATE cargo build",
             "xcrun xcodebuild -scheme PRIVATE test",
             "cd ./repo && build-slot -- swift build",
@@ -134,7 +139,7 @@ def scenario(provider):
         assert "sample" in str(result)
         report = h["summary"](data, 101, [])
         assert report["coverage"][provider] == dict(
-            prompts=4, matched=1, capacity=1, builds=5, projectBuilds=1
+            prompts=4, matched=1, capacity=1, builds=7, projectBuilds=1
         )
         assert report["providers"][provider] == 2
         assert (

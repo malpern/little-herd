@@ -560,6 +560,9 @@ def build_directory(payload):
             path = str(Path.home() / path[6:])
         return Path(os.path.normpath(cwd / path))
 
+    # Join shell continuations before splitting. An even number of backslashes
+    # ends in a literal backslash. Keep continued flags such as --help together.
+    cmd = re.sub(r"(?<!\\)((?:\\\\)*)\\\r?\n", r"\1", cmd)
     for line in cmd.splitlines():
         lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
