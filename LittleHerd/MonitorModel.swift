@@ -160,7 +160,9 @@ final class MonitorModel {
     let alerts: MachineAlertCenter
     /// What the herd has been doing, so the interface can say whether something
     /// is getting worse rather than only what it is now.
-    let history = MetricHistoryStore.makeDefault()
+    let history: MetricHistoryStore
+    private let localPause: @MainActor (Duration) async throws -> Void
+    private let monitorAgentActivity: Bool
     var selection: DashboardSelection = .overview
     var overviewMetric: OverviewMetric = .cpu
 
@@ -249,9 +251,15 @@ final class MonitorModel {
         networkStorageMonitoringEnabled: Bool = false,
         defaults: UserDefaults = .standard,
         alerts: MachineAlertCenter = MachineAlertCenter(),
+        history: MetricHistoryStore = .makeDefault(),
+        monitorAgentActivity: Bool = true,
+        localPause: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         makeLocalSampler: @escaping () -> any LocalMetricsSampling = { MetricsSampler() }
     ) {
         self.networkStorageMonitoringEnabled = networkStorageMonitoringEnabled
+        self.history = history
+        self.localPause = localPause
+        self.monitorAgentActivity = monitorAgentActivity
         self.defaults = defaults
         self.alerts = alerts
         self.makeLocalSampler = makeLocalSampler
@@ -616,8 +624,10 @@ final class MonitorModel {
             )
         }
         startNetworkStorageMonitoringIfNeeded()
-        aiUsageLimits.start()
-        taskTransfers.start()
+        if monitorAgentActivity {
+            aiUsageLimits.start()
+            taskTransfers.start()
+        }
         startHistoryFlushing()
     }
 
@@ -681,7 +691,7 @@ final class MonitorModel {
             await sampler.prime()
 
             do {
-                try await Task.sleep(for: .milliseconds(450))
+                try await localPause(.milliseconds(450))
             } catch {
                 return
             }
@@ -696,7 +706,7 @@ final class MonitorModel {
                 alerts.evaluate(machine, isEnabled: alertsEnabled)
 
                 do {
-                    try await Task.sleep(for: .seconds(5))
+                    try await localPause(.seconds(5))
                 } catch {
                     return
                 }
