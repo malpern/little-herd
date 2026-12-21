@@ -171,7 +171,15 @@ struct WorkPlacementView: View {
                 if selection == ".updates" {
                     PlacementUpdates(revision: revision)
                 } else if selection == ".live" {
-                    LiveWorkPane(revision: revision) { selection = ".jobs" }
+                    #if HERD_WORK
+                        LiveWorkPane(revision: revision) { selection = ".jobs" }
+                    #else
+                        LiveWorkPane(revision: revision, monitor: monitor, machineActivity: {
+                            selection = ".history"
+                        }) {
+                            selection = ".jobs"
+                        }
+                    #endif
                 } else if selection == ".impact" {
                     EffectivenessPane(revision: revision)
                 } else if selection == ".moves" {
@@ -452,13 +460,14 @@ private func checkName(_ id: String) -> String {
     case "tvos": "tvOS 27.3 build"
     case "warm": "Prepare source"
     case "mac": "Profile tests"
+    case "herd-portable": "Observation CLI tests"
     default: "Portable checks"
     }
 }
 
 private struct VerificationRequest: Decodable, Identifiable {
     let id, job, sha, host, owner, state, reason, lane: String
-    let kanata, project, runtime, sharedWith, artifact, sharedState: String?
+    let kanata, project, runtime, sharedWith, artifact, sharedState, batch: String?
     let slotAcquired, preflight: Double?
     let local: Bool?
     let expectedFinish, estimate: Double?
@@ -479,6 +488,7 @@ private struct VerificationRequest: Decodable, Identifiable {
         guard let count else { return ["failed", "refused", "cancelled"].contains(state) ? "Stopped" : "Pending" }
         switch lane {
         case "portable": return "\(count) simulations"
+        case "herd-portable": return "\(count) CLI suites"
         case "ios", "tvos": return "Swift library"
         case "warm": return "Source ready"
         default: return "\(count) tests"
@@ -504,6 +514,10 @@ private struct VerificationSummary: Decodable {
     let firstVerified, commitToVerified, queue, setup, estimateError, preflight: Duration?
 }
 
+private struct VerificationPlanSet: Decodable {
+    let checks: [VerificationRequest]
+}
+
 private struct ProjectChecks: View {
     let revision: Int
     @State private var jobs: [VerificationRequest] = []
@@ -518,9 +532,12 @@ private struct ProjectChecks: View {
     @State private var paused = [String]()
     @State private var showHistory = false
     @State private var showDetails = false
-    private var lanes: [String] { project == "little-herd" ? ["workload", "suite", "ios", "tvos", "warm"] : ["mac", "portable"] }
+    private var lanes: [String] { project == "little-herd" ? ["workload", "suite", "ios", "tvos", "herd-portable", "warm"] : ["mac", "portable"] }
     private var recent: [VerificationRequest] {
-        jobs.filter { showHistory || !["cancelled", "blocked", "shared"].contains($0.state) }
+        jobs.filter { row in
+            showHistory || !["cancelled", "blocked", "shared"].contains(row.state)
+                || (row.batch != nil && row.batch == item?.batch)
+        }
     }
     @State private var refresh = 0
     @State private var opened = false
@@ -536,9 +553,9 @@ private struct ProjectChecks: View {
         busy = true
         message = ""
         var args = ["job", action, argument]
+        if action == "plan" || action == "plan-set" { args += ["--project", project] }
         if action == "plan" {
-            args += ["--project", project]
-            if local && project == "little-herd" { args.append("--local") }
+            if local && project == "little-herd" && lane != "herd-portable" { args.append("--local") }
             if lane == "ios" || lane == "tvos" { args += ["--runtime", lane == "ios" ? "iOS-27.3@24C64" : "tvOS-27.3@24K310"] }
         }
         let command = args
@@ -549,10 +566,16 @@ private struct ProjectChecks: View {
                     try WorkReader.read(command)
                 }.value
                 if action == "disable" || action == "enable" { return }
-                let row = try JSONDecoder().decode(VerificationRequest.self, from: data)
-                jobs.removeAll { $0.id == row.id }
-                jobs.insert(row, at: 0)
-                selected = row.id
+                let decoder = JSONDecoder()
+                let rows = if action == "plan-set" {
+                    try decoder.decode(VerificationPlanSet.self, from: data).checks
+                } else {
+                    [try decoder.decode(VerificationRequest.self, from: data)]
+                }
+                let ids = Set(rows.map(\.id))
+                jobs.removeAll { ids.contains($0.id) }
+                jobs.insert(contentsOf: rows, at: 0)
+                selected = rows.first?.id
             } catch {
                 message = "Couldn’t confirm the change. Refresh to see whether the check started."
             }
@@ -566,6 +589,9 @@ private struct ProjectChecks: View {
                 Spacer()
                 if busy || loading { ProgressView().controlSize(.small) }
                 Menu {
+                    Button("Review Mac and Linux Checks…") { send("plan-set", "portable,mac-test") }
+                        .disabled(busy || loading || unavailable)
+                    Divider()
                     Button("Compare Run Times…") { showReport = true }.disabled(metrics.isEmpty)
                     Toggle("Show All Requests", isOn: $showHistory)
                     Divider()
@@ -575,7 +601,7 @@ private struct ProjectChecks: View {
                         }
                     }
                 } label: { Image(systemName: "ellipsis.circle").font(.title2) }
-                    .menuStyle(.borderlessButton).fixedSize().help("Check history and settings")
+                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More check actions")
             }
             HStack(spacing: 8) {
                 Picker("Project", selection: $project) {
@@ -585,7 +611,7 @@ private struct ProjectChecks: View {
                 Picker("Check", selection: $lane) {
                     ForEach(lanes, id: \.self) { Text(checkName($0)).tag($0) }
                 }.labelsHidden().fixedSize()
-                if project == "little-herd" {
+                if project == "little-herd" && lane != "herd-portable" {
                     Picker("Run on", selection: $local) {
                         Text("Best Mac").tag(false)
                         Text("This Mac").tag(true)
@@ -593,7 +619,15 @@ private struct ProjectChecks: View {
                 }
                 Spacer()
                 Button("Review…") {
-                    send("plan", lane == "workload" ? "mac" : ["ios", "tvos"].contains(lane) ? "simulator" : lane)
+                    let type = switch lane {
+                    case "workload", "mac": "mac-test"
+                    case "suite": "mac-suite"
+                    case "ios", "tvos": "simulator"
+                    case "herd-portable": "portable"
+                    case "warm": "prepare-source"
+                    default: lane
+                    }
+                    send("plan", type)
                 }.buttonStyle(.borderedProminent).keyboardShortcut("n", modifiers: [.command])
                     .disabled(busy || unavailable || loading || paused.contains(lane))
             }
@@ -607,9 +641,11 @@ private struct ProjectChecks: View {
                 }
             } else if lane == "suite" {
                 Text("Checks pinned main only. Review the revision before running.").foregroundStyle(.secondary)
+            } else if lane == "herd-portable" {
+                Text("Runs the Python command-line suites on Linux.").foregroundStyle(.secondary)
             }
             if paused.contains(lane) {
-                Label("Paused on both Macs", systemImage: "pause.circle")
+                Label("Check paused", systemImage: "pause.circle")
                 Button("Resume") { send("enable", lane) }
             } else if lane == "ios" || lane == "tvos" {
                 Text("Builds shared Swift code for the simulator. No device starts.").foregroundStyle(.secondary)
@@ -703,7 +739,7 @@ private struct ProjectChecks: View {
                     Text("Run Times").font(.title2.bold())
                     Text("Median and p95 in seconds. First verification includes review time and counts each revision once.").foregroundStyle(.secondary)
                     Form {
-                        ForEach(["workload", "suite", "ios", "tvos", "warm", "mac", "portable"], id: \.self) { key in
+                        ForEach(["workload", "suite", "ios", "tvos", "herd-portable", "warm", "mac", "portable"], id: \.self) { key in
                             if let stats = metrics[key] {
                                 Section((["mac", "portable"].contains(key) ? "KeyPath · " : "Little Herd · ") + checkName(key)) {
                                     LabeledContent("Shared runs", value: String(stats.duplicates ?? 0))
@@ -1234,6 +1270,8 @@ private struct HandoffPane: View {
 }
 
 private struct Impact: Decodable {
+    let localReceipts: [String: Int]?
+    let buildOutcomes: [String: [String: Int]]?
     let placement, observations: [String: [String: Int]]?
     let peerAvailable: Bool?
     struct Sample: Decodable {
@@ -1340,6 +1378,13 @@ private struct EffectivenessPane: View {
                     LabeledContent("Air under memory pressure", value: "\(pressure) of \(n) readings")
                 } else { Text("No Air readings available").foregroundStyle(.secondary) }
             } header: { Text(trial && !d.complete ? "Checks so far" : "Checks") }
+            if let receipts = d.localReceipts {
+                Section("Builds on this Mac") {
+                    BuildTotals(counts: receipts)
+                    Text("Each build-slot run counts once, including retries and runs without an identified agent.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
             Section("Observed outside Little Herd") {
                 ForEach(["codex", "claude"], id: \.self) { key in
                     let counts = d.placement?[key] ?? [:]
@@ -1347,7 +1392,9 @@ private struct EffectivenessPane: View {
                     DisclosureGroup(key == "codex" ? "Codex" : "Claude Code") {
                         LabeledContent("Matched suggestion", value: String(counts["consistent"] ?? 0))
                         LabeledContent("Ran elsewhere", value: String(counts["elsewhere"] ?? 0))
-                        LabeledContent("Inferred from build slots", value: String(evidence["corroborated"] ?? 0))
+                        if let results = d.buildOutcomes?[key] {
+                            LabeledContent("Likely builds on either Mac") { BuildTotals(counts: results) }
+                        }
                         LabeledContent("Both Macs", value: String(evidence["mixed"] ?? 0))
                         LabeledContent("Attempt only", value: String(evidence["attempt"] ?? 0))
                     }
@@ -1414,23 +1461,52 @@ private struct EffectivenessPane: View {
     }
 }
 
-private struct LiveWork: Decodable {
+private struct BuildTotals: View {
+    let counts: [String: Int]
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Label("\(counts["passed"] ?? 0) passed", systemImage: "checkmark.circle")
+            Label("\(counts["failed"] ?? 0) failed", systemImage: "xmark.circle")
+                .foregroundStyle((counts["failed"] ?? 0) > 0 ? Color.red : .primary)
+            if let n = counts["unknown"], n > 0 {
+                Label("\(n) unconfirmed", systemImage: "questionmark.circle").foregroundStyle(.secondary)
+            }
+        }.monospacedDigit()
+    }
+}
+
+nonisolated struct LiveWork: Decodable, Sendable {
+    struct Build: Decodable, Identifiable, Sendable {
+        let id, host, operation, outcome: String
+        let at: Double
+
+        var title: String {
+            if operation == "xcodebuild" { return "Xcode" }
+            return operation.replacingOccurrences(of: "-", with: " ").capitalized
+        }
+    }
+
     let at: Double
     let missing: [String]
     let events: [Event]
 
-    struct Event: Decodable, Identifiable {
+    struct Event: Decodable, Identifiable, Sendable {
         let id, source, provider, project, choice: String
         let at: Double
         let target, job, host, state, lane, nextTarget: String?
         let matched, executed, consistent: Bool?
         let observation, observedHost, operation: String?
+        let checkTitle, phase, route, routingReason: String?
+        let verifiedCount: Int?
+        let builds: [Build]?
         let count: Int?
 
         var agent: String {
             switch provider {
             case "claude": "Claude Code"
             case "codex": "Codex"
+            case "unknown": "Build"
             default: "Manual"
             }
         }
@@ -1440,7 +1516,9 @@ private struct LiveWork: Decodable {
             case "little-herd": "Little Herd"
             case "keypath": "KeyPath"
             case "known": "Known project"
-            default: "Mac capacity"
+            case "capacity": "Mac capacity"
+            case "churn-tvos", "churn-ios": "Churn Home"
+            default: project.capitalized
             }
         }
 
@@ -1449,6 +1527,7 @@ private struct LiveWork: Decodable {
             case "followed": "checkmark.bubble"
             case "declined": "xmark.bubble"
             case "bypassed": "arrow.turn.up.right"
+            case "build": "person.crop.circle.dashed"
             case "detected": "hammer"
             case "check": "checklist"
             case "handoff": "arrow.right.arrow.left"
@@ -1461,6 +1540,7 @@ private struct LiveWork: Decodable {
             case "followed": "Reported followed"
             case "declined": "Declined"
             case "bypassed": "Bypassed"
+            case "build": "Agent unknown"
             case "detected": "Build detected" + ((count ?? 1) > 1 ? " × \(count ?? 1)" : "")
             case "check": "Herd check"
             case "handoff": "Handoff · " + (state?.capitalized ?? "Unknown")
@@ -1472,10 +1552,17 @@ private struct LiveWork: Decodable {
 
 private struct LiveWorkPane: View {
     let revision: Int
+    #if !HERD_WORK
+        let monitor: MonitorModel?
+        let machineActivity: () -> Void
+        @State private var filter = "machines"
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #else
+        @State private var filter = "suggestions"
+    #endif
     let checks: () -> Void
     @State private var feed: LiveWork?
     @State private var failed = false
-    @State private var filter = "suggestions"
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -1487,44 +1574,31 @@ private struct LiveWorkPane: View {
                         let missing = feed.missing.map { $0.capitalized }.joined(separator: ", ")
                         HStack(spacing: 5) {
                             Circle().fill(failed || !missing.isEmpty ? Color.orange : .green).frame(width: 7, height: 7)
-                            Text(failed ? "Updates paused" : missing.isEmpty ? "Air and Mini" : "Unavailable · " + missing)
+                            Text(failed ? "Updates paused" : missing.isEmpty ? "Placement feed" : "Unavailable · " + missing)
                             Text(Date(timeIntervalSince1970: feed.at), style: .time)
                         }.font(.callout).foregroundStyle(.secondary)
+                    } else if failed {
+                        Text("Placement feed unavailable").font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 Picker("Show", selection: $filter) {
-                    Text("All").tag("all")
+                    #if !HERD_WORK
+                        Text("Machines").tag("machines")
+                    #endif
+                    Text("All activity").tag("all")
                     Text("Suggestions").tag("suggestions")
                     Text("Checks").tag("checks")
                 }.labelsHidden().pickerStyle(.segmented).fixedSize()
             }.padding()
             Divider()
-            if let feed {
-                let rows = feed.events.filter {
-                    filter == "all" || (filter == "suggestions" ? $0.target != nil : $0.job != nil)
-                }
-                if rows.isEmpty {
-                    ContentUnavailableView(feed.missing.isEmpty && !failed ? "No recent activity" : "No activity available",
-                                           systemImage: "waveform.path.ecg",
-                                           description: Text(filter == "suggestions" ? "Suggestions appear here as you work. Choose All to see build attempts and handoffs." : "Checks appear here as you work."))
-                } else {
-                    List(rows) { event in
-                        LiveWorkRow(event: event)
-                    }.listStyle(.inset)
-                }
-            } else if failed {
-                ContentUnavailableView("Can’t load activity", systemImage: "wifi.slash",
-                                       description: Text("Check the Herd helper on this Mac. Retrying automatically."))
-            } else {
-                Spacer()
-                ProgressView()
-                Spacer()
-            }
+            activity
             Divider()
             HStack {
-                Text("Recent activity · Inferred locations use build timing. Agent reports are separate.")
-                    .font(.callout).foregroundStyle(.secondary)
+                if filter != "machines" {
+                    Text("“Likely ran” uses build timing. “Reported followed” comes from the agent.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("View Checks", action: checks)
             }.padding(12)
@@ -1535,11 +1609,68 @@ private struct LiveWorkPane: View {
                 do {
                     let bytes = try await Task.detached(priority: .utility) { try WorkReader.read(["live"]) }.value
                     guard !Task.isCancelled else { return }
-                    feed = try JSONDecoder().decode(LiveWork.self, from: bytes)
+                    update(try JSONDecoder().decode(LiveWork.self, from: bytes))
                     failed = false
-                } catch { failed = true }
+                } catch { if !Task.isCancelled { failed = true } }
                 try? await Task.sleep(for: .seconds(5))
             }
+        }
+    }
+
+    @ViewBuilder
+    private var activity: some View {
+        #if !HERD_WORK
+        if filter == "machines" {
+            LiveWorkFleet(machines: monitor?.machines ?? [], events: feed?.events ?? [],
+                          sampledAt: feed?.at, unavailableSources: feed?.missing ?? [],
+                          feedPaused: failed, openMachineActivity: machineActivity, openChecks: checks)
+            .onAppear { monitor?.activate(.workPlacement) }
+            .onDisappear { monitor?.deactivate(.workPlacement) }
+        } else {
+            activityList
+        }
+        #else
+        activityList
+        #endif
+    }
+
+    private func update(_ fresh: LiveWork) {
+        #if !HERD_WORK
+        if filter == "machines", !reduceMotion, let feed {
+            let previous = Dictionary(feed.events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            if fresh.events.contains(where: { event in
+                previous[event.id].map { event.startedRemotely(since: $0) } ?? false
+            }) {
+                withAnimation(.smooth(duration: 0.48)) { self.feed = fresh }
+                return
+            }
+        }
+        #endif
+        feed = fresh
+    }
+
+    @ViewBuilder
+    private var activityList: some View {
+        if let feed {
+            let rows = feed.events.filter {
+                filter == "all" || (filter == "suggestions" ? $0.target != nil : $0.job != nil || $0.builds != nil)
+            }
+            if rows.isEmpty {
+                ContentUnavailableView(feed.missing.isEmpty && !failed ? "No recent activity" : "No activity available",
+                                       systemImage: "waveform.path.ecg",
+                                       description: Text(filter == "suggestions" ? "Suggestions appear here as you work. Choose All activity to see build attempts and handoffs." : "Checks appear here as you work."))
+            } else {
+                List(rows) { event in
+                    LiveWorkRow(event: event)
+                }.listStyle(.inset)
+            }
+        } else if failed {
+            ContentUnavailableView("Can’t load activity", systemImage: "wifi.slash",
+                                   description: Text("Check the Herd helper on this Mac. Retrying automatically."))
+        } else {
+            Spacer()
+            ProgressView()
+            Spacer()
         }
     }
 }
@@ -1547,62 +1678,147 @@ private struct LiveWorkPane: View {
 private struct LiveWorkRow: View {
     let event: LiveWork.Event
 
+    private var activity: (title: String, icon: String, color: Color) {
+        if event.choice == "handoff" {
+            let title = event.host.map { "Handoff to " + $0.capitalized } ?? "Handoff"
+            return (title, "arrow.right.arrow.left", .purple)
+        }
+        if let next = event.nextTarget {
+            return (next == "wait" ? "Wait next time" : "Next check on " + next.capitalized,
+                    "hammer", .secondary)
+        }
+        if let target = event.target {
+            return (target == "wait" ? "Wait suggested" : target.capitalized + " suggested",
+                    target == "wait" ? "pause.circle" : "arrow.right", .accentColor)
+        }
+        if event.choice == "build" {
+            return ("Build result", "hammer", .secondary)
+        }
+        if event.job != nil {
+            return ("Herd check", "checklist", .accentColor)
+        }
+        return ("Build detected", "hammer", .secondary)
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: event.source == "air" ? "laptopcomputer" : "macmini")
-                .font(.title2).foregroundStyle(.tint).frame(width: 32, height: 28)
+        let activity = activity
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: activity.icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(activity.color)
+                .frame(width: 34, height: 34)
+                .background(activity.color.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(event.agent).fontWeight(.semibold)
-                    Text("· " + event.title).foregroundStyle(.secondary)
-                    Spacer()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(activity.title).font(.headline)
+                    Spacer(minLength: 0)
                     Text(Date(timeIntervalSince1970: event.at), style: .relative)
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .layoutPriority(1)
                 }
-                HStack(spacing: 6) {
-                    Text(event.source.capitalized)
-                    if event.choice == "handoff", let destination = event.host {
-                        Image(systemName: "arrow.right.arrow.left").foregroundStyle(.tint)
-                        Text(destination.capitalized)
-                    } else if let next = event.nextTarget {
-                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                        Text(next == "wait" ? "Wait next time" : "Next check on " + next.capitalized)
-                    } else if let target = event.target {
-                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                        Text(target == "wait" ? "Wait suggested" : "\(target.capitalized) suggested")
-                    }
-                    Spacer()
-                    Label(event.response, systemImage: event.responseSymbol)
-                        .foregroundStyle(event.choice == "followed" ? Color.accentColor : .secondary)
-                }
-                if let observation = event.observation {
-                    switch observation {
-                    case "mixed": Label("Activity on both Macs", systemImage: "arrow.left.arrow.right")
-                    case "attempt": Label("Command seen · Execution unconfirmed", systemImage: "clock").foregroundStyle(.secondary)
-                    default:
-                        let prefix = observation == "local" ? "Observed on " : "Likely ran on "
-                        let detail = event.consistent.map { $0 ? " · Matches suggestion" : " · Different location" } ?? ""
-                        Label(prefix + (event.observedHost?.capitalized ?? "unknown") + detail, systemImage: "eye")
-                            .foregroundStyle(event.consistent == false ? Color.orange : .secondary)
+
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    context
+                    Spacer(minLength: 0)
+                    if event.choice != "build", event.choice != "check" {
+                        Label(event.response, systemImage: event.responseSymbol)
+                            .foregroundStyle(event.choice == "followed" ? Color.accentColor : .secondary)
                     }
                 }
-                if let job = event.job {
-                    HStack(spacing: 6) {
-                        if let matched = event.matched {
-                            Label(matched ? "Ran as suggested" : "Ran elsewhere",
-                                  systemImage: matched ? "checkmark.circle.fill" : "arrow.triangle.branch")
-                                .foregroundStyle(matched ? Color.green : .orange)
-                        }
-                        if let state = event.state {
-                            Text([event.lane?.capitalized, event.host?.capitalized, state.capitalized]
-                                .compactMap { $0 }.joined(separator: " · "))
-                                .foregroundStyle(state == "failed" ? Color.red : .primary)
-                        } else { Text("Check unavailable") }
-                    }.font(.callout).help(job)
+                .font(.callout)
+
+                evidence
+                    .font(.callout)
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private var context: some View {
+        let agent = event.choice == "build" ? event.response : event.agent
+        return HStack(spacing: 6) {
+            Text(event.title)
+            Text("·").accessibilityHidden(true)
+            Text(agent)
+            Text("·").accessibilityHidden(true)
+            Label(event.source.capitalized, systemImage: event.source == "air" ? "laptopcomputer" : "macmini")
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var evidence: some View {
+        if let observation = event.observation {
+            switch observation {
+            case "mixed":
+                Label("Activity on both Macs", systemImage: "arrow.left.arrow.right")
+            case "attempt":
+                Label("Command seen · Execution unconfirmed", systemImage: "clock")
+                    .foregroundStyle(.secondary)
+            default:
+                let prefix = observation == "local" ? "Observed on " : "Likely ran on "
+                let detail = event.consistent.map { $0 ? " · Matches suggestion" : " · Different location" } ?? ""
+                Label(prefix + (event.observedHost?.capitalized ?? "unknown") + detail, systemImage: "eye")
+                    .foregroundStyle(event.consistent == false ? Color.orange : .secondary)
+            }
+        }
+
+        if let builds = event.builds {
+            BuildResults(builds: builds)
+        }
+
+        if let job = event.job {
+            HStack(spacing: 8) {
+                if let matched = event.matched {
+                    Label(matched ? "Ran as suggested" : "Ran elsewhere",
+                          systemImage: matched ? "checkmark.circle.fill" : "arrow.triangle.branch")
+                        .foregroundStyle(matched ? Color.green : .orange)
+                }
+                if let state = event.state {
+                    Text([event.boardCheckTitle, event.host?.capitalized, state.capitalized]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .foregroundStyle(state == "failed" ? Color.red : .primary)
+                } else {
+                    Text("Check unavailable")
                 }
             }
-        }.padding(.vertical, 8)
+            .help(job)
+        }
+    }
+}
+
+struct BuildResults: View {
+    let builds: [LiveWork.Build]
+
+    var body: some View {
+        if builds.count > 1 {
+            DisclosureGroup {
+                ForEach(builds) { build in
+                    HStack {
+                        result(build)
+                        Spacer()
+                        Text(Date(timeIntervalSince1970: build.at), style: .time).foregroundStyle(.secondary)
+                    }
+                }
+            } label: {
+                BuildTotals(counts: Dictionary(grouping: builds, by: \.outcome).mapValues(\.count))
+            }
+        } else if let build = builds.first {
+            result(build)
+        }
+    }
+
+    private func result(_ build: LiveWork.Build) -> some View {
+        let passed = build.outcome == "passed"
+        return HStack(spacing: 6) {
+            Label(passed ? "Passed" : "Failed", systemImage: passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(passed ? Color.green : .red)
+            Text(build.title + " · " + build.host.capitalized).foregroundStyle(.secondary)
+        }.font(.callout).help("Exit status recorded by build-slot. Agent matches use timing.")
     }
 }
 

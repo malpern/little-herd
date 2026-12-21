@@ -507,7 +507,7 @@ def interval(row, old):
     return row
 
 
-def exclusions(role, row, lane, now, needs=None, spec=None):
+def exclusions(role, row, lane, now, needs=None, spec=None, *, portable_rust=True):
     if (role == "linux") != (lane == "portable"):
         return ["outside lane"]
     if "error" in row:
@@ -551,7 +551,7 @@ def exclusions(role, row, lane, now, needs=None, spec=None):
             or (not spec and not (tools["xcode"] and tools["swift"]))
         ):
             reasons.append("Mac build tools incomplete")
-        if not spec and role == "linux" and not tools["rust"]:
+        if portable_rust and not spec and role == "linux" and not tools["rust"]:
             reasons.append("portable Rust toolchain missing")
         for k, v in (needs or {}).items():
             if k == "runtime":

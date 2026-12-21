@@ -30,6 +30,14 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: LittleHerd/Info.plist
+      configs:
+        # A debug build is a different app from the installed one. macOS keeps
+        # the local network permission by bundle identifier plus the binary's
+        # build UUID, which it finds through LaunchServices. While every debug
+        # build shared the installed app's identifier, each build replaced the
+        # remembered UUID and the installed app was asked for permission again.
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.malpern.LittleHerd.dev
     postBuildScripts:
       - name: Bundle the placement commands
         basedOnDependencyAnalysis: false

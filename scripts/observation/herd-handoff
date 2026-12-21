@@ -582,6 +582,10 @@ def effectiveness(role, now, week=None):
     except (OSError, ValueError, sp.SubprocessError):
         data["peerAvailable"] = False
     attribute(hints + observed)
+    data["buildOutcomes"] = outcomes(hints)
+    data["localReceipts"] = receipt_counts(
+        r for r in observed if r["choice"] == "receipt" and r["source"] == role
+    )
     data["observations"] = {
         provider: {
             kind: sum(
@@ -779,6 +783,11 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
             msg = (
                 why
                 + f"Little Herd capacity only for heavy Mac work. {advice} Check herd status and project eligibility before placement."
+            )
+        if not build and J["catalog"](project):
+            msg += (
+                f" For independent Linux and Mac checks, use herd job plan-set portable,mac-test "
+                f"--project {project} --agent {provider}. Review each plan before approval."
             )
         if build:
             msg = (
@@ -1226,9 +1235,12 @@ def slot_receipt(root, profiles, data, now):
                 (data["id"], project, op, bool(data["remote"]), now),
             )
         elif data["phase"] == "end":
+            require(type(data.get("ok")) is bool, "Missing build result")
             db.execute(
-                "UPDATE receipts SET done=?,result=? WHERE id=? AND done IS NULL",
-                (now, "finished" if data["ok"] else "failed", data["id"]),
+                "UPDATE receipts SET done=?,result=? WHERE id=? AND done IS NULL "
+                "AND project=? AND operation=? AND remote=? AND at<=?",
+                (now, "finished" if data["ok"] else "failed", data["id"],
+                 project, op, bool(data["remote"]), now),
             )
     return {}
 
@@ -1277,11 +1289,38 @@ def observed_events(db, role, start, end):
     return events
 
 
+def build_result(receipt):
+    if not receipt.get("done") or receipt["done"] < receipt["at"]:
+        return None
+    return {"finished": "passed", "failed": "failed"}.get(receipt.get("result"))
+
+
+def build_record(receipt):
+    return dict(id=receipt["id"], host=receipt["source"], project=receipt["project"],
+                operation=receipt["operation"], at=receipt["done"],
+                outcome=build_result(receipt), evidence="build-slot")
+
+
+def receipt_counts(receipts):
+    results = [build_result(r) for r in receipts]
+    return dict(passed=results.count("passed"), failed=results.count("failed"),
+                unknown=results.count(None))
+
+
+def outcomes(hints):
+    counts = {p: dict(passed=0, failed=0) for p in PROVIDERS}
+    for row in hints:
+        for build in row.get("builds", []):
+            counts[row["provider"]][build["outcome"]] += 1
+    return counts
+
+
 def attribute(events):
     # Timing alone is circumstantial. Do not treat SSH success as a remote execution.
     hints = {r["id"]: r for r in events if r.get("target")}
     calls = [r for r in events if r["choice"] == "attempt"]
     receipts = [r for r in events if r["choice"] == "receipt"]
+    matched = set()
     candidates = {}
     uses = {}
     for c in calls:
@@ -1290,7 +1329,7 @@ def attribute(events):
         fits = [
             r
             for r in receipts
-            if r["done"]
+            if build_result(r)
             and r["remote"] == (c["source"] != c["host"])
             and (r["source"], r["project"], r["operation"])
             == (c["host"], c["project"], c["operation"])
@@ -1316,6 +1355,9 @@ def attribute(events):
         fits = candidates.get(c["id"], [])
         evidence = "attempt"
         if len(fits) == 1 and uses[fits[0]["id"]] == 1:
+            receipt = fits[0]
+            matched.add(receipt["id"])
+            hint.setdefault("builds", []).append(build_record(receipt))
             evidence = "corroborated"
             c = dict(c, done=c["done"] or fits[0]["done"])
         elif (
@@ -1328,6 +1370,9 @@ def attribute(events):
         groups.setdefault(c["hint"], []).append((c, evidence))
     for key, group in groups.items():
         hint = hints[key]
+        if "builds" in hint:
+            hint["builds"].sort(key=lambda b: (b["at"], b["id"]))
+            hint["at"] = max(hint["at"], hint["builds"][-1]["at"])
         seen = [pair for pair in group if pair[1] != "attempt"]
         c, evidence = max(
             seen or group, key=lambda pair: pair[0]["done"] or pair[0]["at"]
@@ -1340,7 +1385,13 @@ def attribute(events):
             hint["observation"] = "mixed"
         elif seen and hint["target"] in ("air", "mini", "linux"):
             hint["consistent"] = hint["target"] == c["host"]
-    return [r for r in events if r["choice"] not in ("attempt", "receipt")]
+    visible = [r for r in events if r["choice"] not in ("attempt", "receipt")]
+    for r in receipts:
+        if r["id"] not in matched and build_result(r):
+            visible.append(dict(id=r["id"], choice="build", provider="unknown",
+                                project=r["project"], source=r["source"], at=r["done"],
+                                builds=[build_record(r)]))
+    return visible
 
 
 def local_events(root, role, now):
@@ -1462,7 +1513,7 @@ def timeline(events, jobs, now):
         events,
         key=lambda r: (
             r.get("state")
-            in ("starting", "running", "queued", "reserved", "preparing"),
+            in ("starting", "running", "queued", "reserved", "preparing", "planned"),
             r["at"],
             r["id"],
         ),
@@ -1471,12 +1522,22 @@ def timeline(events, jobs, now):
 
 
 def check_status(job):
-    return dict(
+    status = dict(
         host=job.get("host"),
         state=job["state"],
         lane=job["lane"],
         executed=bool(job.get("executionStart")) and not job.get("sharedWith"),
     )
+    if job.get("checkType"):
+        status.update(
+            checkType=job["checkType"],
+            checkTitle=job["checkTitle"],
+            phase=job.get("phase"),
+            route=job.get("route"),
+            routingReason=job.get("reason") if job["state"] == "blocked" else None,
+            verifiedCount=job.get("count") if job["state"] == "passed" else None,
+        )
+    return status
 
 
 def live(role, now, local, peer=peer_events, queue=queue_events, root=ROOT):

@@ -1,9 +1,54 @@
 # Little Herd — handoff
 
+**Dec 21 · Machine-first Live.** Machines opens with the Air, Mini and Linux.
+It uses the dashboard's active sessions, with provider icons, project icons,
+session titles and short activity. The machine name and avatar lead each card.
+Work rows share an icon column, with task and status underneath the machine.
+Hover opens a compact preview aligned to its row, using process CPU and memory when
+available. Click the same row for the native inspector, which stays selected
+as new readings arrive and labels a missing sample as last seen. Check retries
+keep the failure visible on the board. A linked Herd check moves across machines
+only when the feed advances from a known origin to confirmed worker execution.
+A completed receipt or an agent report can appear in details without replaying
+a remote start. The earlier All activity, Suggestions and Checks lists remain
+available. This is presentation work for the existing trial data. The Dec 26
+review still owns attribution for direct SSH checks and recording the decision
+reason at suggestion time.
+
+**Dec 21 · Settings and Live presentation (0.1.87, build 91).**
+Settings opens in General. Machines contains the saved fleet, Handoffs
+contains move settings, and Advanced contains the watcher, iPhone pairing,
+push delivery and custom commands. Existing preference keys, defaults,
+permissions and confirmations are preserved. Live puts the suggested action
+first and keeps the project, agent, origin, and execution evidence together.
+The same filters and data sources are used. Direct SSH attribution stays
+on the Dec 26 review agenda.
+
+For the Dec 21–25 trial, use the GitHub release publication time and each
+Mac's reported installation time when comparing activity before and after
+the UI update. A change in engagement can reflect the layout and labels.
+The release does not change hooks, routing, receipts, or decision rules.
+
+**Dec 20 · Build results in Work Placement (0.1.86, build 90).**
+Live → Checks and `herd live` include completed build-slot runs in
+`builds` with operation, host, completion time and passed/failed outcome.
+A unique timing match suggests an agent. Other completed runs appear once
+as Build with Agent unknown. Expand a group to see retries. A nonzero
+exit remains visible even after recovery. Never parse output or infer
+success from a provider callback. A missing completion stays unconfirmed.
+Only supported commands in configured projects have receipts.
+
+Effectiveness and `herd effectiveness` separate `localReceipts` (all
+recorded on this Mac by start time) from `buildOutcomes` (per provider
+for suggestions on this Mac, including matching receipts on the peer).
+These overlap. Do not add them to one another or to verified queue jobs.
+The December 21–25 trial uses the existing markers and hook trust. No config
+migration. For rollback, restore the prior app with its bundled helpers.
+
 **Dec 20 · Unified Mac update (0.1.85, build 89).** The Mac sources and
 tests from 52577cc are integrated, including the watcher, pairing,
 Claude Desktop archive and session transfers. The iPhone target stays
-on its branch. Replace the separate Work pilot after checking parity.
+on its branch. Both standalone Work pilots were backed up after checking parity.
 The first combined local run passed 945 tests with five opt-in skips.
 Keep a backup of each prior app and its three CLI files together.
 
@@ -2141,6 +2186,19 @@ plist); and the name the target reaches the source by is not the name the
 command was invoked with, so running it with `--local` wrote a machine whose
 hostname was the literal string `--local`.
 
+- **Every copy of the app with the real bundle identifier competes for its
+  local network permission.** macOS keeps that permission by identifier plus
+  the binary's build UUID, and finds the UUID by asking LaunchServices for the
+  app with that identifier. On 2026-12-21 the mini had 90 copies registered as
+  `com.malpern.LittleHerd` (debug builds, archives, release exports, kept old
+  versions), and the installed app was asked "find devices on local networks?"
+  again and again while the setting stayed on. The log line is `Local network
+  allowed by preference ... but received prompt` from `nehelper`. Debug builds
+  are now `com.malpern.LittleHerd.dev`, so they have their own preferences and
+  their own prompt. `scripts/release` unregisters its archive and export on
+  exit. `scripts/unregister-stray-copies` clears a Mac that keeps asking; it
+  deletes nothing. Do not keep old versions as `.app` bundles: zip them.
+
 **Do not attach a Bonjour service to the `NWListener` that serves.** The first
 `HerdServer` did, and when registration was refused — `-65555 NoAuth`, the Local
 Network privacy gate, which is what the test host gets — the listener failed
@@ -2714,8 +2772,21 @@ outside the trial. No changes to KeyPath’s dispatcher or CI.
 
 #### Phase 6 — Cover everyday development work
 
-Planned. Extend the pilot beyond the two full checks to more Xcode
-builds, booted simulator tests and proven portable checks. Record each
+Reusable check types now have an opt-in KeyPath and Little Herd pilot. One plan
+can return separately approved Mac and Linux checks, with an independently
+reviewed recipe and source policy for each. Linux and Mac approval queues can
+make progress independently. Live shows the planned host, moves the row on a
+confirmed start, and retains the verified result. The Little Herd Linux lane runs
+the seven existing observation CLI suites. See [the portable worker setup](../scripts/observation/README.md#reusable-check-types).
+The first separate Linux qualification verified all seven Little Herd CLI
+suites at ae1e382 and 525 KeyPath simulations at 45a4a0e. The worker reported
+1.95 s setup and 0.86 s execution for Little Herd, and 5.92 s setup and 35.46 s
+execution for KeyPath. Both had zero slot wait and A/A grades. These are two
+individual runs with no matched baseline. Keep them outside the working-week
+trial. The installed 0.1.88 apps and their trust pins were left in place.
+
+Still planned. Extend the pilot to more Xcode builds and booted simulator tests.
+Record each
 task’s required tools, operating system, data access and verification steps
 without hardcoding a destination. Keep signing and devices on authorized
 hosts and guests under vm-lab. Design and review scoped local-only snapshots
