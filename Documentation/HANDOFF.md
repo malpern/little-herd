@@ -1,5 +1,11 @@
 # Little Herd — handoff
 
+**Dec 21 · VM Lab Mini CPU.** The installed 0.1.91 window read all three live
+lanes on the Mini but omitted its CPU meter. The local machine entry has
+hostname `localhost`. VM Lab and Live now share the configured machine
+matcher, which can identify the local Mini by name and remote Minis by
+their hostname.
+
 **Dec 21 · VM Lab board.** Work Placement → VM Lab and `herd lab --json` read
 VM Lab’s versioned snapshot through the Mini console account. The view shows
 real Parallels and Tart capacity, leases, visible admission waiters and the

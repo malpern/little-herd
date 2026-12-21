@@ -161,6 +161,12 @@ struct LiveWorkPlacementTests {
         #expect(LiveWorkHost(machineName: name) == role)
     }
 
+    @Test
+    func localMiniUsesItsConfiguredNameWhenHostnameIsLocalhost() {
+        let mini = MachineConfiguration.local(computerName: "Mac mini")
+        #expect(LiveWorkHost(configuration: mini) == .mini)
+    }
+
     private func event(
         id: String = "check",
         state: String?,
