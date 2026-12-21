@@ -1,5 +1,25 @@
 # Little Herd — handoff
 
+**Dec 21 · Linux requests a Mac check.** Candidate on
+`feature/linux-mac-check-requests`, stacked on PR #44. The isolated workflow
+submitted KeyPath d89dfad from Linux as request
+`b8af92871d5240dd8f6379847252f38c`. The Mini pulled the request through its
+existing worker SSH connection. A direct approval attempt on Linux was
+refused. The request waited for the lab reserve before the normal Mini
+approval. The pinned checkout passed all five profile tests, including the
+Linux-authored test, in 175.51 s from import, with 105.46 s execution, 0.165 s
+slot wait, and A/A grades. Linux read back the same request ID, SHA and
+verified count. The native QA inspector showed Linux as the source, the branch
+and commit, and confirmed execution on the Mini. Keep this job out of the
+ordinary-use timing baseline.
+
+The inbox, approval, queue and Live status are shared. The first reviewed
+recipe is the KeyPath focused Mac check. Other projects need an approved
+origin, check inputs and permitted runner, and can reuse the same transport.
+All seven CLI suites and nine focused native tests passed. A sandboxed Linux
+install upgraded the managed worker and refused an unrelated executable.
+Production opt-in requires matching helpers and a Mini namespace policy.
+
 **Dec 21 · Per-check KeyPath Linux revisions.** Candidate on
 `feature/keypath-portable-revisions`. The Mini resolves merged KeyPath master
 without checking it out. The private policy on the Mini and Linux records the
