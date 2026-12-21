@@ -94,6 +94,7 @@ enum WorkReader {
 struct WorkPlacementView: View {
     #if !HERD_WORK
         var monitor: MonitorModel?
+        @Environment(\.openWindow) private var openWindow
     #endif
     @State private var snapshot: WorkSnapshot?
     @State private var report: WorkReport?
@@ -121,7 +122,7 @@ struct WorkPlacementView: View {
                           "full": "Full build", "focused": "Focused check", "simulator": "Simulator", "portable": "Portable check"]
     private var history: Bool { selection == ".history" }
     private var query: [String] {
-        if [".live", ".updates", ".lab"].contains(selection ?? "") { return [] }
+        if selection == ".live" || selection == ".updates" { return [] }
         if selection == ".impact" || selection == ".moves" || selection == ".jobs" { return ["dashboard", "--fleet"] }
         if history { return ["report"] }
         var args = ["dashboard"]
@@ -152,7 +153,15 @@ struct WorkPlacementView: View {
                 Section {
                     Label("Live", systemImage: "waveform.path.ecg").tag(".live")
                     #if !HERD_WORK
-                        Label("VM Lab", systemImage: "macwindow.on.rectangle").tag(".lab")
+                        Button {
+                            openWindow(id: LittleHerdWindowID.lab)
+                        } label: {
+                            Label("VM Lab", systemImage: "macwindow.on.rectangle")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open the VM Lab window")
                     #endif
                     Label("Updates", systemImage: "arrow.down.circle").tag(".updates")
                     Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
@@ -182,14 +191,6 @@ struct WorkPlacementView: View {
                         }) {
                             selection = ".jobs"
                         }
-                    #endif
-                } else if selection == ".lab" {
-                    #if !HERD_WORK
-                        LabBoard(revision: revision, monitor: monitor)
-                            .onAppear { monitor?.activate(.workPlacement) }
-                            .onDisappear { monitor?.deactivate(.workPlacement) }
-                    #else
-                        EmptyView()
                     #endif
                 } else if selection == ".impact" {
                     EffectivenessPane(revision: revision)

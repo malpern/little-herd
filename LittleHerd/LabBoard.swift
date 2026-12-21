@@ -42,40 +42,30 @@ nonisolated struct LabSnapshot: Decodable, Sendable {
 }
 
 struct LabBoard: View {
-    let revision: Int
-    var monitor: MonitorModel? = nil
+    let monitor: MonitorModel?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var route
     @State private var reading: LabSnapshot?
     @State private var unavailable = false
-    @State private var inspectedGuest: String?
+    @State private var inspectedGuest: LabSnapshot.Guest?
+    @State private var revision = 0
 
     var body: some View {
         Group {
             if let reading {
-                HSplitView {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            header(reading)
-                            ViewThatFits(in: .horizontal) {
-                                HStack(alignment: .top, spacing: 12) {
-                                    ForEach(reading.lanes) { lane in laneCard(lane, in: reading) }
-                                }
-                                VStack(spacing: 12) {
-                                    ForEach(reading.lanes) { lane in laneCard(lane, in: reading) }
-                                }
-                            }
-                            admission(reading)
-                            health(reading.health)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        header(reading)
+                        ForEach(reading.lanes) { lane in
+                            laneCard(lane, in: reading)
                         }
-                        .padding(18)
+                        admission(reading)
+                        health(reading.health)
                     }
-                    if let inspectedGuest,
-                       let guest = reading.guests.first(where: { $0.id == inspectedGuest }) {
-                        inspector(guest)
-                            .frame(minWidth: 230, idealWidth: 260, maxWidth: 320)
-                    }
+                    .padding(14)
+                    .frame(maxWidth: 460)
+                    .frame(maxWidth: .infinity)
                 }
             } else if unavailable {
                 ContentUnavailableView("VM Lab unavailable", systemImage: "macwindow.on.rectangle",
@@ -83,6 +73,18 @@ struct LabBoard: View {
             } else {
                 ProgressView("Connecting to VM Lab")
             }
+        }
+        .toolbar {
+            Button {
+                revision += 1
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+            .keyboardShortcut("r")
+        }
+        .sheet(item: $inspectedGuest) { selected in
+            inspector(reading?.guests.first { $0.id == selected.id } ?? selected)
+                .frame(width: 320)
         }
         .task(id: revision) { await refresh() }
     }
@@ -98,7 +100,7 @@ struct LabBoard: View {
                 withAnimation(motion ? .smooth(duration: 0.36) : nil) {
                     reading = fresh
                     unavailable = false
-                    if !fresh.guests.contains(where: { $0.id == inspectedGuest }) {
+                    if let selected = inspectedGuest, !fresh.guests.contains(where: { $0.id == selected.id }) {
                         inspectedGuest = nil
                     }
                 }
@@ -112,14 +114,14 @@ struct LabBoard: View {
     private func header(_ reading: LabSnapshot) -> some View {
         let open = reading.lanes.reduce(0) { $0 + $1.open }
         let total = reading.lanes.reduce(0) { $0 + $1.limit }
-        return HStack(spacing: 12) {
-            MachineAvatarView(avatar: .calfMini, size: 44).accessibilityHidden(true)
+        return HStack(spacing: 10) {
+            MachineAvatarView(avatar: .calfMini, size: 36).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text("VM Lab").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text("Mac mini").font(.headline).accessibilityAddTraits(.isHeader)
                 if unavailable {
                     Label("Last known state", systemImage: "clock").foregroundStyle(.orange)
                 } else {
-                    Text("\(open) of \(total) lanes open on the Mini")
+                    Text("\(open) of \(total) lanes open")
                         .foregroundStyle(.secondary).contentTransition(.numericText())
                 }
             }
@@ -175,13 +177,13 @@ struct LabBoard: View {
                     }
             }
         }
-        .frame(minWidth: 210, maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func guestButton(_ guest: LabSnapshot.Guest) -> some View {
-        Button { inspectedGuest = guest.id } label: {
+        Button { inspectedGuest = guest } label: {
             HStack(spacing: 10) {
                 Image(systemName: "macwindow")
                     .font(.title3)
@@ -216,13 +218,14 @@ struct LabBoard: View {
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
+                        .fixedSize()
                         .help("Minutes until the lease expires")
                     }
                 }
                 requesterIcon(guest.requester)
             }
             .padding(10)
-            .background(tint(guest).opacity(inspectedGuest == guest.id ? 0.16 : 0.08),
+            .background(tint(guest).opacity(inspectedGuest?.id == guest.id ? 0.16 : 0.08),
                         in: RoundedRectangle(cornerRadius: 8))
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
@@ -290,31 +293,25 @@ struct LabBoard: View {
     }
 
     private func inspector(_ guest: LabSnapshot.Guest) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Lease").font(.headline)
-                    Spacer()
-                    Button { inspectedGuest = nil } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.plain).keyboardShortcut(.cancelAction)
-                        .accessibilityLabel("Close lease inspector")
-                }
-                Text(title(guest.tenant, macOS: guest.macOS)).font(.title3.bold())
-                LabeledContent("State", value: guestState(guest))
-                if let stage = setupStage(guest) {
-                    setupStrip(stage, detailed: true)
-                }
-                if let lane = guest.lane { LabeledContent("Lane", value: lane == "unmanaged-ui" ? "Desktop testing" : "Managed testing") }
-                LabeledContent("Requester", value: requesterName(guest.requester))
-                if let expires = guest.expiresAt {
-                    LabeledContent("Expires") { Text(Date(timeIntervalSince1970: expires), style: .time) }
-                }
-                LabeledContent("Lease ID", value: guest.id).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Lease").font(.headline)
+            Text(title(guest.tenant, macOS: guest.macOS)).font(.title3.bold())
+            LabeledContent("State", value: guestState(guest))
+            if let stage = setupStage(guest) {
+                setupStrip(stage, detailed: true)
             }
-            .font(.callout)
-            .padding(14)
+            if let lane = guest.lane { LabeledContent("Lane", value: lane == "unmanaged-ui" ? "Desktop testing" : "Managed testing") }
+            LabeledContent("Requester", value: requesterName(guest.requester))
+            if let expires = guest.expiresAt {
+                LabeledContent("Expires") { Text(Date(timeIntervalSince1970: expires), style: .time) }
+            }
+            LabeledContent("Lease ID", value: guest.id).textSelection(.enabled)
+            Button("Done") { inspectedGuest = nil }
+                .keyboardShortcut(.cancelAction)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .background(.bar)
+        .font(.callout)
+        .padding(16)
     }
 
     private func title(_ tenant: String?, macOS: String?) -> String {

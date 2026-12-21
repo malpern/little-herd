@@ -5,7 +5,9 @@ VM Lab’s versioned snapshot through the Mini console account. The view shows
 real Parallels and Tart capacity, leases, visible admission waiters and the
 clone volume and console checks. A request with a stable ID moves from waiting
 through admission into its slot as the controller records the change. Reduce
-Motion disables the move. Click a guest to inspect ownership and expiry.
+Motion disables the move. Work Placement → VM Lab opens the separate
+400-point window with stacked provider cards. Click a guest to open its lease
+details in a sheet.
 Older leases can lack a requester label. The lab returns capacity-busy rather
 than retaining calls in a durable job queue. Run the richer VM Lab doctor when
 investigating health.

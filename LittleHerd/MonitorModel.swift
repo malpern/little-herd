@@ -4,6 +4,7 @@ import Observation
 nonisolated enum MonitorSurface: Hashable, Sendable {
     case dashboard
     case workPlacement
+    case vmLab
     case menuBar
     /// The install on alert duty: it keeps sampling with no window open.
     case watcher
