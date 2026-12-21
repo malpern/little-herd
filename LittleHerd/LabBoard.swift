@@ -143,7 +143,7 @@ struct LabBoard: View {
 
     private var miniCPU: Double? {
         monitor?.machines.first {
-            $0.state == .live && LiveWorkHost(machineName: $0.hostname) == .mini
+            $0.state == .live && LiveWorkHost(configuration: $0.configuration) == .mini
         }?.cpu.value.flatMap { $0.isFinite ? min(max($0, 0), 100) : nil }
     }
 
