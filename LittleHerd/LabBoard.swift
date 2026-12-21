@@ -14,6 +14,63 @@ nonisolated struct LabSnapshot: Decodable, Sendable {
         let requestID, macOS, lane, tenant, requester: String?
         let expiresAt, createdAt: Double?
         let countsTowardCapacity, cleanupFailed: Bool
+        let check: Check?
+
+        var reportedCheck: Check? {
+            guard countsTowardCapacity, !cleanupFailed, state == "ready",
+                  check?.kind == "keypath-virtual-remap", check?.phase != nil
+            else { return nil }
+            return check
+        }
+    }
+
+    nonisolated struct Check: Decodable, Sendable {
+        enum Phase: String, Sendable {
+            case running, passed, failed, interrupted
+
+            var title: String {
+                switch self {
+                case .running: "Running"
+                case .passed: "Passed"
+                case .failed: "Failed"
+                case .interrupted: "Interrupted"
+                }
+            }
+
+            var symbol: String {
+                switch self {
+                case .running: "play.circle.fill"
+                case .passed: "checkmark.circle.fill"
+                case .failed: "xmark.circle.fill"
+                case .interrupted: "pause.circle.fill"
+                }
+            }
+
+            var tint: Color {
+                switch self {
+                case .running: .accentColor
+                case .passed: .green
+                case .failed, .interrupted: .orange
+                }
+            }
+        }
+
+        let kind, status: String
+        let milestone: String?
+        let confirmedAt: Double?
+
+        var phase: Phase? { Phase(rawValue: status) }
+        var title: String { "Virtual remap" }
+
+        var confirmation: String? {
+            switch milestone {
+            case "signed-app-verified": "Signed app verified"
+            case "baseline-verified": "Baseline verified"
+            case "remap-verified": "Remap verified"
+            case "relaunch-verified": "Remap verified after reopening"
+            default: nil
+            }
+        }
     }
 
     nonisolated struct Request: Decodable, Identifiable, Sendable {
@@ -55,17 +112,7 @@ struct LabBoard: View {
         Group {
             if let reading {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        header(reading)
-                        ForEach(reading.lanes) { lane in
-                            laneCard(lane, in: reading)
-                        }
-                        admission(reading)
-                        health(reading.health)
-                    }
-                    .padding(14)
-                    .frame(maxWidth: 460)
-                    .frame(maxWidth: .infinity)
+                    labContent(reading)
                 }
             } else if unavailable {
                 ContentUnavailableView("VM Lab unavailable", systemImage: "macwindow.on.rectangle",
@@ -87,6 +134,20 @@ struct LabBoard: View {
                 .frame(width: 320)
         }
         .task(id: revision) { await refresh() }
+    }
+
+    private func labContent(_ reading: LabSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header(reading)
+            ForEach(reading.lanes) { lane in
+                laneCard(lane, in: reading)
+            }
+            admission(reading)
+            health(reading.health)
+        }
+        .padding(14)
+        .frame(maxWidth: 460)
+        .frame(maxWidth: .infinity)
     }
 
     private func refresh() async {
@@ -194,7 +255,10 @@ struct LabBoard: View {
                     Label(guestState(guest), systemImage: guest.state == "ready" ? "checkmark.circle.fill" : "circle.dotted")
                         .font(.caption)
                         .foregroundStyle(tint(guest))
-                    if let stage = setupStage(guest) {
+                    if let check = guest.reportedCheck {
+                        LabCheckStatus(check: check)
+                            .padding(.top, 4)
+                    } else if let stage = setupStage(guest) {
                         setupStrip(stage, detailed: false)
                     }
                 }
@@ -300,6 +364,23 @@ struct LabBoard: View {
             if let stage = setupStage(guest) {
                 setupStrip(stage, detailed: true)
             }
+            if let check = guest.reportedCheck, let phase = check.phase {
+                Divider()
+                LabeledContent(phase == .running ? "Current check" : "Last check") {
+                    Label(check.title, systemImage: phase.symbol)
+                        .foregroundStyle(phase.tint)
+                }
+                LabeledContent("Check status", value: phase.title)
+                if let confirmation = check.confirmation {
+                    LabeledContent("Latest milestone", value: confirmation)
+                    if let epoch = check.confirmedAt {
+                        LabeledContent("Confirmed at") {
+                            Text(Date(timeIntervalSince1970: epoch), format: .dateTime.hour().minute().second())
+                        }
+                    }
+                }
+                Divider()
+            }
             if let lane = guest.lane { LabeledContent("Lane", value: lane == "unmanaged-ui" ? "Desktop testing" : "Managed testing") }
             LabeledContent("Requester", value: requesterName(guest.requester))
             if let expires = guest.expiresAt {
@@ -391,3 +472,26 @@ struct LabBoard: View {
     }
 }
 
+
+struct LabCheckStatus: View {
+    let check: LabSnapshot.Check
+
+    var body: some View {
+        if let phase = check.phase {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: phase.symbol)
+                    .foregroundStyle(phase.tint)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(check.title).fontWeight(.semibold)
+                    Text([phase.title, check.confirmation].compactMap { $0 }.joined(separator: " · "))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
+                }
+            }
+            .font(.caption)
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
