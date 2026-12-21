@@ -1234,6 +1234,8 @@ private struct HandoffPane: View {
 }
 
 private struct Impact: Decodable {
+    let localReceipts: [String: Int]?
+    let buildOutcomes: [String: [String: Int]]?
     let placement, observations: [String: [String: Int]]?
     let peerAvailable: Bool?
     struct Sample: Decodable {
@@ -1340,6 +1342,13 @@ private struct EffectivenessPane: View {
                     LabeledContent("Air under memory pressure", value: "\(pressure) of \(n) readings")
                 } else { Text("No Air readings available").foregroundStyle(.secondary) }
             } header: { Text(trial && !d.complete ? "Checks so far" : "Checks") }
+            if let receipts = d.localReceipts {
+                Section("Builds on this Mac") {
+                    BuildTotals(counts: receipts)
+                    Text("Each build-slot run counts once, including retries and runs without an identified agent.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
             Section("Observed outside Little Herd") {
                 ForEach(["codex", "claude"], id: \.self) { key in
                     let counts = d.placement?[key] ?? [:]
@@ -1347,7 +1356,9 @@ private struct EffectivenessPane: View {
                     DisclosureGroup(key == "codex" ? "Codex" : "Claude Code") {
                         LabeledContent("Matched suggestion", value: String(counts["consistent"] ?? 0))
                         LabeledContent("Ran elsewhere", value: String(counts["elsewhere"] ?? 0))
-                        LabeledContent("Inferred from build slots", value: String(evidence["corroborated"] ?? 0))
+                        if let results = d.buildOutcomes?[key] {
+                            LabeledContent("Likely builds on either Mac") { BuildTotals(counts: results) }
+                        }
                         LabeledContent("Both Macs", value: String(evidence["mixed"] ?? 0))
                         LabeledContent("Attempt only", value: String(evidence["attempt"] ?? 0))
                     }
@@ -1414,7 +1425,32 @@ private struct EffectivenessPane: View {
     }
 }
 
+private struct BuildTotals: View {
+    let counts: [String: Int]
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Label("\(counts["passed"] ?? 0) passed", systemImage: "checkmark.circle")
+            Label("\(counts["failed"] ?? 0) failed", systemImage: "xmark.circle")
+                .foregroundStyle((counts["failed"] ?? 0) > 0 ? Color.red : .primary)
+            if let n = counts["unknown"], n > 0 {
+                Label("\(n) unconfirmed", systemImage: "questionmark.circle").foregroundStyle(.secondary)
+            }
+        }.monospacedDigit()
+    }
+}
+
 private struct LiveWork: Decodable {
+    struct Build: Decodable, Identifiable {
+        let id, host, operation, outcome: String
+        let at: Double
+
+        var title: String {
+            if operation == "xcodebuild" { return "Xcode" }
+            return operation.replacingOccurrences(of: "-", with: " ").capitalized
+        }
+    }
+
     let at: Double
     let missing: [String]
     let events: [Event]
@@ -1425,12 +1461,14 @@ private struct LiveWork: Decodable {
         let target, job, host, state, lane, nextTarget: String?
         let matched, executed, consistent: Bool?
         let observation, observedHost, operation: String?
+        let builds: [Build]?
         let count: Int?
 
         var agent: String {
             switch provider {
             case "claude": "Claude Code"
             case "codex": "Codex"
+            case "unknown": "Build"
             default: "Manual"
             }
         }
@@ -1440,7 +1478,9 @@ private struct LiveWork: Decodable {
             case "little-herd": "Little Herd"
             case "keypath": "KeyPath"
             case "known": "Known project"
-            default: "Mac capacity"
+            case "capacity": "Mac capacity"
+            case "churn-tvos", "churn-ios": "Churn Home"
+            default: project.capitalized
             }
         }
 
@@ -1449,6 +1489,7 @@ private struct LiveWork: Decodable {
             case "followed": "checkmark.bubble"
             case "declined": "xmark.bubble"
             case "bypassed": "arrow.turn.up.right"
+            case "build": "person.crop.circle.dashed"
             case "detected": "hammer"
             case "check": "checklist"
             case "handoff": "arrow.right.arrow.left"
@@ -1461,6 +1502,7 @@ private struct LiveWork: Decodable {
             case "followed": "Reported followed"
             case "declined": "Declined"
             case "bypassed": "Bypassed"
+            case "build": "Agent unknown"
             case "detected": "Build detected" + ((count ?? 1) > 1 ? " × \(count ?? 1)" : "")
             case "check": "Herd check"
             case "handoff": "Handoff · " + (state?.capitalized ?? "Unknown")
@@ -1502,7 +1544,7 @@ private struct LiveWorkPane: View {
             Divider()
             if let feed {
                 let rows = feed.events.filter {
-                    filter == "all" || (filter == "suggestions" ? $0.target != nil : $0.job != nil)
+                    filter == "all" || (filter == "suggestions" ? $0.target != nil : $0.job != nil || $0.builds != nil)
                 }
                 if rows.isEmpty {
                     ContentUnavailableView(feed.missing.isEmpty && !failed ? "No recent activity" : "No activity available",
@@ -1587,6 +1629,9 @@ private struct LiveWorkRow: View {
                             .foregroundStyle(event.consistent == false ? Color.orange : .secondary)
                     }
                 }
+                if let builds = event.builds {
+                    BuildResults(builds: builds)
+                }
                 if let job = event.job {
                     HStack(spacing: 6) {
                         if let matched = event.matched {
@@ -1603,6 +1648,37 @@ private struct LiveWorkRow: View {
                 }
             }
         }.padding(.vertical, 8)
+    }
+}
+
+private struct BuildResults: View {
+    let builds: [LiveWork.Build]
+
+    var body: some View {
+        if builds.count > 1 {
+            DisclosureGroup {
+                ForEach(builds) { build in
+                    HStack {
+                        result(build)
+                        Spacer()
+                        Text(Date(timeIntervalSince1970: build.at), style: .time).foregroundStyle(.secondary)
+                    }
+                }
+            } label: {
+                BuildTotals(counts: Dictionary(grouping: builds, by: \.outcome).mapValues(\.count))
+            }
+        } else if let build = builds.first {
+            result(build)
+        }
+    }
+
+    private func result(_ build: LiveWork.Build) -> some View {
+        let passed = build.outcome == "passed"
+        return HStack(spacing: 6) {
+            Label(passed ? "Passed" : "Failed", systemImage: passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(passed ? Color.green : .red)
+            Text(build.title + " · " + build.host.capitalized).foregroundStyle(.secondary)
+        }.font(.callout).help("Exit status recorded by build-slot. Agent matches use timing.")
     }
 }
 

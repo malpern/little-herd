@@ -1,9 +1,25 @@
 # Little Herd — handoff
 
+**Dec 20 · Build results in Work Placement (0.1.86, build 90).**
+Live → Checks and `herd live` include completed build-slot runs in
+`builds` with operation, host, completion time and passed/failed outcome.
+A unique timing match suggests an agent. Other completed runs appear once
+as Build with Agent unknown. Expand a group to see retries. A nonzero
+exit remains visible even after recovery. Never parse output or infer
+success from a provider callback. A missing completion stays unconfirmed.
+Only supported commands in configured projects have receipts.
+
+Effectiveness and `herd effectiveness` separate `localReceipts` (all
+recorded on this Mac by start time) from `buildOutcomes` (per provider
+for suggestions on this Mac, including matching receipts on the peer).
+These overlap. Do not add them to one another or to verified queue jobs.
+The December 21–25 trial uses the existing markers and hook trust. No config
+migration. For rollback, restore the prior app with its bundled helpers.
+
 **Dec 20 · Unified Mac update (0.1.85, build 89).** The Mac sources and
 tests from 52577cc are integrated, including the watcher, pairing,
 Claude Desktop archive and session transfers. The iPhone target stays
-on its branch. Replace the separate Work pilot after checking parity.
+on its branch. Both standalone Work pilots were backed up after checking parity.
 The first combined local run passed 945 tests with five opt-in skips.
 Keep a backup of each prior app and its three CLI files together.
 

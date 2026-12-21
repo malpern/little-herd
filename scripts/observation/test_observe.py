@@ -31,6 +31,7 @@ def check(provider):
         def feed():
             events = h["live"]("air",1500,False,lambda role:h["local_events"](mini,role,1500),lambda:[],air)["events"]
             assert "PRIVATE" not in json.dumps(events)
+            events = [e for e in events if e["choice"] != "build"]
             assert len(events)==1
             return events[0]
         pre, post = "PreToolUse","PostToolUse"
