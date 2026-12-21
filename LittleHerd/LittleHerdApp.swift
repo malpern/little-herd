@@ -144,6 +144,16 @@ struct LittleHerdApp: App {
         .defaultSize(width: 920, height: 650)
         .defaultLaunchBehavior(.suppressed)
 
+        Window("VM Lab", id: LittleHerdWindowID.lab) {
+            LabBoard(monitor: model)
+                .frame(minWidth: 330, minHeight: 300)
+                .onAppear { model.activate(.vmLab) }
+                .onDisappear { model.deactivate(.vmLab) }
+        }
+        .defaultSize(width: 400, height: 530)
+        .windowResizability(.contentMinSize)
+        .defaultLaunchBehavior(.suppressed)
+
         Window("Add Machines", id: LittleHerdWindowID.addMachines) {
             AddMachinesSceneView(
                 store: machineStore,
@@ -327,6 +337,7 @@ enum LittleHerdPreferences {
 
 enum LittleHerdWindowID {
     static let dashboard = "dashboard"
+    static let lab = "vm-lab"
     static let addMachines = "add-machines"
     static let transferDiff = "transfer-diff"
 }

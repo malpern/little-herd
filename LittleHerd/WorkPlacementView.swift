@@ -64,7 +64,7 @@ private struct WorkReport: Decodable {
 }
 
 /// Read the local mirror or contact the coordinator for explicit job commands. Drain stdout before waiting so a large snapshot cannot fill the pipe.
-private enum WorkReader {
+enum WorkReader {
     nonisolated static func read(_ arguments: [String], input: String? = nil) throws -> Data {
         let process = Process()
         process.executableURL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin/herd")
@@ -94,6 +94,7 @@ private enum WorkReader {
 struct WorkPlacementView: View {
     #if !HERD_WORK
         var monitor: MonitorModel?
+        @Environment(\.openWindow) private var openWindow
     #endif
     @State private var snapshot: WorkSnapshot?
     @State private var report: WorkReport?
@@ -151,6 +152,17 @@ struct WorkPlacementView: View {
             List(selection: $selection) {
                 Section {
                     Label("Live", systemImage: "waveform.path.ecg").tag(".live")
+                    #if !HERD_WORK
+                        Button {
+                            openWindow(id: LittleHerdWindowID.lab)
+                        } label: {
+                            Label("VM Lab", systemImage: "macwindow.on.rectangle")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open the VM Lab window")
+                    #endif
                     Label("Updates", systemImage: "arrow.down.circle").tag(".updates")
                     Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
                     Label("Handoffs", systemImage: "arrow.right.arrow.left").badge(incoming == nil ? 0 : 1).tag(".moves")
