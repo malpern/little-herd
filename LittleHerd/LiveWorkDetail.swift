@@ -191,8 +191,13 @@ struct LiveWorkDetail: View {
         if !isCurrent {
             Label("Last recorded", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
         }
-        Text(event.boardCheckStatus).font(.callout.weight(.medium))
-            .foregroundStyle(event.hasBoardFailure ? Color.red : Color.primary)
+        if event.sourceBlocker != nil {
+            Label(event.boardCheckStatus, systemImage: "exclamationmark.circle")
+                .font(.callout.weight(.medium)).foregroundStyle(.orange)
+        } else {
+            Text(event.boardCheckStatus).font(.callout.weight(.medium))
+                .foregroundStyle(event.hasBoardFailure ? Color.red : Color.primary)
+        }
         let explanation = switch event.state {
         case "blocked", "refused", "failed", "unknown": event.routingReason ?? event.executionEvidence
         default: event.executionEvidence ?? event.route
@@ -201,12 +206,16 @@ struct LiveWorkDetail: View {
             Text(explanation).font(.caption).foregroundStyle(.secondary).lineLimit(compact ? 2 : nil)
         }
         if !compact {
-            if let route = event.route, route != explanation {
+            if let remedy = event.remedy { Text(remedy).font(.caption).foregroundStyle(.secondary) }
+            if let route = event.route, route != explanation, event.sourceBlocker == nil {
                 Text(route).font(.caption).foregroundStyle(.secondary)
             }
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("Requested from", value: origin)
+                if let revision = event.revision, !revision.isEmpty {
+                    LabeledContent("Revision", value: String(revision.prefix(9)))
+                }
                 if let destination = event.suggestedDestination {
                     LabeledContent("Suggestion", value: destination)
                 }

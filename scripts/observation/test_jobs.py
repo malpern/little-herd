@@ -2,9 +2,11 @@
 
 import concurrent.futures as cf
 import json
+import os
 from pathlib import Path
 import random
 import runpy
+import subprocess as sp
 import tempfile
 
 h = runpy.run_path(str(Path(__file__).with_name("herd-job")))
@@ -463,6 +465,111 @@ def typed_plan(i):
                 reject(lambda: instance["reserve"](rows, dict(state="planned", host="linux"), 102))
 
 
+def portable_revisions(case):
+    instance = runpy.run_path(str(Path(__file__).with_name("herd-job")))
+    entry = instance["coordinator"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "keypath"
+        repo.mkdir()
+        env = dict(os.environ, HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
+                   GIT_ALLOW_PROTOCOL="file")
+        def git(*args):
+            return sp.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "-C", str(repo), *args], env=env, stderr=sp.DEVNULL, text=True,
+            ).strip()
+
+        def commit(name, content):
+            file = repo / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content)
+            git("add", "--", name)
+            git("commit", "-qm", "Fixture revision")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "-b", "master")
+        baseline = commit("Package.resolved", "reviewed dependency")
+        pin = dict(sha=baseline, implemented=1, portable="c" * 40)
+        calls = []
+
+        def sync(queue, rid, operation):
+            assert queue == root / "ledger" and operation == "start"
+            row = json.loads((queue / "queue.json").read_text())[rid]
+            calls.append(row)
+            return row
+
+        g = entry.__globals__
+        real_sync = g["sync"]
+        g.update(
+            ENV=env, ROOT=root / "ledger", ORIGIN=str(repo),
+            policy=lambda: pin, portable_worker_blocker=lambda _: None,
+            readiness=lambda _: ("", 100, {}), sync=sync,
+        )
+        path, content = {
+            "mac-only": ("Sources/KeyPathAppKit/App.swift", "struct App {}"),
+            "lockfile": ("Package.resolved", "unreviewed dependency"),
+            "toolchain": ("rust-toolchain.toml", "[toolchain]"),
+        }[case]
+        sha = commit(path, content)
+        plan = entry("plan", "portable", "mini", "codex", "keypath")
+        assert plan["sha"] == sha and plan["host"] == "linux"
+        if case != "mac-only":
+            assert plan["state"] == "blocked"
+            assert plan["sourceBlocker"] == (
+                "dependencies-changed" if case == "lockfile" else "toolchain-changed"
+            )
+            for action in ("approve", "reserve", "launch"):
+                assert entry(action, plan["id"], "mini") == plan
+            assert calls == [] and "sent" not in plan and "approvedBy" not in plan
+            return
+
+        assert plan["state"] == "planned" and "approvedBy" not in plan
+        assert plan["revisionPolicy"] == instance["PORTABLE_REVISION_POLICY"]
+        # Advance main before approving. The exact revision the user reviewed wins.
+        tip = commit("Sources/KeyPathAppKit/NewView.swift", "struct NewView {}")
+        row = entry("approve", plan["id"], "mini")
+        assert row["sha"] == sha != tip and row["approvedBy"] == "mini"
+        assert calls == [row]
+        with tempfile.TemporaryDirectory(dir=root) as temp:
+            work = Path(temp)
+            main = instance["keypath_main"](work)
+            assert main == tip
+            policy = instance["request_manifest"](row)
+            assert policy["sha"] == sha and policy["baseline"] == baseline
+            instance["review_portable_source"](work, baseline, sha, main)
+            git("checkout", "--detach", baseline)
+            unrelated = commit("README.md", "not on the merged branch")
+            # The approved SHA must be fetched from main, not supplied by a caller.
+            instance["git"](work, "fetch", "--no-tags", "origin", unrelated)
+            reject(lambda: instance["review_portable_source"](work, baseline, unrelated, main))
+
+        # A later operator review must not erase a receipt matched to this check.
+        pin["portable"] = "d" * 40
+        def finish(action, request):
+            assert request["sha"] == sha
+            return dict(id=request["id"], sha=sha, policy=request["policy"],
+                        lane="portable", generation=request["generation"], exit=0,
+                        count=525, state="passed", finished=row["sent"] + 4,
+                        resultHash="a" * 64, environment="linux",
+                        cache=instance["identity"](["linux", request["policy"], "portable"]))
+        result = real_sync(root / "ledger", plan["id"], "status", finish)
+        assert result["state"] == "passed" and result["sha"] == sha
+
+
+def portable_file_types(_):
+    baseline, revision = "a" * 40, "b" * 40
+    blocker = h["portable_change_blocker"]
+    for source, dest in [("100644", "120000"), ("100644", "100755"), ("000000", "160000")]:
+        # A familiar-looking source filename cannot hide a link, gitlink or executable.
+        def read(*args, **kwargs):
+            return f":{source} {dest} a b M\0Sources/KeyPathAppKit/Thing.swift\0"
+        assert blocker(Path("/unused"), baseline, revision, read).code == "inputs-changed"
+    assert blocker(Path("/unused"), baseline, revision,
+                   lambda *a, **kw: ":100644 100644 a b M\0Scripts/fleet/portable.py\0").code == "checks-changed"
+
+
 def portable_result(failing):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -491,6 +598,8 @@ if __name__ == "__main__":
     cases = [(test, i) for i in range(54)]
     cases += [(typed_plan, i) for i in range(2)]
     cases += [(portable_result, failing) for failing in (False, True)]
+    cases += [(portable_revisions, case) for case in ("mac-only", "lockfile", "toolchain")]
+    cases += [(portable_file_types, None)]
     random.shuffle(cases)
     with cf.ThreadPoolExecutor(6) as pool:
         list(pool.map(lambda case: case[0](case[1]), cases))

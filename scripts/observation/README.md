@@ -274,7 +274,7 @@ and approval flow are shared. A recipe supplies the reviewed command, source
 policy, host capabilities and verifier. The CLI accepts a check type or an
 existing pilot alias. It accepts no command text or caller-selected source.
 
-\`\`\`sh
+```sh
 herd job types
 herd job types --project keypath
 herd job plan portable --project keypath --agent codex
@@ -282,7 +282,7 @@ herd job plan portable --project little-herd --agent claude
 herd job plan-set portable,mac-test --project little-herd --agent codex
 herd job status ID
 herd live
-\`\`\`
+```
 
 A plan-set returns a batch ID and a separate reviewable ID, revision, host and
 reason for each check. It starts no jobs. Review and approve each ID individually.
@@ -294,10 +294,40 @@ an unrelated Mac check. Mac reservation limits and the global pause still apply.
 
 | Check type | KeyPath | Little Herd |
 | --- | --- | --- |
-| \`portable\` | Rust/Kanata simulations and script checks on Linux | Seven observation CLI suites on Linux |
-| \`mac-test\` | Focused profile tests on the Mini | Workload tests on an eligible Mac |
-| \`mac-suite\` | Use KeyPath's existing full verification workflow | Full Mac suite |
-| \`simulator\` | — | Shared Swift build for a reviewed iOS or tvOS runtime |
+| `portable` | Rust/Kanata simulations and script checks on Linux | Seven observation CLI suites on Linux |
+| `mac-test` | Focused profile tests on the Mini | Workload tests on an eligible Mac |
+| `mac-suite` | Use KeyPath's existing full verification workflow | Full Mac suite |
+| `simulator` | — | Shared Swift build for a reviewed iOS or tvOS runtime |
+
+### Reviewing a KeyPath Linux check
+
+```sh
+herd job plan portable --project keypath --agent codex
+herd job approve REQUEST_ID
+herd job status REQUEST_ID
+herd live
+```
+
+Review the destination and full `sha` in the plan before approving its ID.
+Work Placement → Checks shows the commit in the approval sheet. A blocked
+plan has `state: "blocked"`, a `sourceBlocker`, a readable `reason` and the
+next action in `remedy`. Live shows it on the requesting Mac. Open the
+inspector for the revision and blocker. Review again after addressing it.
+
+The Mini resolves merged KeyPath master and compares its tree with the
+operator-reviewed `keypath.json` baseline without checking out anything.
+Ordinary Swift app and test files, app translations, and the reviewed
+documentation paths can change without updating that baseline. A change
+to a submodule, lockfile, runner, toolchain, or other input needs operator
+review. File mode changes to scripts, links or gitlinks also need review.
+The approval is for the exact commit, and the Linux worker independently
+checks the same review, branch ancestry, and checkout identity. A subsequent
+merge leaves the approved check eligible while its commit stays on the
+merged branch. A changed review requires a new plan.
+
+Install matching coordinator and Linux worker versions before using this
+lane. The worker handshake returns the review identity and protocol version.
+The KeyPath Mac lane continues to use its separate exact-tip requirement.
 
 ### Little Herd portable worker
 
@@ -305,18 +335,18 @@ Use the reviewed worker on Linux and the matching coordinator on the Mini.
 The Linux checkout needs Git, Python 3.9 or newer, and jq. The verifier runs
 the same seven Python suites used by Ubuntu CI. A pass requires a clean
 exact-revision checkout, a stable toolchain, and positive evidence from every
-suite. The source lives in a private checkout under \`~/local-code/little-herd-worktrees\`.
+suite. The source lives in a private checkout under `~/local-code/little-herd-worktrees`.
 The test inputs and logs stay in the worker account.
 
 Before enabling this lane, independently review the pushed Little Herd main
-revision, then install the same private \`little-herd-portable.json\` under
-\`~/.config/little-herd-observe\` on the Mini and Linux. It holds \`sha\` (the
-reviewed 40-character main commit) and \`implemented\` (its Git committer time
+revision, then install the same private `little-herd-portable.json` under
+`~/.config/little-herd-observe` on the Mini and Linux. It holds `sha` (the
+reviewed 40-character main commit) and `implemented` (its Git committer time
 as Unix seconds). Neither the request nor its agent can change this pin. The
 worker refuses a moved main. Review a new revision before updating both pins.
 The separate KeyPath trust file and verification rules still apply to KeyPath.
 
-Disable the new lane with \`herd job disable herd-portable\`. Leave any in-flight
+Disable the new lane with `herd job disable herd-portable`. Leave any in-flight
 job to finish or reconcile. To roll back a worker upgrade, restore the previous
 worker and its matching coordinator after the queue is clear. An isolated
 qualification can instead use separate coordinator and worker stores and pins,
@@ -383,9 +413,10 @@ print(json.dumps(dict(
 PY
 ```
 
-The Mini runs five named profile tests under build-slot. Linux runs the
-portable verifier. The worker refuses a changed master, origin, gitlink,
-dependency lock, verifier or toolchain. It uses a fresh checkout under
+The Mini runs five named profile tests under build-slot against pinned
+master. Linux runs the portable verifier against the approved request
+revision. Both workers verify origin, gitlink, dependency locks, verifier
+and toolchain. Linux uses a fresh checkout under
 `~/local-code/keypath-worktrees/herd-ID`. No signing or GUI session is needed.
 Keep private evidence in `~/.local/state/little-herd-jobs` and check disk
 space before further trials. No automatic cleanup runs.

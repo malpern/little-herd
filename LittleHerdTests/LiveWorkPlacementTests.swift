@@ -92,6 +92,24 @@ struct LiveWorkPlacementTests {
         #expect(passed.verifiedCount == 7)
     }
 
+    @Test
+    func keyPathSourceBlockerStaysOnOriginAndExplainsWhyItCannotRun() throws {
+        let values: [String: Any] = [
+            "id": "blocked-check", "source": "air", "host": "linux",
+            "provider": "codex", "project": "keypath", "choice": "check",
+            "at": 10, "job": "request", "lane": "portable", "state": "blocked", "executed": false,
+            "checkTitle": "Kanata simulator and script checks", "revision": String(repeating: "a", count: 40),
+            "sourceBlocker": "dependencies-changed", "routingReason": "KeyPath dependencies changed",
+            "remedy": "Review the KeyPath policy."
+        ]
+        let event = try JSONDecoder().decode(LiveWork.Event.self, from: JSONSerialization.data(withJSONObject: values))
+        #expect(event.boardHost == .air)
+        #expect(event.actualDestination == nil)
+        #expect(event.boardCheckStatus == "Blocked")
+        #expect(event.routingReason == "KeyPath dependencies changed")
+        #expect(event.revision?.count == 40)
+    }
+
     @Test(arguments: [
         ("Micah’s MacBook Air", LiveWorkHost.air),
         ("micahs-macbook-air", .air),
