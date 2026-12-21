@@ -92,6 +92,7 @@ struct HerdWorkloadTests {
             ])
         )
         #expect(finding.idleMachine == .linux)
+        #expect(finding.idlePercent == 5)
     }
 
     /// A machine that is offline is not an idle machine.
