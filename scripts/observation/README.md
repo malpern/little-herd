@@ -301,12 +301,13 @@ an unrelated Mac check. Mac reservation limits and the global pause still apply.
 
 ### Request a Mac check from Linux
 
-The first reviewed recipe runs KeyPath’s focused profile tests. From a clean,
-pushed KeyPath development checkout on Linux, either assistant can submit
-the same check type.
+KeyPath’s recipe runs the focused profile tests. Little Herd’s recipe runs the
+ten workload tests and uses the installed signed release as its review baseline.
+Either assistant can ask for `mac-test` from a clean, pushed checkout on Linux.
 
 ```sh
 herd job submit mac-test --project keypath --agent codex
+herd job submit mac-test --project little-herd --agent claude
 herd job status REQUEST_ID
 ```
 
@@ -326,7 +327,8 @@ Submit again from Linux after addressing a source blocker.
 
 The Mini opts into this route with the private configuration file
 `~/.config/little-herd-observe/linux-requests.json`. The contents list reviewed
-branch namespaces per project, for example `{"keypath":["herd/"]}`. A project
+branch namespaces per project, for example
+`{"keypath":["herd/keypath/"],"little-herd":["herd/little-herd/"]}`. A project
 also needs an installed recipe. Deploy matching helpers on the Mini and Linux.
 Without the file, the observer leaves the inbox alone. The Mini checks the
 pinned origin, merged baseline, reviewed scripts and dependencies, macOS

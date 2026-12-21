@@ -231,6 +231,8 @@ struct LiveWorkDetail: View {
                         LabeledContent("Verified suites", value: count.formatted())
                     } else if event.lane == "portable" {
                         LabeledContent("Verified simulations", value: count.formatted())
+                    } else if ["mac", "workload", "suite"].contains(event.lane ?? "") {
+                        LabeledContent("Verified tests", value: count.formatted())
                     }
                 }
                 if event.target != nil {

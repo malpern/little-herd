@@ -803,7 +803,9 @@ private struct ProjectChecks: View {
                     Section("Linux request") {
                         LabeledContent("Branch", value: branch)
                         LabeledContent("Commit", value: String(row.sha.prefix(9)))
-                        if row.project == "keypath", let commit = URL(string: "https://github.com/malpern-labs/KeyPath/commit/" + row.sha) {
+                        if let commit = URL(string: (row.project == "little-herd"
+                            ? "https://github.com/malpern/little-herd/commit/"
+                            : "https://github.com/malpern-labs/KeyPath/commit/") + row.sha) {
                             Link("Open Commit", destination: commit)
                         }
                         if row.state == "planned" { Text("Approval applies to this commit.").foregroundStyle(.secondary) }

@@ -1,5 +1,17 @@
 # Little Herd — handoff
 
+**Dec 21 · Little Herd is the second Linux-to-Mini recipe.** In a clean
+Little Herd checkout on Linux, submit a pushed branch with
+`herd job submit mac-test --project little-herd --agent codex` (or `claude`).
+The Mini must enable a dedicated Little Herd branch namespace in its
+Linux request policy. Live and `herd job list` surface the exact commit for
+approval. The worker uses the installed signed release as the reviewed
+baseline and runs the existing ten workload tests on the Mini. It checks
+Git ancestry, package lock, Xcode and SDK, and reports the verified count
+back to Linux. Use a branch based on the installed release. Changes outside
+ordinary Swift files and documentation need a project review. Standard Mac
+requests for Little Herd still use the usual Air or Mini placement.
+
 **Dec 21 · Linux requests a Mac check.** Candidate on
 `feature/linux-mac-check-requests`, stacked on PR #44. The isolated workflow
 submitted KeyPath d89dfad from Linux as request
