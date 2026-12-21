@@ -174,7 +174,9 @@ struct WorkPlacementView: View {
                     #if HERD_WORK
                         LiveWorkPane(revision: revision) { selection = ".jobs" }
                     #else
-                        LiveWorkPane(revision: revision, monitor: monitor) {
+                        LiveWorkPane(revision: revision, monitor: monitor, machineActivity: {
+                            selection = ".history"
+                        }) {
                             selection = ".jobs"
                         }
                     #endif
@@ -1522,7 +1524,7 @@ private struct LiveWorkPane: View {
     let revision: Int
     #if !HERD_WORK
         let monitor: MonitorModel?
-        @State private var inspectedCheck: LiveWork.Event?
+        let machineActivity: () -> Void
         @State private var filter = "machines"
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #else
@@ -1571,19 +1573,6 @@ private struct LiveWorkPane: View {
                 Button("View Checks", action: checks)
             }.padding(12)
         }
-        #if !HERD_WORK
-        .sheet(item: $inspectedCheck) { event in
-            let current = feed?.events.first { $0.id == event.id } ?? event
-            VStack(alignment: .leading, spacing: 14) {
-                Text(current.title).font(.title2.bold())
-                LiveWorkRow(event: current)
-                HStack {
-                    Spacer()
-                    Button("Done") { inspectedCheck = nil }.keyboardShortcut(.defaultAction)
-                }
-            }.padding(20).frame(width: 400)
-        }
-        #endif
         .task(id: "\(revision)-\(phase == .background)") {
             guard phase != .background else { return }
             while !Task.isCancelled {
@@ -1602,9 +1591,9 @@ private struct LiveWorkPane: View {
     private var activity: some View {
         #if !HERD_WORK
         if filter == "machines" {
-            LiveWorkFleet(machines: monitor?.machines ?? [], events: feed?.events ?? [], sampledAt: feed?.at) {
-                inspectedCheck = $0
-            }
+            LiveWorkFleet(machines: monitor?.machines ?? [], events: feed?.events ?? [],
+                          sampledAt: feed?.at, unavailableSources: feed?.missing ?? [],
+                          feedPaused: failed, openMachineActivity: machineActivity, openChecks: checks)
             .onAppear { monitor?.activate(.workPlacement) }
             .onDisappear { monitor?.deactivate(.workPlacement) }
         } else {
@@ -1772,7 +1761,7 @@ private struct LiveWorkRow: View {
     }
 }
 
-private struct BuildResults: View {
+struct BuildResults: View {
     let builds: [LiveWork.Build]
 
     var body: some View {

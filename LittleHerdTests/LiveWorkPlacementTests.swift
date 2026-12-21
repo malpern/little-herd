@@ -39,6 +39,28 @@ struct LiveWorkPlacementTests {
         #expect(local.boardHost == .air)
     }
 
+    @Test
+    func aPassedRetryKeepsItsEarlierFailureVisible() throws {
+        let event = try event(state: nil, executed: nil, job: nil, builds: ["failed", "passed"])
+        #expect(event.hasBoardFailure)
+        #expect(event.boardCheckStatus == "1 failed · 1 passed")
+        #expect(event.executionEvidence == "Build-slot receipt")
+    }
+
+    @Test
+    func timingAndAnAgentReportStayDistinctFromAConfirmedStart() throws {
+        let matched = try event(state: nil, executed: nil, job: nil, observation: "corroborated",
+                                builds: ["passed"])
+        let reported = try event(state: nil, executed: nil, job: nil)
+        let started = try event(state: "running", executed: true)
+
+        #expect(matched.actualDestination == nil)
+        #expect(matched.executionEvidence == "Build receipt matched by timing")
+        #expect(reported.executionEvidence == "Agent reported following · Start unconfirmed")
+        #expect(started.actualDestination == "Mini")
+        #expect(started.executionEvidence == "Herd worker confirmed the start")
+    }
+
     @Test(arguments: [
         ("Micah’s MacBook Air", LiveWorkHost.air),
         ("micahs-macbook-air", .air),
@@ -55,7 +77,9 @@ struct LiveWorkPlacementTests {
         state: String?,
         executed: Bool?,
         host: String = "mini",
-        job: String? = "worker-job"
+        job: String? = "worker-job",
+        observation: String? = nil,
+        builds: [String] = []
     ) throws -> LiveWork.Event {
         var values: [String: Any] = [
             "id": id, "source": "air", "target": "mini", "host": host,
@@ -65,6 +89,12 @@ struct LiveWorkPlacementTests {
         values["state"] = state
         values["executed"] = executed
         values["job"] = job
+        values["observation"] = observation
+        if !builds.isEmpty {
+            values["builds"] = builds.enumerated().map { index, outcome in
+                ["id": "receipt-\(index)", "host": host, "operation": "swift-test", "outcome": outcome, "at": 124.0 + Double(index)] as [String: Any]
+            }
+        }
         return try JSONDecoder().decode(LiveWork.Event.self, from: JSONSerialization.data(withJSONObject: values))
     }
 }
