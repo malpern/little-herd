@@ -27,6 +27,8 @@ CONF = HOME / ".config/little-herd-observe"
 HERE = Path(__file__).resolve()
 ORIGIN = "https://github.com/malpern-labs/KeyPath.git"
 KANATA = "https://github.com/malpern/kanata.git"
+KEYPATH_MAIN = "refs/remotes/origin/master"
+PORTABLE_REVISION_POLICY = 1
 FILTER = "KarabinerProfileSelectionTests"
 ACTIVE = {"reserved", "starting", "running", "unknown"}
 FINAL = {"passed", "failed", "refused", "cancelled"}
@@ -85,9 +87,9 @@ def output(*args, cwd=None, timeout=10):
     ).strip()
 
 
-def git(root, *args):
+def git(root, *args, timeout=180):
     return output(
-        "git", "-c", "core.hooksPath=/dev/null", "-C", root, *args, timeout=180
+        "git", "-c", "core.hooksPath=/dev/null", "-C", root, *args, timeout=timeout
     )
 
 
@@ -105,6 +107,124 @@ def policy():
     ):
         require(re.fullmatch("[0-9a-f]{40}", p[key]), "invalid trust pin")
     return p
+
+
+class PortableSourceBlock(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def keypath_main(work, read=git, timeout=180):
+    # Fetch the official branch, without a checkout or a client-controlled ref.
+    # Commit ancestry remains available even if main moves while a job is reviewed.
+    read(work, "init", "-q")
+    read(work, "remote", "add", "origin", ORIGIN)
+    read(
+        work, "fetch", "--filter=tree:0", "--no-tags", "--no-recurse-submodules",
+        "origin", "refs/heads/master:" + KEYPATH_MAIN, timeout=timeout,
+    )
+    return read(work, "rev-parse", KEYPATH_MAIN)
+
+
+def portable_revision(pin, revision, implemented):
+    require(re.fullmatch("[a-f0-9]{40}", revision), "invalid KeyPath revision")
+    require(type(implemented) is int and implemented > 0, "invalid KeyPath commit time")
+    return dict(pin, sha=revision, implemented=implemented, baseline=pin["sha"],
+                baselinePolicy=identity(pin), revisionPolicy=PORTABLE_REVISION_POLICY)
+
+
+def portable_change_blocker(work, baseline, revision, read=git, timeout=180):
+    raw = read(
+        work, "diff-tree", "--no-commit-id", "-r", "--raw", "-z",
+        "--no-renames", "--no-ext-diff", baseline, revision, "--", timeout=timeout,
+    )
+    if not raw:
+        return None
+    entries = raw.removesuffix("\0").split("\0")
+    require(raw.endswith("\0") and len(entries) % 2 == 0, "invalid KeyPath tree comparison")
+    for header, name in zip(entries[::2], entries[1::2]):
+        match = re.fullmatch(r":(\d{6}) (\d{6}) [a-f0-9]+ [a-f0-9]+ [AMD]", header)
+        if match and set(match.groups()) <= {"000000", "100644"}:
+            # The reviewed verifier may parse Swift or localized strings as data.
+            # Source outside these ordinary Mac-only files needs operator review.
+            if name.endswith(".swift") and name.startswith((
+                "Sources/KeyPathAppKit/", "Sources/KeyPathCore/", "Tests/KeyPathTests/",
+            )):
+                continue
+            if name.endswith(".xcstrings") and name.startswith("Sources/KeyPathAppKit/Resources/"):
+                continue
+            if name.endswith(".md") and (name in {"PRIVACY.md", "CHANGELOG.md", "README.md"}
+                                        or name.startswith(("docs/", "guides/", "release-notes/"))):
+                continue
+        if name.rsplit("/", 1)[-1] in {"rust-toolchain", "rust-toolchain.toml", "mise.toml"}:
+            return PortableSourceBlock("toolchain-changed", "KeyPath toolchain requirements changed")
+        if name.startswith(("External/", "Rust/")) or name in {".gitmodules", "Package.resolved"}:
+            return PortableSourceBlock("dependencies-changed", "KeyPath dependencies changed")
+        if name.startswith("Scripts/"):
+            return PortableSourceBlock("checks-changed", "KeyPath check scripts changed")
+        return PortableSourceBlock("inputs-changed", "KeyPath inputs need review")
+    return None
+
+
+def review_portable_source(work, reviewed, revision, main, read=git, timeout=180):
+    try:
+        for commit in (reviewed, revision):
+            read(work, "merge-base", "--is-ancestor", commit, main, timeout=timeout)
+    except sp.CalledProcessError as exc:
+        if exc.returncode == 1:
+            raise PortableSourceBlock(
+                "unreviewed-history", "KeyPath revision is outside reviewed main"
+            ) from None
+        raise
+    blocker = portable_change_blocker(work, reviewed, revision, read, timeout)
+    if blocker:
+        raise blocker
+
+
+def plan_portable_source():
+    try:
+        pin = policy()
+    except (OSError, ValueError, TypeError, KeyError):
+        return None, None, PortableSourceBlock("review-missing", "KeyPath portable review is missing")
+    revision = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="herd-keypath-revision-") as temp:
+            work = Path(temp)
+            revision = keypath_main(work, timeout=7)
+            implemented = int(git(work, "show", "-s", "--format=%ct", revision))
+            planned = portable_revision(pin, revision, implemented)
+            review_portable_source(work, pin["sha"], revision, revision, timeout=6)
+    except PortableSourceBlock as exc:
+        return None, revision, exc
+    except (OSError, ValueError, sp.SubprocessError):
+        return None, revision, PortableSourceBlock("source-unavailable", "Couldn’t verify KeyPath main")
+    return planned, revision, portable_worker_blocker(planned)
+
+
+def portable_worker_blocker(pin):
+    request = dict(id="0" * 32, lane="portable", host="linux")
+    try:
+        reply = rpc("linux-watchdog", "worker", dict(action="readiness", row=request), timeout=5)
+    except (OSError, ValueError, sp.SubprocessError):
+        return PortableSourceBlock("worker-unavailable", "Couldn’t check the Linux worker")
+    if not isinstance(reply, dict):
+        return PortableSourceBlock("worker-unavailable", "Couldn’t check the Linux worker")
+    if reply.get("revisionPolicy") != PORTABLE_REVISION_POLICY:
+        return PortableSourceBlock("worker-outdated", "Linux worker needs an update")
+    if reply.get("baselinePolicy") != pin["baselinePolicy"]:
+        return PortableSourceBlock("worker-review-mismatch", "The Macs and Linux need matching KeyPath reviews")
+    return None
+
+
+def source_remedy(code):
+    if code == "worker-outdated":
+        return "Update the Linux worker, then review again."
+    if code in {"worker-unavailable", "source-unavailable"}:
+        return "Check the connection, then review again."
+    if code == "review-changed":
+        return "Review again to approve a revision under the current policy."
+    return "Have an operator review the new inputs and update the KeyPath policy on the Mini and Linux."
 
 
 # Reviewed independently of the checkout. These jobs never accept build flags from a client.
@@ -226,6 +346,15 @@ def manifest(lane):
         if lane in HERD
         else policy()
     )
+
+
+def request_manifest(row):
+    pin = manifest(row["lane"])
+    if "revisionPolicy" in row:
+        require(row["lane"] == "portable" and row["revisionPolicy"] == PORTABLE_REVISION_POLICY,
+                "unknown revision approval policy")
+        return portable_revision(pin, row["sha"], row["implemented"])
+    return pin
 
 
 def cache_dir():
@@ -544,20 +673,21 @@ def source(work, p, read=git):
 
 def stage(work, p):
     work.mkdir(mode=0o700, parents=True, exist_ok=False)
-    git(work, "init", "-q")
-    git(work, "remote", "add", "origin", ORIGIN)
-    git(
-        work,
-        "fetch",
-        "--depth=1",
-        "--no-tags",
-        "--no-recurse-submodules",
-        "origin",
-        "refs/heads/master",
-    )
-    require(
-        git(work, "rev-parse", "FETCH_HEAD") == p["sha"], "master moved since approval"
-    )
+    if "revisionPolicy" in p:
+        main = keypath_main(work)
+        review_portable_source(work, p["baseline"], p["sha"], main)
+        require(int(git(work, "show", "-s", "--format=%ct", p["sha"])) == p["implemented"],
+                "approved KeyPath commit time changed")
+    else:
+        git(work, "init", "-q")
+        git(work, "remote", "add", "origin", ORIGIN)
+        git(
+            work, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules",
+            "origin", "refs/heads/master",
+        )
+        require(
+            git(work, "rev-parse", "FETCH_HEAD") == p["sha"], "master moved since approval"
+        )
     git(work, "checkout", "--detach", p["sha"])
     require(
         git(work, "hash-object", ".gitmodules") == p["modules"]
@@ -788,7 +918,7 @@ def execute(rid):
     work = workdir(rid, lane)
     log = ROOT / (rid + ".log")
     try:
-        p = manifest(lane)
+        p = request_manifest(row)
         require(row["policy"] == identity(p), "policy changed")
         host = row.get("host") or TARGET[lane]
         capacity(host, lane=lane)
@@ -808,7 +938,7 @@ def execute(rid):
             phase="executing" if direct else "slot",
             prepared=now,
             environment=envID,
-            cache=identity([envID, p, lane]),
+            cache=identity([envID, row["policy"] if "revisionPolicy" in row else p, lane]),
             **({"executionStart": now} if direct else {}),
         )
         command = (
@@ -878,6 +1008,13 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
     lane = request["lane"]
     require(lane in RECIPES and role in RECIPES[lane].hosts
             and request.get("host") == role, "wrong worker")
+    if action == "readiness":
+        require(lane == "portable", "wrong readiness check")
+        try:
+            baseline_policy = identity(policy())
+        except (OSError, ValueError, TypeError, KeyError):
+            baseline_policy = None
+        return dict(revisionPolicy=PORTABLE_REVISION_POLICY, baselinePolicy=baseline_policy)
     with transaction(root, "worker") as records:
         if rid in records:
             row = records[rid]
@@ -904,7 +1041,10 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
                 finished=time.time(),
             )
         elif action == "start":
-            require(request["policy"] == identity(manifest(lane)), "policy changed")
+            require(request["policy"] == identity(request_manifest(request)), "policy changed")
+            if "revisionPolicy" in request:
+                require(request.get("approvedBy") in {"mini", "air"} and request["state"] == "starting",
+                        "KeyPath revision has not been approved")
             require(0 <= request["expires"] - time.time() <= LEASE + 5, "lease expired")
             require(
                 not any(r["state"] in ACTIVE for r in records.values()), "worker busy"
@@ -920,6 +1060,11 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
                 heartbeat=time.time(),
                 phase="starting",
             )
+            if "revisionPolicy" in request:
+                records[rid].update(
+                    sha=request["sha"], implemented=request["implemented"],
+                    revisionPolicy=request["revisionPolicy"],
+                )
             sp.Popen(
                 [HERE, "execute", rid],
                 env=ENV,
@@ -935,7 +1080,7 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
         return {k: v for k, v in records[rid].items() if k != "boot"}
 
 
-def rpc(host, endpoint, data):
+def rpc(host, endpoint, data, timeout=25):
     require(
         host in ("linux-watchdog", "malpern@mini", "air")
         and endpoint in ("worker", "client"),
@@ -958,7 +1103,7 @@ def rpc(host, endpoint, data):
         capture_output=True,
         text=True,
         check=True,
-        timeout=25,
+        timeout=timeout,
     )
     return json.loads(result.stdout)
 
@@ -1074,7 +1219,8 @@ def sync(root, rid, operation, call=contact, pinned=policy):
             require(
                 receipt.get("generation") == request["generation"]
                 and receipt.get("policy") == request["policy"]
-                and receipt.get("lane") == request["lane"],
+                and receipt.get("lane") == request["lane"]
+                and ("revisionPolicy" not in request or receipt.get("sha") == request["sha"]),
                 "unmatched worker identity",
             )
         if receipt["state"] == "passed":
@@ -1108,8 +1254,8 @@ def sync(root, rid, operation, call=contact, pinned=policy):
                     [
                         receipt["environment"],
                         (
-                            manifest(request["lane"])
-                            if request["lane"] in HERD
+                            request["policy"] if "revisionPolicy" in request
+                            else manifest(request["lane"]) if request["lane"] in HERD
                             else pinned()
                         ),
                         request["lane"],
@@ -1554,7 +1700,7 @@ def queue_turn(rows, row, now):
     return True
 
 
-def plan_check(lane, pin, rows, owner, agent, local, group):
+def plan_check(lane, pin, rows, owner, agent, local, group, revision=None, blocker=None):
     recipe = RECIPES[lane]
     now = time.time()
     row = dict(
@@ -1562,12 +1708,20 @@ def plan_check(lane, pin, rows, owner, agent, local, group):
         checkType=recipe.kind, checkTitle=recipe.title,
         owner=owner, agent=agent, requested=now, local=local,
         runtime=SIM[lane][0] if lane in SIM else None, job=recipe.title,
-        sha=pin["sha"], policy=identity(pin), implemented=pin.get("implemented"),
+        sha=pin["sha"] if pin else revision or "",
+        policy=identity(pin) if pin else None, implemented=pin.get("implemented") if pin else None,
     )
+    if pin and "revisionPolicy" in pin:
+        row["revisionPolicy"] = pin["revisionPolicy"]
     if group:
         row["batch"] = group
-    if "kanata" in pin:
+    if pin and "kanata" in pin:
         row["kanata"] = pin["kanata"]
+    if blocker:
+        row.update(host=recipe.hosts[0], state="blocked", reason=str(blocker),
+                   sourceBlocker=blocker.code, remedy=source_remedy(blocker.code),
+                   readiness="blocked", route=recipe.route)
+        return row
     if len(recipe.hosts) > 1:
         row.update(placement(lane, owner, local, pin, list(rows.values())))
         return row
@@ -1636,13 +1790,16 @@ def coordinator(
         require(len(set(lanes)) == len(lanes), "request each check only once")
         require(not local or all(owner in RECIPES[lane].hosts for lane in lanes),
                 "a requested check is unavailable locally")
-        pins = [manifest(lane) for lane in lanes]
+        sources = [
+            plan_portable_source() if lane == "portable" else (manifest(lane), None, None)
+            for lane in lanes
+        ]
         group = uuid.uuid4().hex if batch else None
         with transaction(ROOT, "queue") as rows:
             expire(rows, time.time())
             plans = [
-                plan_check(lane, pin, rows, owner, agent, local, group)
-                for lane, pin in zip(lanes, pins)
+                plan_check(lane, pin, rows, owner, agent, local, group, revision, blocker)
+                for lane, (pin, revision, blocker) in zip(lanes, sources)
             ]
             rows.update((plan["id"], plan) for plan in plans)
         return dict(batch=group, checks=plans) if batch else plans[0]
@@ -1709,8 +1866,21 @@ def coordinator(
             )
             return row
         require(action in ("reserve", "launch", "approve"), "invalid action")
-        require(row["policy"] == identity(manifest(row["lane"])), "policy changed")
+        if row["state"] == "blocked" and row.get("sourceBlocker"):
+            return row
         require(row["state"] in ("planned", "queued", "reserved"), "already launched")
+        if "revisionPolicy" in row:
+            try:
+                current = identity(request_manifest(row))
+            except (OSError, ValueError, TypeError, KeyError):
+                current = None
+            if row["policy"] != current:
+                row.update(state="refused", finished=time.time(), reason="KeyPath review changed",
+                           sourceBlocker="review-changed", remedy=source_remedy("review-changed"))
+                grade(row)
+                return row
+        else:
+            require(row["policy"] == identity(request_manifest(row)), "policy changed")
         lane = row["lane"]
         if len(RECIPES[lane].hosts) > 1:
             d = placement(

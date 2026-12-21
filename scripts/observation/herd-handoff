@@ -1534,7 +1534,10 @@ def check_status(job):
             checkTitle=job["checkTitle"],
             phase=job.get("phase"),
             route=job.get("route"),
-            routingReason=job.get("reason") if job["state"] == "blocked" else None,
+            routingReason=job.get("reason") if job["state"] == "blocked" or job.get("sourceBlocker") else None,
+            sourceBlocker=job.get("sourceBlocker"),
+            remedy=job.get("remedy") if job.get("sourceBlocker") else None,
+            revision=job.get("sha") if job.get("revisionPolicy") or job.get("sourceBlocker") else None,
             verifiedCount=job.get("count") if job["state"] == "passed" else None,
         )
     return status

@@ -477,7 +477,7 @@ private struct VerificationRequest: Decodable, Identifiable {
     var outcome: String {
         switch state {
         case "planned": "Ready"
-        case "blocked": "Waiting"
+        case "blocked": sourceBlocker == nil ? "Waiting" : "Blocked"
         case "unknown": "Checking connection"
         case "shared": "Shared · " + (sharedState?.capitalized ?? "Following")
         case "running": phase == "staging" ? "Preparing" : phase == "slot" ? "Waiting to build" : phase == "verifying" ? "Verifying" : "Running"
@@ -498,7 +498,8 @@ private struct VerificationRequest: Decodable, Identifiable {
     let requested: Double
     let expires, heartbeat, queue, setup, execution, total, sample: Double?
     let estimatedSetup, review, transfer, verification, sent, finished: Double?
-    let remedy, agent, route, approvedBy: String?
+    let remedy, agent, route, approvedBy, sourceBlocker: String?
+    let revisionPolicy: Int?
     let evidence, admission: AdmissionSnapshot?
     let reserved, started, prepared, executionStart, executionEnd, interruptedAt, reconciledAt: Double?
     let phase, resultHash, resourceGrade, issueGrade, environment: String?
@@ -536,7 +537,7 @@ private struct ProjectChecks: View {
     private var recent: [VerificationRequest] {
         jobs.filter { row in
             showHistory || !["cancelled", "blocked", "shared"].contains(row.state)
-                || (row.batch != nil && row.batch == item?.batch)
+                || row.sourceBlocker != nil || (row.batch != nil && row.batch == item?.batch)
         }
     }
     @State private var refresh = 0
@@ -798,6 +799,17 @@ private struct ProjectChecks: View {
                         Label("\(followers(row) + 1) requests share this run.", systemImage: "person.2")
                     }
                 }
+                if let blocker = row.sourceBlocker {
+                    Section("Before this check can run") {
+                        Label(row.reason, systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.orange)
+                        if let remedy = row.remedy { Text(remedy).foregroundStyle(.secondary) }
+                        if !row.sha.isEmpty {
+                            LabeledContent("Revision", value: String(row.sha.prefix(9)))
+                        }
+                    }
+                    .accessibilityIdentifier("KeyPathSourceBlocker-" + blocker)
+                }
                 if let seconds = row.estimate, let start = row.sent, let end = row.finished {
                     LabeledContent("Duration", value: String(format: "%.1f s  ·  Estimated %.1f s", end - start, seconds))
                 }
@@ -816,7 +828,11 @@ private struct ProjectChecks: View {
                         if let end = row.expectedFinish, row.active, end > Date.now.timeIntervalSince1970 {
                             LabeledContent("Expected finish") { Text(Date(timeIntervalSince1970: end), style: .time) }
                         }
-                        LabeledContent("Revision", value: String(row.sha.prefix(9)))
+                        LabeledContent(row.revisionPolicy == nil ? "Revision" : "KeyPath revision",
+                                       value: String(row.sha.prefix(9)))
+                        if row.revisionPolicy != nil && row.state == "planned" {
+                            Text("Approval applies to this commit.").foregroundStyle(.secondary)
+                        }
                         if let rt = row.runtime { LabeledContent("Simulator", value: rt) }
                         if row.state == "queued" { Text(row.reason) }
                     }
@@ -891,7 +907,10 @@ private struct ProjectChecks: View {
                         send("plan", row.lane == "workload" ? "mac" : ["ios", "tvos"].contains(row.lane) ? "simulator" : row.lane)
                     }.disabled(unavailable || paused.contains(row.lane))
                 } else if ["planned", "queued"].contains(row.state) {
-                    Button(jobs.contains(where: { $0.active && $0.id != row.id }) ? "Join Queue" : "Run on \(row.destination)") { send("approve", row.id) }
+                    Button(row.revisionPolicy != nil ? "Approve for Linux" :
+                           jobs.contains(where: { $0.active && $0.id != row.id }) ? "Join Queue" : "Run on \(row.destination)") {
+                        send("approve", row.id)
+                    }
                         .disabled(unavailable || paused.contains(row.lane)).buttonStyle(.borderedProminent)
                 } else if row.state == "reserved" {
                     Button("Run on \(row.destination)") { send("launch", row.id) }.disabled(unavailable || paused.contains(row.lane)).buttonStyle(.borderedProminent)
@@ -1498,6 +1517,7 @@ nonisolated struct LiveWork: Decodable, Sendable {
         let matched, executed, consistent: Bool?
         let observation, observedHost, operation: String?
         let checkTitle, phase, route, routingReason: String?
+        let sourceBlocker, remedy, revision: String?
         let verifiedCount: Int?
         let builds: [Build]?
         let count: Int?

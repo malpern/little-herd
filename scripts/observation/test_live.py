@@ -50,6 +50,16 @@ def check(provider):
         assert (result["checkType"], result["verifiedCount"]) == ("portable", 7)
         assert result["checkTitle"] == "Observation CLI tests"
         assert "PRIVATE" not in json.dumps(result)
+        blocked = dict(job, project="keypath", lane="portable",
+                       checkType="portable", checkTitle="Kanata simulator and script checks",
+                       host="linux", sha="b" * 40, state="blocked",
+                       reason="KeyPath dependencies changed", sourceBlocker="dependencies-changed",
+                       remedy="Review the KeyPath policy.")
+        item = h["timeline"]([], [blocked], 105)[0]
+        assert not item["executed"]
+        assert item["state"] == "blocked" and item["revision"] == blocked["sha"]
+        assert item["sourceBlocker"] == "dependencies-changed"
+        assert item["routingReason"] == blocked["reason"] and item["remedy"] == blocked["remedy"]
         for edit in [
             dict(owner="mini"),
             dict(agent="manual"),
