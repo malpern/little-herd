@@ -64,7 +64,7 @@ private struct WorkReport: Decodable {
 }
 
 /// Read the local mirror or contact the coordinator for explicit job commands. Drain stdout before waiting so a large snapshot cannot fill the pipe.
-private enum WorkReader {
+enum WorkReader {
     nonisolated static func read(_ arguments: [String], input: String? = nil) throws -> Data {
         let process = Process()
         process.executableURL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin/herd")
@@ -121,7 +121,7 @@ struct WorkPlacementView: View {
                           "full": "Full build", "focused": "Focused check", "simulator": "Simulator", "portable": "Portable check"]
     private var history: Bool { selection == ".history" }
     private var query: [String] {
-        if selection == ".live" || selection == ".updates" { return [] }
+        if [".live", ".updates", ".lab"].contains(selection ?? "") { return [] }
         if selection == ".impact" || selection == ".moves" || selection == ".jobs" { return ["dashboard", "--fleet"] }
         if history { return ["report"] }
         var args = ["dashboard"]
@@ -151,6 +151,9 @@ struct WorkPlacementView: View {
             List(selection: $selection) {
                 Section {
                     Label("Live", systemImage: "waveform.path.ecg").tag(".live")
+                    #if !HERD_WORK
+                        Label("VM Lab", systemImage: "macwindow.on.rectangle").tag(".lab")
+                    #endif
                     Label("Updates", systemImage: "arrow.down.circle").tag(".updates")
                     Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
                     Label("Handoffs", systemImage: "arrow.right.arrow.left").badge(incoming == nil ? 0 : 1).tag(".moves")
@@ -179,6 +182,14 @@ struct WorkPlacementView: View {
                         }) {
                             selection = ".jobs"
                         }
+                    #endif
+                } else if selection == ".lab" {
+                    #if !HERD_WORK
+                        LabBoard(revision: revision, monitor: monitor)
+                            .onAppear { monitor?.activate(.workPlacement) }
+                            .onDisappear { monitor?.deactivate(.workPlacement) }
+                    #else
+                        EmptyView()
                     #endif
                 } else if selection == ".impact" {
                     EffectivenessPane(revision: revision)

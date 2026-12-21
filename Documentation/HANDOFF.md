@@ -1,5 +1,15 @@
 # Little Herd — handoff
 
+**Dec 21 · VM Lab board.** Work Placement → VM Lab and `herd lab --json` read
+VM Lab’s versioned snapshot through the Mini console account. The view shows
+real Parallels and Tart capacity, leases, visible admission waiters and the
+clone volume and console checks. A request with a stable ID moves from waiting
+through admission into its slot as the controller records the change. Reduce
+Motion disables the move. Click a guest to inspect ownership and expiry.
+Older leases can lack a requester label. The lab returns capacity-busy rather
+than retaining calls in a durable job queue. Run the richer VM Lab doctor when
+investigating health.
+
 **Dec 21 · Live emphasizes current machine load.** The Machines cards show
 sampled CPU on the dashboard’s vertical meter and call out memory pressure.
 Active agent rows describe the current task
