@@ -29,6 +29,9 @@ ORIGIN = "https://github.com/malpern-labs/KeyPath.git"
 KANATA = "https://github.com/malpern/kanata.git"
 KEYPATH_MAIN = "refs/remotes/origin/master"
 PORTABLE_REVISION_POLICY = 1
+BRANCH_REF = "refs/remotes/origin/herd-request"
+INBOX_LIMIT = 24
+INBOX_FINAL = {"passed", "failed", "refused", "cancelled"}
 FILTER = "KarabinerProfileSelectionTests"
 ACTIVE = {"reserved", "starting", "running", "unknown"}
 FINAL = {"passed", "failed", "refused", "cancelled"}
@@ -115,14 +118,17 @@ class PortableSourceBlock(ValueError):
         self.code = code
 
 
-def keypath_main(work, read=git, timeout=180):
+def keypath_main(work, read=git, timeout=180, branch=None):
     # Fetch the official branch, without a checkout or a client-controlled ref.
     # Commit ancestry remains available even if main moves while a job is reviewed.
     read(work, "init", "-q")
     read(work, "remote", "add", "origin", ORIGIN)
+    refs = ["refs/heads/master:" + KEYPATH_MAIN]
+    if branch:
+        refs.append("refs/heads/" + branch + ":" + BRANCH_REF)
     read(
         work, "fetch", "--filter=tree:0", "--no-tags", "--no-recurse-submodules",
-        "origin", "refs/heads/master:" + KEYPATH_MAIN, timeout=timeout,
+        "origin", *refs, timeout=timeout,
     )
     return read(work, "rev-parse", KEYPATH_MAIN)
 
@@ -167,14 +173,19 @@ def portable_change_blocker(work, baseline, revision, read=git, timeout=180):
     return None
 
 
-def review_portable_source(work, reviewed, revision, main, read=git, timeout=180):
+def review_portable_source(work, reviewed, revision, main, read=git, timeout=180, branch=None):
     try:
-        for commit in (reviewed, revision):
-            read(work, "merge-base", "--is-ancestor", commit, main, timeout=timeout)
+        read(work, "merge-base", "--is-ancestor", reviewed, main, timeout=timeout)
+        if branch:
+            read(work, "merge-base", "--is-ancestor", reviewed, revision, timeout=timeout)
+        read(work, "merge-base", "--is-ancestor", revision, BRANCH_REF if branch else main,
+             timeout=timeout)
     except sp.CalledProcessError as exc:
         if exc.returncode == 1:
             raise PortableSourceBlock(
-                "unreviewed-history", "KeyPath revision is outside reviewed main"
+                "unreviewed-history",
+                "KeyPath revision is outside the reviewed branch" if branch
+                else "KeyPath revision is outside reviewed main"
             ) from None
         raise
     blocker = portable_change_blocker(work, reviewed, revision, read, timeout)
@@ -294,10 +305,217 @@ PORTABLE_SUITES = ("herd", "jobs", "handoff", "effectiveness", "live", "observe"
 def catalog(project=None):
     return [
         dict(project=recipe.project, checkType=recipe.kind, title=recipe.title,
-             hosts=recipe.hosts, lane=lane, runtime=SIM[lane][0] if lane in SIM else None)
+             hosts=recipe.hosts, lane=lane, runtime=SIM[lane][0] if lane in SIM else None,
+             linuxSubmission=(recipe.project, recipe.kind) in BRANCH_RECIPES)
         for lane, recipe in RECIPES.items()
         if project is None or recipe.project == project
     ]
+
+
+class BranchRecipe(NamedTuple):
+    origin: str
+    lane: str
+
+
+# A project may opt in only to a check whose source and command are reviewed here.
+BRANCH_RECIPES = {("keypath", "mac-test"): BranchRecipe(ORIGIN, "mac")}
+REQUEST_FIELDS = {"id", "project", "checkType", "branch", "sha", "agent"}
+
+
+def branch_recipe(request):
+    recipe = BRANCH_RECIPES.get((request["project"], request["checkType"]))
+    require(recipe is not None, "this check does not accept Linux branch submissions")
+    return recipe
+
+
+def branch_name(value):
+    return isinstance(value, str) and len(value) <= 120 and all(
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", part)
+        and ".." not in part and not part.endswith((".", ".lock"))
+        for part in value.split("/")
+    )
+
+
+def validate_submission(item):
+    require(isinstance(item, dict) and set(item) == REQUEST_FIELDS, "invalid Linux request fields")
+    require(all(isinstance(value, str) for value in item.values()), "invalid Linux request values")
+    valid_id(item["id"])
+    require(branch_name(item["branch"]), "expected a pushed branch name")
+    require(re.fullmatch("[a-f0-9]{40}", item["sha"]), "invalid submitted revision")
+    require(item["agent"] in ("manual", "codex", "claude"), "unknown requester")
+    branch_recipe(item)
+    return item
+
+
+def branch_policy(project):
+    path = CONF / "linux-requests.json"
+    if not path.exists():
+        return []
+    config = json.loads(path.read_text())
+    require(isinstance(config, dict), "invalid Linux request policy")
+    prefixes = config.get(project, [])
+    require(isinstance(prefixes, list) and all(
+        isinstance(prefix, str) and prefix.endswith("/") and branch_name(prefix[:-1])
+        for prefix in prefixes
+    ), "invalid Linux request policy")
+    return prefixes
+
+
+def branch_manifest(pin, sha, implemented, submission):
+    branch = submission["branch"]
+    prefixes = branch_policy(submission["project"])
+    require(any(branch.startswith(prefix) for prefix in prefixes),
+            "branch is outside the approved Linux request namespaces")
+    return dict(portable_revision(pin, sha, implemented), branch=branch)
+
+
+def plan_branch_source(request):
+    try:
+        pin = policy()
+    except (OSError, ValueError, TypeError, KeyError):
+        return None, PortableSourceBlock("review-missing", "KeyPath review is missing on the Mini")
+    try:
+        with tempfile.TemporaryDirectory(prefix="herd-linux-request-") as temp:
+            work = Path(temp)
+            branch, sha = request["branch"], request["sha"]
+            prefixes = branch_policy(request["project"])
+            if not any(branch.startswith(prefix) for prefix in prefixes):
+                raise PortableSourceBlock("branch-unapproved", "Branch is outside the approved namespaces")
+            main = keypath_main(work, timeout=7, branch=branch)
+            require(git(work, "rev-parse", BRANCH_REF) == sha, "Pushed branch changed. Submit again.")
+            implemented = int(git(work, "show", "-s", "--format=%ct", sha))
+            review_portable_source(work, pin["sha"], sha, main, timeout=6, branch=branch)
+            return branch_manifest(pin, sha, implemented, request), None
+    except PortableSourceBlock as exc:
+        return None, exc
+    except ValueError as exc:
+        return None, PortableSourceBlock("branch-unavailable", str(exc))
+    except (OSError, sp.SubprocessError):
+        return None, PortableSourceBlock("source-unavailable", "Couldn’t verify the pushed branch")
+
+
+def submit_branch(project, check, agent, directory=None):
+    work = directory or Path.cwd()
+    request = dict(id=uuid.uuid4().hex, project=project, checkType=check, agent=agent)
+    recipe = branch_recipe(request)
+    require(git(work, "remote", "get-url", "origin") == recipe.origin, "checkout has the wrong origin")
+    require(not git(work, "status", "--porcelain", "--ignore-submodules=none"),
+            "Commit and push clean inputs before submitting.")
+    request.update(branch=git(work, "branch", "--show-current"), sha=git(work, "rev-parse", "HEAD"))
+    validate_submission(request)
+    ref = "refs/heads/" + request["branch"]
+    remote = git(work, "ls-remote", recipe.origin, ref, timeout=8).split()
+    require(remote == [request["sha"], ref], "Push this exact branch revision before submitting.")
+    with transaction(ROOT, "inbox") as rows:
+        for entry in rows.values():
+            if inbox_pending(entry) and all(entry["request"][k] == request[k]
+                                            for k in REQUEST_FIELDS - {"id"}):
+                return entry["result"]
+        require(sum(inbox_pending(entry) for entry in rows.values()) < INBOX_LIMIT,
+                "Linux inbox is full. Wait for the Mini to review existing requests.")
+        result = dict(request, source="linux", state="submitted", reason="Waiting for the Mini")
+        rows[request["id"]] = dict(request=request, result=result)
+        return result
+
+
+def inbox_pending(entry):
+    return entry["result"]["state"] not in INBOX_FINAL and not entry["result"].get("sourceBlocker")
+
+
+def branch_inbox(message):
+    require(isinstance(message, dict) and message.get("action") in ("pull", "update"),
+            "invalid Linux inbox action")
+    with transaction(ROOT, "inbox") as rows:
+        if message["action"] == "pull":
+            return [entry["request"] for entry in rows.values() if inbox_pending(entry)][:INBOX_LIMIT]
+        updates = message["results"]
+        require(isinstance(updates, list) and len(updates) <= INBOX_LIMIT, "invalid Linux inbox results")
+        accepted = 0
+        for result in updates:
+            if not isinstance(result, dict) or not isinstance(result.get("id"), str):
+                continue
+            entry = rows.get(result["id"])
+            if not entry or not inbox_pending(entry):
+                continue
+            request = entry["request"]
+            if result.get("sha") != request["sha"] or result.get("branch") != request["branch"]:
+                continue
+            keys = ("state", "host", "reason", "sourceBlocker", "remedy", "phase", "count", "finished")
+            if result.get("state") not in (
+                "planned", "blocked", "queued", "reserved", "starting", "running", "unknown",
+                "passed", "failed", "refused", "cancelled", "shared",
+            ):
+                continue
+            entry["result"] = dict(request, source="linux", **{k: result[k] for k in keys if k in result})
+            accepted += 1
+        return dict(accepted=accepted)
+
+
+def review_linux_capacity(row):
+    try:
+        reason, at, evidence = readiness(row["lane"])
+    except (KeyError, OSError, ValueError):
+        reason, at, evidence = "Waiting for a fresh Mini reading", None, {}
+    row.update(state="blocked" if reason else "planned", sample=at, evidence=evidence,
+               reason=reason or "Ready for revision approval",
+               readiness="blocked" if reason else "safely preparable",
+               remedy="Herd will check the Mini again." if reason else "Review the exact revision before approving.")
+
+
+def collect_requests():
+    if not (CONF / "linux-requests.json").exists():
+        return dict(enabled=False, imported=0)
+    # Two collectors may overlap. The queue transaction alone cannot lock the whole
+    # pull/reply exchange without making approvals wait for network and Git I/O.
+    with transaction(ROOT, "request-collection"):
+        incoming = rpc("linux-watchdog", "inbox", dict(action="pull"), timeout=5)
+        require(isinstance(incoming, list) and len(incoming) <= INBOX_LIMIT, "invalid Linux inbox")
+        imported, results = 0, []
+        for item in incoming:
+            try:
+                request = validate_submission(item)
+            except (ValueError, TypeError, KeyError):
+                continue
+            rid = request["id"]
+            with transaction(ROOT, "queue") as rows:
+                existing = rows.get(rid)
+                if existing is not None and existing.get("submission") != request:
+                    continue
+            if existing is None:
+                if imported:
+                    continue  # Bound remote source inspection to one new request per poll.
+                lane = branch_recipe(request).lane
+                pin, blocker = plan_branch_source(request)
+                with transaction(ROOT, "queue") as rows:
+                    row = plan_check(lane, pin, rows, "linux", request["agent"], False, None,
+                                     request["sha"], blocker)
+                    row.update(id=rid, branch=request["branch"], submission=request,
+                               route="Run the reviewed Linux revision on the Mini.")
+                    if not blocker:
+                        review_linux_capacity(row)
+                    else:
+                        row["remedy"] = "Review the policy or push a new revision, then submit again from Linux."
+                    rows[rid] = row
+                imported += 1
+            else:
+                if existing["state"] in ("starting", "running", "unknown"):
+                    sync(ROOT, rid, "status")
+                with transaction(ROOT, "queue") as rows:
+                    expire(rows, time.time())
+                    row = rows[rid]
+                    if row["state"] in ("planned", "blocked") and not row.get("sourceBlocker"):
+                        review_linux_capacity(row)
+                    row = outcome(row, rows)
+            result = {key: row[key] for key in (
+                "id", "sha", "branch", "host", "state", "reason", "sourceBlocker", "remedy",
+                "phase", "count", "finished",
+            ) if key in row}
+            if row.get("sharedState"):
+                result.update(row.get("sharedResult", {}), state=row["sharedState"])
+            results.append(result)
+        if results:
+            rpc("linux-watchdog", "inbox", dict(action="update", results=results), timeout=5)
+        return dict(enabled=True, imported=imported, reported=len(results))
 
 
 def resolve_check(project, check, runtime):
@@ -351,8 +569,14 @@ def manifest(lane):
 def request_manifest(row):
     pin = manifest(row["lane"])
     if "revisionPolicy" in row:
-        require(row["lane"] == "portable" and row["revisionPolicy"] == PORTABLE_REVISION_POLICY,
-                "unknown revision approval policy")
+        require(row["revisionPolicy"] == PORTABLE_REVISION_POLICY, "unknown revision approval policy")
+        if row.get("branch"):
+            request = validate_submission(row["submission"])
+            recipe = branch_recipe(request)
+            require(row["lane"] == recipe.lane and row["sha"] == request["sha"]
+                    and row["branch"] == request["branch"], "branch request changed")
+            return branch_manifest(pin, row["sha"], row["implemented"], request)
+        require(row["lane"] == "portable", "unknown revision approval lane")
         return portable_revision(pin, row["sha"], row["implemented"])
     return pin
 
@@ -674,8 +898,9 @@ def source(work, p, read=git):
 def stage(work, p):
     work.mkdir(mode=0o700, parents=True, exist_ok=False)
     if "revisionPolicy" in p:
-        main = keypath_main(work)
-        review_portable_source(work, p["baseline"], p["sha"], main)
+        branch = p.get("branch")
+        main = keypath_main(work, branch=branch)
+        review_portable_source(work, p["baseline"], p["sha"], main, branch=branch)
         require(int(git(work, "show", "-s", "--format=%ct", p["sha"])) == p["implemented"],
                 "approved KeyPath commit time changed")
     else:
@@ -871,7 +1096,7 @@ def in_slot(rid):
             and row["phase"] == "slot",
             "invalid slot",
         )
-        require(row["policy"] == identity(manifest(row["lane"])), "policy changed")
+        require(row["policy"] == identity(request_manifest(row)), "policy changed")
         row.update(phase="admitting", slotAcquired=time.time())
     lane = row["lane"]
     capacity(row.get("host", "mini"), True, lane)
@@ -885,7 +1110,7 @@ def in_slot(rid):
         worker_record(ROOT, rid, phase="executing", executionStart=time.time())
         os.execve(cmd[0], cmd, ENV)
     toolchain("mac", Path.cwd())
-    source(Path.cwd(), policy())
+    source(Path.cwd(), request_manifest(row))
     worker_record(ROOT, rid, phase="executing", executionStart=time.time())
     env = dict(
         ENV,
@@ -982,7 +1207,7 @@ def execute(rid):
     except Exception as exc:
         result["reason"] = (
             str(exc)
-            if type(exc) is ValueError and len(str(exc)) < 80
+            if isinstance(exc, ValueError) and len(str(exc)) < 80
             else type(exc).__name__
         )
     finally:
@@ -1065,6 +1290,8 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
                     sha=request["sha"], implemented=request["implemented"],
                     revisionPolicy=request["revisionPolicy"],
                 )
+                if request.get("branch"):
+                    records[rid].update(branch=request["branch"], submission=request["submission"])
             sp.Popen(
                 [HERE, "execute", rid],
                 env=ENV,
@@ -1083,7 +1310,7 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
 def rpc(host, endpoint, data, timeout=25):
     require(
         host in ("linux-watchdog", "malpern@mini", "air")
-        and endpoint in ("worker", "client"),
+        and endpoint in ("worker", "client", "inbox"),
         "unknown endpoint",
     )
     result = sp.run(
@@ -1866,7 +2093,7 @@ def coordinator(
             )
             return row
         require(action in ("reserve", "launch", "approve"), "invalid action")
-        if row["state"] == "blocked" and row.get("sourceBlocker"):
+        if row["state"] == "blocked" and (row.get("sourceBlocker") or row.get("branch")):
             return row
         require(row["state"] in ("planned", "queued", "reserved"), "already launched")
         if "revisionPolicy" in row:
@@ -1961,6 +2188,9 @@ def main():
         choices=[
             "plan",
             "plan-set",
+            "submit",
+            "collect-requests",
+            "inbox",
             "types",
             "disable",
             "enable",
@@ -1993,7 +2223,7 @@ def main():
     parser.add_argument("--local", action="store_true")
     args = parser.parse_args()
     action, arg = args.action, args.arg
-    if action not in ("plan", "plan-set") and (
+    if action not in ("plan", "plan-set", "submit") and (
         args.runtime or args.local or args.agent != "manual"
         or (action != "types" and args.project not in (None, "keypath"))
     ):
@@ -2007,7 +2237,21 @@ def main():
     if action in ("execute", "slot"):
         valid_id(arg)
         return (execute if action == "execute" else in_slot)(arg)
-    if action == "worker":
+    if action == "submit":
+        require(role == "linux" and not args.local and not args.runtime,
+                "submit needs a Linux checkout and a reviewed check type")
+        result = submit_branch(args.project, arg, args.agent)
+    elif action == "inbox":
+        require(role == "linux", "wrong inbox machine")
+        result = branch_inbox(json.loads(sys.stdin.read(32768)))
+    elif action == "collect-requests":
+        require(role == "mini", "only the Mini collects requests")
+        result = collect_requests()
+    elif action == "status" and role == "linux":
+        valid_id(arg)
+        with transaction(ROOT, "inbox") as rows:
+            result = rows[arg]["result"]
+    elif action == "worker":
         require(role in ("linux", "air"), "wrong worker")
         data = json.loads(sys.stdin.read(8192))
         result = worker(data["action"], data["row"], role)

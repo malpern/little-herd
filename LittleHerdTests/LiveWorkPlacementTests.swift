@@ -110,6 +110,32 @@ struct LiveWorkPlacementTests {
         #expect(event.revision?.count == 40)
     }
 
+    @Test
+    func anApprovedLinuxBranchCheckMovesOnlyWhenTheMiniStartsIt() throws {
+        let values: [String: Any] = [
+            "id": "linux-request", "source": "linux", "host": "mini", "provider": "claude",
+            "project": "keypath", "choice": "check", "at": 10, "job": "request",
+            "checkTitle": "Profile tests", "lane": "mac",
+            "branch": "pilot/swift", "revision": String(repeating: "a", count: 40)
+        ]
+        func decode(_ state: String, executed: Bool) throws -> LiveWork.Event {
+            var event = values
+            event["state"] = state
+            event["executed"] = executed
+            return try JSONDecoder().decode(LiveWork.Event.self, from: JSONSerialization.data(withJSONObject: event))
+        }
+
+        let planned = try decode("planned", executed: false)
+        let staging = try decode("running", executed: false)
+        let running = try decode("running", executed: true)
+        #expect(planned.branch == "pilot/swift")
+        #expect(planned.boardHost == .linux)
+        #expect(staging.boardHost == .linux)
+        #expect(!staging.startedRemotely(since: planned))
+        #expect(running.startedRemotely(since: staging))
+        #expect(running.boardHost == .mini)
+    }
+
     @Test(arguments: [
         ("Micah’s MacBook Air", LiveWorkHost.air),
         ("micahs-macbook-air", .air),

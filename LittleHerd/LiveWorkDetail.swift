@@ -213,6 +213,7 @@ struct LiveWorkDetail: View {
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("Requested from", value: origin)
+                if let branch = event.branch { LabeledContent("Branch", value: branch) }
                 if let revision = event.revision, !revision.isEmpty {
                     LabeledContent("Revision", value: String(revision.prefix(9)))
                 }

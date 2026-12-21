@@ -60,6 +60,13 @@ def check(provider):
         assert item["state"] == "blocked" and item["revision"] == blocked["sha"]
         assert item["sourceBlocker"] == "dependencies-changed"
         assert item["routingReason"] == blocked["reason"] and item["remedy"] == blocked["remedy"]
+        branch_check = dict(job, owner="linux", host="mini", project="keypath", lane="mac",
+                            checkType="mac-test", checkTitle="Profile tests", branch="pilot/swift",
+                            revisionPolicy=1, sha="c" * 40)
+        item = h["timeline"]([], [branch_check], 105)[0]
+        assert item["source"] == "linux" and item["host"] == "mini"
+        assert item["branch"] == "pilot/swift" and item["revision"] == branch_check["sha"]
+        assert not item["executed"]
         for edit in [
             dict(owner="mini"),
             dict(agent="manual"),

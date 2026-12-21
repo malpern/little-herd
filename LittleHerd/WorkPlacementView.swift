@@ -498,7 +498,7 @@ private struct VerificationRequest: Decodable, Identifiable {
     let requested: Double
     let expires, heartbeat, queue, setup, execution, total, sample: Double?
     let estimatedSetup, review, transfer, verification, sent, finished: Double?
-    let remedy, agent, route, approvedBy, sourceBlocker: String?
+    let remedy, agent, route, approvedBy, sourceBlocker, branch: String?
     let revisionPolicy: Int?
     let evidence, admission: AdmissionSnapshot?
     let reserved, started, prepared, executionStart, executionEnd, interruptedAt, reconciledAt: Double?
@@ -537,7 +537,7 @@ private struct ProjectChecks: View {
     private var recent: [VerificationRequest] {
         jobs.filter { row in
             showHistory || !["cancelled", "blocked", "shared"].contains(row.state)
-                || row.sourceBlocker != nil || (row.batch != nil && row.batch == item?.batch)
+                || row.sourceBlocker != nil || row.branch != nil || (row.batch != nil && row.batch == item?.batch)
         }
     }
     @State private var refresh = 0
@@ -799,10 +799,20 @@ private struct ProjectChecks: View {
                         Label("\(followers(row) + 1) requests share this run.", systemImage: "person.2")
                     }
                 }
+                if let branch = row.branch {
+                    Section("Linux request") {
+                        LabeledContent("Branch", value: branch)
+                        LabeledContent("Commit", value: String(row.sha.prefix(9)))
+                        if row.project == "keypath", let commit = URL(string: "https://github.com/malpern-labs/KeyPath/commit/" + row.sha) {
+                            Link("Open Commit", destination: commit)
+                        }
+                        if row.state == "planned" { Text("Approval applies to this commit.").foregroundStyle(.secondary) }
+                    }
+                }
                 if let blocker = row.sourceBlocker {
                     Section("Before this check can run") {
                         if let remedy = row.remedy { Text(remedy).foregroundStyle(.secondary) }
-                        if !row.sha.isEmpty {
+                        if row.branch == nil && !row.sha.isEmpty {
                             LabeledContent("Revision", value: String(row.sha.prefix(9)))
                         }
                     }
@@ -826,10 +836,12 @@ private struct ProjectChecks: View {
                         if let end = row.expectedFinish, row.active, end > Date.now.timeIntervalSince1970 {
                             LabeledContent("Expected finish") { Text(Date(timeIntervalSince1970: end), style: .time) }
                         }
-                        LabeledContent(row.revisionPolicy == nil ? "Revision" : "KeyPath revision",
-                                       value: String(row.sha.prefix(9)))
-                        if row.revisionPolicy != nil && row.state == "planned" {
-                            Text("Approval applies to this commit.").foregroundStyle(.secondary)
+                        if row.branch == nil {
+                            LabeledContent(row.revisionPolicy == nil ? "Revision" : "KeyPath revision",
+                                           value: String(row.sha.prefix(9)))
+                            if row.revisionPolicy != nil && row.state == "planned" {
+                                Text("Approval applies to this commit.").foregroundStyle(.secondary)
+                            }
                         }
                         if let rt = row.runtime { LabeledContent("Simulator", value: rt) }
                         if row.state == "queued" { Text(row.reason) }
@@ -897,7 +909,7 @@ private struct ProjectChecks: View {
                 Button("Done") { selected = nil; message = "" }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
-                if ["blocked", "refused"].contains(row.state) {
+                if row.branch == nil && ["blocked", "refused"].contains(row.state) {
                     Button("Review Again") {
                         project = row.project ?? "keypath"
                         lane = row.lane
@@ -905,7 +917,7 @@ private struct ProjectChecks: View {
                         send("plan", row.lane == "workload" ? "mac" : ["ios", "tvos"].contains(row.lane) ? "simulator" : row.lane)
                     }.disabled(unavailable || paused.contains(row.lane))
                 } else if ["planned", "queued"].contains(row.state) {
-                    Button(row.revisionPolicy != nil ? "Approve for Linux" :
+                    Button(row.revisionPolicy != nil ? "Approve for \(row.destination)" :
                            jobs.contains(where: { $0.active && $0.id != row.id }) ? "Join Queue" : "Run on \(row.destination)") {
                         send("approve", row.id)
                     }
@@ -994,7 +1006,9 @@ private struct RouteDiagram: View {
             }
             HStack(spacing: 4) {
                 if row.owner != row.host {
-                    node(row.owner == "air" ? "laptopcomputer" : "macmini", row.owner == "air" ? "MacBook Air" : "Mac mini", row.agent == "codex" ? "Codex" : row.agent == "claude" ? "Claude Code" : "Requested", true)
+                    node(row.owner == "air" ? "laptopcomputer" : row.owner == "linux" ? "desktopcomputer" : "macmini",
+                         row.owner == "air" ? "MacBook Air" : row.owner == "linux" ? "Linux" : "Mac mini",
+                         row.agent == "codex" ? "Codex" : row.agent == "claude" ? "Claude Code" : "Requested", true)
                     link(row.reserved != nil)
                 }
                 node(row.lane == "ios" ? "iphone" : row.lane == "tvos" ? "appletv" : row.lane == "warm" ? "shippingbox" : "hammer", row.lane == "ios" || row.lane == "tvos" ? "Build" : row.lane == "warm" ? "Source" : "Tests", row.reserved == nil ? "Review" : "Approved", true)
@@ -1515,7 +1529,7 @@ nonisolated struct LiveWork: Decodable, Sendable {
         let matched, executed, consistent: Bool?
         let observation, observedHost, operation: String?
         let checkTitle, phase, route, routingReason: String?
-        let sourceBlocker, remedy, revision: String?
+        let sourceBlocker, remedy, revision, branch: String?
         let verifiedCount: Int?
         let builds: [Build]?
         let count: Int?
