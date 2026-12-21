@@ -10,7 +10,12 @@ Motion disables the move. Work Placement → VM Lab opens the separate
 details in a sheet.
 Older leases can lack a requester label. The lab returns capacity-busy rather
 than retaining calls in a durable job queue. Run the richer VM Lab doctor when
-investigating health.
+investigating health. VM Lab PR #57 is installed on the Mini console account
+at `96330ba`. Its first production snapshot agreed with preflight and the
+lease inventory: two Parallels lanes, one Tart lane, all open, 100 GiB reserved
+and a live Parallels console. Little Herd PR #49 passed the full macOS suite
+and observation checks on macOS and Ubuntu before merging. The next ordinary
+lab run will verify transitions with real admission and setup events.
 
 **Dec 21 · Live emphasizes current machine load.** The Machines cards show
 sampled CPU on the dashboard’s vertical meter and call out memory pressure.
