@@ -1,0 +1,70 @@
+import Foundation
+import Testing
+
+@testable import LittleHerd
+
+@Suite("Live check placement")
+struct LiveWorkPlacementTests {
+    @Test
+    func aLinkedCheckMovesWhenItsWorkerBeginsExecution() throws {
+        let staged = try event(state: "running", executed: false)
+        let running = try event(state: "running", executed: true)
+
+        #expect(staged.boardHost == .air)
+        #expect(running.boardHost == .mini)
+        #expect(running.startedRemotely(since: staged))
+        #expect(!running.startedRemotely(since: running))
+    }
+
+    @Test
+    func reportsAndHistoricalResultsCannotAnimateAStart() throws {
+        let suggestion = try event(state: nil, executed: nil, job: nil)
+        let result = try event(state: "passed", executed: true)
+        let report = try event(state: "running", executed: true, job: nil)
+
+        #expect(result.boardHost == .mini)
+        #expect(!result.startedRemotely(since: suggestion))
+        #expect(report.boardHost == .air)
+        #expect(!report.startedRemotely(since: suggestion))
+    }
+
+    @Test
+    func aDifferentCheckAndLocalExecutionDoNotAnimateAcrossMachines() throws {
+        let suggestion = try event(state: nil, executed: nil, job: nil)
+        let different = try event(id: "another", state: "running", executed: true)
+        let local = try event(state: "running", executed: true, host: "air")
+
+        #expect(!different.startedRemotely(since: suggestion))
+        #expect(!local.startedRemotely(since: suggestion))
+        #expect(local.boardHost == .air)
+    }
+
+    @Test(arguments: [
+        ("Micah’s MacBook Air", LiveWorkHost.air),
+        ("micahs-macbook-air", .air),
+        ("mini.tailnet.example", .mini),
+        ("macMini", .mini),
+        ("linux.local", .linux),
+    ])
+    func machineNamesMatchThePlacementRoles(name: String, role: LiveWorkHost) {
+        #expect(LiveWorkHost(machineName: name) == role)
+    }
+
+    private func event(
+        id: String = "check",
+        state: String?,
+        executed: Bool?,
+        host: String = "mini",
+        job: String? = "worker-job"
+    ) throws -> LiveWork.Event {
+        var values: [String: Any] = [
+            "id": id, "source": "air", "target": "mini", "host": host,
+            "provider": "codex", "project": "keypath", "choice": "followed",
+            "at": 123.0,
+        ]
+        values["state"] = state
+        values["executed"] = executed
+        values["job"] = job
+        return try JSONDecoder().decode(LiveWork.Event.self, from: JSONSerialization.data(withJSONObject: values))
+    }
+}

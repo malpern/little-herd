@@ -171,7 +171,13 @@ struct WorkPlacementView: View {
                 if selection == ".updates" {
                     PlacementUpdates(revision: revision)
                 } else if selection == ".live" {
-                    LiveWorkPane(revision: revision) { selection = ".jobs" }
+                    #if HERD_WORK
+                        LiveWorkPane(revision: revision) { selection = ".jobs" }
+                    #else
+                        LiveWorkPane(revision: revision, monitor: monitor) {
+                            selection = ".jobs"
+                        }
+                    #endif
                 } else if selection == ".impact" {
                     EffectivenessPane(revision: revision)
                 } else if selection == ".moves" {
@@ -1440,8 +1446,8 @@ private struct BuildTotals: View {
     }
 }
 
-private struct LiveWork: Decodable {
-    struct Build: Decodable, Identifiable {
+nonisolated struct LiveWork: Decodable, Sendable {
+    struct Build: Decodable, Identifiable, Sendable {
         let id, host, operation, outcome: String
         let at: Double
 
@@ -1455,7 +1461,7 @@ private struct LiveWork: Decodable {
     let missing: [String]
     let events: [Event]
 
-    struct Event: Decodable, Identifiable {
+    struct Event: Decodable, Identifiable, Sendable {
         let id, source, provider, project, choice: String
         let at: Double
         let target, job, host, state, lane, nextTarget: String?
@@ -1514,10 +1520,17 @@ private struct LiveWork: Decodable {
 
 private struct LiveWorkPane: View {
     let revision: Int
+    #if !HERD_WORK
+        let monitor: MonitorModel?
+        @State private var inspectedCheck: LiveWork.Event?
+        @State private var filter = "machines"
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #else
+        @State private var filter = "suggestions"
+    #endif
     let checks: () -> Void
     @State private var feed: LiveWork?
     @State private var failed = false
-    @State private var filter = "suggestions"
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -1529,59 +1542,116 @@ private struct LiveWorkPane: View {
                         let missing = feed.missing.map { $0.capitalized }.joined(separator: ", ")
                         HStack(spacing: 5) {
                             Circle().fill(failed || !missing.isEmpty ? Color.orange : .green).frame(width: 7, height: 7)
-                            Text(failed ? "Updates paused" : missing.isEmpty ? "Air and Mini" : "Unavailable · " + missing)
+                            Text(failed ? "Updates paused" : missing.isEmpty ? "Placement feed" : "Unavailable · " + missing)
                             Text(Date(timeIntervalSince1970: feed.at), style: .time)
                         }.font(.callout).foregroundStyle(.secondary)
+                    } else if failed {
+                        Text("Placement feed unavailable").font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 Picker("Show", selection: $filter) {
-                    Text("All").tag("all")
+                    #if !HERD_WORK
+                        Text("Machines").tag("machines")
+                    #endif
+                    Text("All activity").tag("all")
                     Text("Suggestions").tag("suggestions")
                     Text("Checks").tag("checks")
                 }.labelsHidden().pickerStyle(.segmented).fixedSize()
             }.padding()
             Divider()
-            if let feed {
-                let rows = feed.events.filter {
-                    filter == "all" || (filter == "suggestions" ? $0.target != nil : $0.job != nil || $0.builds != nil)
-                }
-                if rows.isEmpty {
-                    ContentUnavailableView(feed.missing.isEmpty && !failed ? "No recent activity" : "No activity available",
-                                           systemImage: "waveform.path.ecg",
-                                           description: Text(filter == "suggestions" ? "Suggestions appear here as you work. Choose All to see build attempts and handoffs." : "Checks appear here as you work."))
-                } else {
-                    List(rows) { event in
-                        LiveWorkRow(event: event)
-                    }.listStyle(.inset)
-                }
-            } else if failed {
-                ContentUnavailableView("Can’t load activity", systemImage: "wifi.slash",
-                                       description: Text("Check the Herd helper on this Mac. Retrying automatically."))
-            } else {
-                Spacer()
-                ProgressView()
-                Spacer()
-            }
+            activity
             Divider()
             HStack {
-                Text("“Likely ran” uses build timing. “Reported followed” comes from the agent.")
-                    .font(.callout).foregroundStyle(.secondary)
+                if filter != "machines" {
+                    Text("“Likely ran” uses build timing. “Reported followed” comes from the agent.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("View Checks", action: checks)
             }.padding(12)
         }
+        #if !HERD_WORK
+        .sheet(item: $inspectedCheck) { event in
+            let current = feed?.events.first { $0.id == event.id } ?? event
+            VStack(alignment: .leading, spacing: 14) {
+                Text(current.title).font(.title2.bold())
+                LiveWorkRow(event: current)
+                HStack {
+                    Spacer()
+                    Button("Done") { inspectedCheck = nil }.keyboardShortcut(.defaultAction)
+                }
+            }.padding(20).frame(width: 400)
+        }
+        #endif
         .task(id: "\(revision)-\(phase == .background)") {
             guard phase != .background else { return }
             while !Task.isCancelled {
                 do {
                     let bytes = try await Task.detached(priority: .utility) { try WorkReader.read(["live"]) }.value
                     guard !Task.isCancelled else { return }
-                    feed = try JSONDecoder().decode(LiveWork.self, from: bytes)
+                    update(try JSONDecoder().decode(LiveWork.self, from: bytes))
                     failed = false
-                } catch { failed = true }
+                } catch { if !Task.isCancelled { failed = true } }
                 try? await Task.sleep(for: .seconds(5))
             }
+        }
+    }
+
+    @ViewBuilder
+    private var activity: some View {
+        #if !HERD_WORK
+        if filter == "machines" {
+            LiveWorkFleet(machines: monitor?.machines ?? [], events: feed?.events ?? [], sampledAt: feed?.at) {
+                inspectedCheck = $0
+            }
+            .onAppear { monitor?.activate(.workPlacement) }
+            .onDisappear { monitor?.deactivate(.workPlacement) }
+        } else {
+            activityList
+        }
+        #else
+        activityList
+        #endif
+    }
+
+    private func update(_ fresh: LiveWork) {
+        #if !HERD_WORK
+        if filter == "machines", !reduceMotion, let feed {
+            let previous = Dictionary(feed.events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            if fresh.events.contains(where: { event in
+                previous[event.id].map { event.startedRemotely(since: $0) } ?? false
+            }) {
+                withAnimation(.smooth(duration: 0.48)) { self.feed = fresh }
+                return
+            }
+        }
+        #endif
+        feed = fresh
+    }
+
+    @ViewBuilder
+    private var activityList: some View {
+        if let feed {
+            let rows = feed.events.filter {
+                filter == "all" || (filter == "suggestions" ? $0.target != nil : $0.job != nil || $0.builds != nil)
+            }
+            if rows.isEmpty {
+                ContentUnavailableView(feed.missing.isEmpty && !failed ? "No recent activity" : "No activity available",
+                                       systemImage: "waveform.path.ecg",
+                                       description: Text(filter == "suggestions" ? "Suggestions appear here as you work. Choose All activity to see build attempts and handoffs." : "Checks appear here as you work."))
+            } else {
+                List(rows) { event in
+                    LiveWorkRow(event: event)
+                }.listStyle(.inset)
+            }
+        } else if failed {
+            ContentUnavailableView("Can’t load activity", systemImage: "wifi.slash",
+                                   description: Text("Check the Herd helper on this Mac. Retrying automatically."))
+        } else {
+            Spacer()
+            ProgressView()
+            Spacer()
         }
     }
 }

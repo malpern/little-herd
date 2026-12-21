@@ -459,7 +459,7 @@ private struct AgentSessionStatusIndicator: View {
     }
 }
 
-private struct AgentProviderIcon: View {
+struct AgentProviderIcon: View {
     let provider: AgentTaskProvider
     let size: Double
 
@@ -498,6 +498,10 @@ enum AgentProviderIcons {
             ],
             fallbackSymbolName: "brain.head.profile"
         )
+    }
+
+    static var keyPath: NSImage {
+        appIcon(bundleIdentifiers: ["com.keypath.KeyPath"], fallbackSymbolName: "keyboard")
     }
 
     static func icon(for provider: AgentTaskProvider) -> NSImage {

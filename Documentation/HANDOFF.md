@@ -1,5 +1,15 @@
 # Little Herd — handoff
 
+**Dec 21 · Machine-first Live.** Machines opens with the Air, Mini and Linux.
+It uses the dashboard's active sessions, with provider icons, project icons,
+session titles and short activity. A linked Herd check moves across machines
+only when the feed advances from a known origin to confirmed worker execution.
+A completed receipt or an agent report can appear in details without replaying
+a remote start. The earlier All activity, Suggestions and Checks lists remain
+available. This is presentation work for the existing trial data. The Dec 26
+review still owns attribution for direct SSH checks and recording the decision
+reason at suggestion time.
+
 **Dec 21 · Settings and Live presentation (0.1.87, build 91).**
 Settings opens in General. Machines contains the saved fleet, Handoffs
 contains move settings, and Advanced contains the watcher, iPhone pairing,
