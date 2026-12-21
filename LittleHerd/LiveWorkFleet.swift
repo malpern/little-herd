@@ -127,7 +127,6 @@ struct LiveWorkFleet: View {
     @State private var previewID: LiveWorkAnchor?
     @State private var previewHeight: CGFloat = 140
     @State private var selection: LiveWorkItem?
-    @State private var showsInspector = false
 
     private var visibleSessions: [MachineAgentSession] {
         machines.flatMap { machine -> [MachineAgentSession] in
@@ -163,6 +162,16 @@ struct LiveWorkFleet: View {
     }
 
     var body: some View {
+        HSplitView {
+            board
+            if let selection {
+                inspector(selection)
+                    .frame(minWidth: 256, idealWidth: 288, maxWidth: 360)
+            }
+        }
+    }
+
+    private var board: some View {
         let sessions = visibleSessions
         let suggestions = suggestions
         let board = GeometryReader { geometry in
@@ -185,7 +194,7 @@ struct LiveWorkFleet: View {
                 .padding(padding)
             }
         }
-        Group {
+        return Group {
             if #available(macOS 26, *) {
                 // The board sits below its own heading, so there is no overlapping toolbar to fade into.
                 board.scrollEdgeEffectHidden(for: .top)
@@ -211,11 +220,7 @@ struct LiveWorkFleet: View {
             guard !Task.isCancelled, hovered?.anchor == id else { return }
             previewID = id
         }
-        .inspector(isPresented: $showsInspector) {
-            inspector
-                .inspectorColumnWidth(min: 256, ideal: 288, max: 360)
-        }
-        .onChange(of: showsInspector) { if !showsInspector { selection = nil } }
+
     }
 
     private func role(for machine: MachineMonitorModel) -> LiveWorkHost? {
@@ -354,7 +359,6 @@ struct LiveWorkFleet: View {
             hovered = nil
             previewID = nil
             selection = item
-            showsInspector = true
         } label: {
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -429,37 +433,36 @@ struct LiveWorkFleet: View {
             .offset(x: x, y: y)
     }
 
-    @ViewBuilder
-    private var inspector: some View {
-        if let selection {
-            let detail = current(selection)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text("Inspector").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            showsInspector = false
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .frame(width: 22, height: 22)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).keyboardShortcut(.cancelAction)
-                        .accessibilityLabel("Close inspector")
+    private func inspector(_ item: LiveWorkItem) -> some View {
+        let detail = current(item)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Inspector").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        selection = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
                     }
-                    LiveWorkDetail(item: detail.item, machine: detail.machine, isCurrent: detail.isCurrent, compact: false)
-                    if case .machine = detail.item {
-                        Button("Machine Activity", action: openMachineActivity)
-                    } else if case .check(let event) = detail.item, event.job != nil {
-                        Button("View Checks", action: openChecks)
-                    }
-                }.padding(14)
-            }
+                    .buttonStyle(.plain).keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Close inspector")
+                }
+                LiveWorkDetail(item: detail.item, machine: detail.machine, isCurrent: detail.isCurrent, compact: false)
+                if case .machine = detail.item {
+                    Button("Machine Activity", action: openMachineActivity)
+                } else if case .check(let event) = detail.item, event.job != nil {
+                    Button("View Checks", action: openChecks)
+                }
+            }.padding(14)
         }
+        .background(.bar)
     }
+
 }
 
 private struct LiveWorkAnchor: Hashable {
