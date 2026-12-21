@@ -1565,7 +1565,7 @@ private struct LiveWorkPane: View {
             }
             Divider()
             HStack {
-                Text("“Likely ran” uses build timing. “Reported” comes from the agent.")
+                Text("“Likely ran” uses build timing. “Reported followed” comes from the agent.")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button("View Checks", action: checks)

@@ -778,13 +778,9 @@ private struct LittleHerdSettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Saved machines").font(.headline)
-                    Text(
-                        requiresDestinationApproval
-                            ? "Drag to reorder. Check a machine to allow handoffs to it."
-                            : "Drag to reorder."
-                    )
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    Text("Drag to reorder.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Add Machines…") {
@@ -821,7 +817,7 @@ private struct LittleHerdSettingsView: View {
         Form {
             Section("Destinations") {
                 Toggle("Ask before a machine can take work", isOn: $requiresDestinationApproval)
-                    .help("Approve each destination once in Machines or on its AI page.")
+                    .help("In the destination’s AI view, turn on “Allow work to be moved here.”")
             }
 
             Section("Conversation") {
