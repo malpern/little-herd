@@ -1,5 +1,33 @@
 # Little Herd — handoff
 
+**Dec 21 · Per-check KeyPath Linux revisions.** Candidate on
+`feature/keypath-portable-revisions`. The Mini resolves merged KeyPath master
+without checking it out. The private policy on the Mini and Linux records the
+reviewed baseline. Ordinary Mac source, test, translation and documentation
+changes can advance the check. Changed scripts, dependencies, toolchain
+requirements, links or other inputs block the request before approval. The
+worker verifies the policy, approved commit, branch ancestry and final inputs.
+Work Placement and the CLI show the same blocker. Existing KeyPath Mac and
+Little Herd check policies still apply to those lanes.
+
+An isolated Mini coordinator and Linux worker used the installed a4ffa48
+review and ran 8b6c321 from the real merged branch. Linux verified 525
+simulations plus the script checks in 42.98 s total (6.85 s setup, 35.58 s
+execution, zero queue, A/A). The next Mac-only tip c1b09c0 was ready for a
+separate approval. With the earlier reviewed 5794612 baseline, the real
+changed Kanata dependency at the same c1b09c0 tip blocked planning. An approval
+attempt preserved the blocked row and sent nothing to the worker. An isolated
+Git fixture advances master between plan and approval and confirms that
+staging still uses only the reviewed request revision. Reinstating the
+tip-only rule or ignoring a dependency change fails the new tests.
+
+The QA app showed the blocker and remedy in Live and the commit in the
+approval sheet. The full Mac suite passed 953 tests on the Air, and all seven
+CLI suites passed. Keep the pilot rows outside ordinary-work timing. Release
+the coordinator and Linux worker together before enabling this protocol in
+normal use. Restore the previous worker and matching coordinator after active
+jobs settle to roll back.
+
 **Dec 21 · Machine-first Live.** Machines opens with the Air, Mini and Linux.
 It uses the dashboard's active sessions, with provider icons, project icons,
 session titles and short activity. The machine name and avatar lead each card.
