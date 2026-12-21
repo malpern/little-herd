@@ -2,8 +2,9 @@
 
 **Dec 21 · Machine-first Live.** Machines opens with the Air, Mini and Linux.
 It uses the dashboard's active sessions, with provider icons, project icons,
-session titles and short activity. Rows show the task and state. Hover
-opens a small read-only preview using sampled process CPU and memory when
+session titles and short activity. The machine name and avatar lead each card.
+Work rows share an icon column, with task and status underneath the machine.
+Hover opens a compact preview aligned to its row, using process CPU and memory when
 available. Click the same row for the native inspector, which stays selected
 as new readings arrive and labels a missing sample as last seen. Check retries
 keep the failure visible on the board. A linked Herd check moves across machines

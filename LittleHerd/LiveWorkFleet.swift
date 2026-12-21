@@ -106,6 +106,13 @@ extension LiveWork.Event {
     }
 }
 
+private enum LiveBoardLayout {
+    static let iconColumn: CGFloat = 34
+    static let iconSpacing: CGFloat = 8
+    static let rowInset: CGFloat = 4
+    static let workIconSize: CGFloat = 18
+}
+
 struct LiveWorkFleet: View {
     let machines: [MachineMonitorModel]
     let events: [LiveWork.Event]
@@ -218,10 +225,11 @@ struct LiveWorkFleet: View {
         let incoming = suggestions.first { $0.source != host.rawValue && $0.target == host.rawValue }
         return VStack(alignment: .leading, spacing: 10) {
             inspectable(.machine(host)) {
-                HStack(spacing: 8) {
-                    MachineAvatarView(avatar: live.first?.avatar ?? machines.first?.avatar ?? host.avatar, size: 34)
+                HStack(spacing: LiveBoardLayout.iconSpacing) {
+                    MachineAvatarView(avatar: live.first?.avatar ?? machines.first?.avatar ?? host.avatar, size: 40)
+                        .frame(width: LiveBoardLayout.iconColumn)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(host.name).font(.headline)
+                        Text(host.name).font(.title2.weight(.semibold))
                         if live.contains(where: { $0.memoryPressure == .warning || $0.memoryPressure == .critical }) {
                             Label("Memory pressure", systemImage: "exclamationmark.circle")
                                 .foregroundStyle(.orange)
@@ -234,12 +242,16 @@ struct LiveWorkFleet: View {
                             Text(machines.isEmpty ? "Session data unavailable" : "Waiting for machine")
                                 .foregroundStyle(.secondary)
                         }
-                    }.font(.caption)
+                    }
+                    .font(.caption)
+                    .layoutPriority(1)
                     Spacer(minLength: 0)
                 }
-                .padding(4)
+                .padding(.horizontal, LiveBoardLayout.rowInset)
+                .padding(.vertical, 5)
             }
             .accessibilityAddTraits(.isHeader)
+            .padding(.bottom, 3)
 
             ForEach(sessions.prefix(3)) { row in
                 agentButton(row)
@@ -263,15 +275,21 @@ struct LiveWorkFleet: View {
                 if let incoming {
                     let source = LiveWorkHost(rawValue: incoming.source)?.name ?? incoming.source
                     inspectable(.check(incoming), isDestination: true) {
-                        Label("Suggested from \(source)", systemImage: "arrow.down.to.line")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(8)
-                            .background {
-                                RoundedRectangle(cornerRadius: 7)
-                                    .strokeBorder(.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                            }
+                        HStack(spacing: LiveBoardLayout.iconSpacing) {
+                            Image(systemName: "arrow.down.to.line")
+                                .frame(width: LiveBoardLayout.iconColumn)
+                                .accessibilityHidden(true)
+                            Text("Suggested from \(source)")
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, LiveBoardLayout.rowInset)
+                        .padding(.vertical, 7)
+                        .background {
+                            RoundedRectangle(cornerRadius: 7)
+                                .strokeBorder(.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        }
                     }
                 }
             }
@@ -284,17 +302,19 @@ struct LiveWorkFleet: View {
     private func agentButton(_ row: MachineAgentSession) -> some View {
         inspectable(.agent(row)) {
             LiveAgentActivityRow(session: row.session)
-                .padding(4)
+                .padding(.horizontal, LiveBoardLayout.rowInset)
+                .padding(.vertical, 4)
         }
         .accessibilityValue(Text(row.session.liveProviderName + " · " + row.session.projectName))
     }
 
     private func checkButton(_ event: LiveWork.Event) -> some View {
         inspectable(.check(event)) {
-            HStack(alignment: .top, spacing: 8) {
-                LiveProjectIcon(project: event.project, size: 20)
+            HStack(alignment: .top, spacing: LiveBoardLayout.iconSpacing) {
+                LiveProjectIcon(project: event.project, size: LiveBoardLayout.workIconSize)
+                    .frame(width: LiveBoardLayout.iconColumn)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(event.boardCheckTitle).font(.callout.weight(.semibold))
+                    Text(event.boardCheckTitle).font(.callout.weight(.medium))
                     if event.hasBoardFailure {
                         Label(event.boardCheckStatus, systemImage: "xmark.circle.fill").foregroundStyle(.red)
                     } else if event.state == "passed" || event.builds?.contains(where: { $0.outcome == "passed" }) == true {
@@ -306,7 +326,8 @@ struct LiveWorkFleet: View {
                 }.font(.caption)
                 Spacer(minLength: 0)
             }
-            .padding(8)
+            .padding(.horizontal, LiveBoardLayout.rowInset)
+            .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.accentColor.opacity(event.executionHost != nil ? 0.12 : 0.06),
                         in: RoundedRectangle(cornerRadius: 8))
@@ -382,7 +403,7 @@ struct LiveWorkFleet: View {
     private func preview(_ item: LiveWorkItem, row: CGRect, in size: CGSize) -> some View {
         let detail = current(item)
         let width = max(0, min(268, size.width - 16))
-        let x = min(max(8, row.midX - width / 2), max(8, size.width - width - 8))
+        let x = min(max(8, row.minX), max(8, size.width - width - 8))
         let below = row.maxY + 6
         let above = row.minY - previewHeight - 6
         let bottom = max(8, size.height - previewHeight - 8)
@@ -454,8 +475,10 @@ private struct LiveAgentActivityRow: View {
     let session: AgentSession
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            AgentProviderIcon(provider: session.provider, size: 22).accessibilityHidden(true)
+        HStack(alignment: .top, spacing: LiveBoardLayout.iconSpacing) {
+            AgentProviderIcon(provider: session.provider, size: LiveBoardLayout.workIconSize)
+                .frame(width: LiveBoardLayout.iconColumn)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.liveTitle).font(.callout.weight(.medium)).lineLimit(2)
                 Label {

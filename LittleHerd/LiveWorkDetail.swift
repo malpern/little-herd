@@ -112,7 +112,7 @@ struct LiveWorkDetail: View {
         HStack(alignment: .top, spacing: 9) {
             icon().accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline).lineLimit(compact ? 2 : nil)
+                Text(title).font(compact ? .callout.weight(.semibold) : .headline).lineLimit(compact ? 2 : nil)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(compact ? 2 : nil)
             }
@@ -125,7 +125,7 @@ struct LiveWorkDetail: View {
         let session = row.session
         heading(session.liveTitle, [session.liveProviderName, session.projectName, row.machineName]
             .filter { !$0.isEmpty }.joined(separator: " · ")) {
-            AgentProviderIcon(provider: session.provider, size: 24)
+            AgentProviderIcon(provider: session.provider, size: compact ? 20 : 24)
         }
         HStack(spacing: 6) {
             Label {
@@ -167,7 +167,7 @@ struct LiveWorkDetail: View {
     private func checkDetail(_ event: LiveWork.Event) -> some View {
         let origin = LiveWorkHost(rawValue: event.source)?.name ?? event.source.capitalized
         heading(event.boardCheckTitle, "\(event.title) · \(event.boardAgentName)") {
-            LiveProjectIcon(project: event.project, size: 24)
+            LiveProjectIcon(project: event.project, size: compact ? 20 : 24)
         }
         HStack(spacing: 5) {
             Text(origin).fontWeight(.semibold)
@@ -221,7 +221,7 @@ struct LiveWorkDetail: View {
         let live = machine?.state == .live
         let pressure = live && (machine?.memoryPressure == .warning || machine?.memoryPressure == .critical)
         heading(host.name, pressure ? "Memory pressure" : live ? "Reporting" : machine?.state == .offline ? "Offline" : "Waiting for machine") {
-            MachineAvatarView(avatar: machine?.avatar ?? host.avatar, size: 27)
+            MachineAvatarView(avatar: machine?.avatar ?? host.avatar, size: compact ? 22 : 27)
         }
         if live {
             resourceTiles(cpu: percentage(machine?.cpu.value), memory: percentage(machine?.memory.value))
