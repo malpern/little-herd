@@ -305,7 +305,8 @@ PORTABLE_SUITES = ("herd", "jobs", "handoff", "effectiveness", "live", "observe"
 def catalog(project=None):
     return [
         dict(project=recipe.project, checkType=recipe.kind, title=recipe.title,
-             hosts=recipe.hosts, lane=lane, runtime=SIM[lane][0] if lane in SIM else None)
+             hosts=recipe.hosts, lane=lane, runtime=SIM[lane][0] if lane in SIM else None,
+             linuxSubmission=(recipe.project, recipe.kind) in BRANCH_RECIPES)
         for lane, recipe in RECIPES.items()
         if project is None or recipe.project == project
     ]
@@ -351,6 +352,7 @@ def branch_policy(project):
     if not path.exists():
         return []
     config = json.loads(path.read_text())
+    require(isinstance(config, dict), "invalid Linux request policy")
     prefixes = config.get(project, [])
     require(isinstance(prefixes, list) and all(
         isinstance(prefix, str) and prefix.endswith("/") and branch_name(prefix[:-1])
