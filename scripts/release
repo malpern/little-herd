@@ -143,6 +143,16 @@ print "  $previous_short (build $previous_build) → $version (build $build)"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/little-herd-release.XXXXXX")
 
+# The archive and the export are copies of the app under its real identifier.
+# Left registered, they compete with the installed app for its local network
+# permission; see scripts/unregister-stray-copies.
+unregister_copies() { "${0:A:h}/unregister-stray-copies" >/dev/null 2>&1 || true }
+if [ $dry_run -eq 1 ]; then
+  trap 'restore_plist; unregister_copies' EXIT
+else
+  trap unregister_copies EXIT
+fi
+
 step "Generating project and running tests"
 xcodegen generate >/dev/null
 xcodebuild -project LittleHerd.xcodeproj -scheme LittleHerd test > "$work/test.log" 2>&1 || true

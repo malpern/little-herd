@@ -1102,7 +1102,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.malpern.LittleHerd;
+				PRODUCT_BUNDLE_IDENTIFIER = com.malpern.LittleHerd.dev;
 				PRODUCT_MODULE_NAME = LittleHerd;
 				PRODUCT_NAME = "Little Herd";
 				SDKROOT = macosx;
