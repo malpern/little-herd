@@ -784,6 +784,11 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
                 why
                 + f"Little Herd capacity only for heavy Mac work. {advice} Check herd status and project eligibility before placement."
             )
+        if not build and J["catalog"](project):
+            msg += (
+                f" For independent Linux and Mac checks, use herd job plan-set portable,mac-test "
+                f"--project {project} --agent {provider}. Review each plan before approval."
+            )
         if build:
             msg = (
                 "Build command detected. For subsequent work only, do not repeat or move this invocation. "
@@ -1508,7 +1513,7 @@ def timeline(events, jobs, now):
         events,
         key=lambda r: (
             r.get("state")
-            in ("starting", "running", "queued", "reserved", "preparing"),
+            in ("starting", "running", "queued", "reserved", "preparing", "planned"),
             r["at"],
             r["id"],
         ),
@@ -1517,12 +1522,22 @@ def timeline(events, jobs, now):
 
 
 def check_status(job):
-    return dict(
+    status = dict(
         host=job.get("host"),
         state=job["state"],
         lane=job["lane"],
         executed=bool(job.get("executionStart")) and not job.get("sharedWith"),
     )
+    if job.get("checkType"):
+        status.update(
+            checkType=job["checkType"],
+            checkTitle=job["checkTitle"],
+            phase=job.get("phase"),
+            route=job.get("route"),
+            routingReason=job.get("reason") if job["state"] == "blocked" else None,
+            verifiedCount=job.get("count") if job["state"] == "passed" else None,
+        )
+    return status
 
 
 def live(role, now, local, peer=peer_events, queue=queue_events, root=ROOT):

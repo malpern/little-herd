@@ -423,9 +423,75 @@ def test(i):
                 assert stage() and any(cache.as_uri() in args for args in calls)
 
 
+def typed_plan(i):
+    # Every test gets its own namespace and store. Stubs cannot change the
+    # runner or admission state of a parallel test.
+    instance = runpy.run_path(str(Path(__file__).with_name("herd-job")))
+    resolve = instance["resolve_check"]
+    assert resolve("keypath", "portable", None) == "portable"
+    assert resolve("little-herd", "portable", None) == "herd-portable"
+    assert resolve("little-herd", "mac-test", None) == resolve("little-herd", "mac", None)
+    reject(lambda: resolve("keypath", "mac-suite", None))
+    reject(lambda: resolve("little-herd", "simulator", "iOS-unreviewed"))
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = instance["coordinator"]
+        entry.__globals__.update(
+            ROOT=root,
+            manifest=lambda lane: dict(sha="a" * 40, implemented=1),
+            placement=lambda *_: dict(host="mini", state="planned"),
+            readiness=lambda _: ("", 100, {}),
+        )
+        if i == 0:
+            reject(lambda: entry("plan-set", "portable,arbitrary-command", "mini", "codex", "little-herd"))
+            assert not (root / "queue.json").exists()
+        else:
+            result = entry("plan-set", "portable,mac-test", "mini", "claude", "little-herd")
+            linux, mac = result["checks"]
+            assert linux["batch"] == mac["batch"] == result["batch"]
+            assert (linux["host"], mac["host"]) == ("linux", "mini")
+            assert (linux["checkType"], mac["checkType"]) == ("portable", "mac-test")
+            assert linux["agent"] == mac["agent"] == "claude"
+            assert all(row["state"] == "planned" for row in result["checks"])
+            with instance["transaction"](root, "queue") as rows:
+                mac = rows[mac["id"]]
+                linux = rows[linux["id"]]
+                instance["reserve"](rows, mac, 100)
+                mac["state"] = "unknown"
+                assert instance["queue_turn"](list(rows.values()), linux, 100)
+                instance["reserve"](rows, linux, 101)
+                reject(lambda: instance["reserve"](rows, dict(state="planned", host="linux"), 102))
+
+
+def portable_result(failing):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        calls = []
+
+        def run(args, **kwargs):
+            assert kwargs["cwd"] == root
+            assert args[:2] == ["/usr/bin/python3", "-IB"]
+            calls.append(Path(args[-1]).name)
+            return 1 if failing and len(calls) == 2 else 0
+
+        log = root / "result"
+        with log.open("wb") as output:
+            assert h["portable_suite"](root, output, run) == int(failing)
+        if failing:
+            assert calls == ["test_herd.py", "test_jobs.py"]
+            reject(lambda: h["verify_portable_suite"](log.read_bytes()))
+        else:
+            assert h["verify_portable_suite"](log.read_bytes()) == 7
+            reject(lambda: h["verify_portable_suite"](
+                b'{"portableSuites": ["herd", "jobs", "live"]}'
+            ))
+
+
 if __name__ == "__main__":
-    cases = list(range(54))
+    cases = [(test, i) for i in range(54)]
+    cases += [(typed_plan, i) for i in range(2)]
+    cases += [(portable_result, failing) for failing in (False, True)]
     random.shuffle(cases)
     with cf.ThreadPoolExecutor(6) as pool:
-        list(pool.map(test, cases))
+        list(pool.map(lambda case: case[0](case[1]), cases))
     print(len(cases), "job checks passed")

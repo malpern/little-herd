@@ -460,13 +460,14 @@ private func checkName(_ id: String) -> String {
     case "tvos": "tvOS 27.3 build"
     case "warm": "Prepare source"
     case "mac": "Profile tests"
+    case "herd-portable": "Observation CLI tests"
     default: "Portable checks"
     }
 }
 
 private struct VerificationRequest: Decodable, Identifiable {
     let id, job, sha, host, owner, state, reason, lane: String
-    let kanata, project, runtime, sharedWith, artifact, sharedState: String?
+    let kanata, project, runtime, sharedWith, artifact, sharedState, batch: String?
     let slotAcquired, preflight: Double?
     let local: Bool?
     let expectedFinish, estimate: Double?
@@ -487,6 +488,7 @@ private struct VerificationRequest: Decodable, Identifiable {
         guard let count else { return ["failed", "refused", "cancelled"].contains(state) ? "Stopped" : "Pending" }
         switch lane {
         case "portable": return "\(count) simulations"
+        case "herd-portable": return "\(count) CLI suites"
         case "ios", "tvos": return "Swift library"
         case "warm": return "Source ready"
         default: return "\(count) tests"
@@ -512,6 +514,10 @@ private struct VerificationSummary: Decodable {
     let firstVerified, commitToVerified, queue, setup, estimateError, preflight: Duration?
 }
 
+private struct VerificationPlanSet: Decodable {
+    let checks: [VerificationRequest]
+}
+
 private struct ProjectChecks: View {
     let revision: Int
     @State private var jobs: [VerificationRequest] = []
@@ -526,9 +532,12 @@ private struct ProjectChecks: View {
     @State private var paused = [String]()
     @State private var showHistory = false
     @State private var showDetails = false
-    private var lanes: [String] { project == "little-herd" ? ["workload", "suite", "ios", "tvos", "warm"] : ["mac", "portable"] }
+    private var lanes: [String] { project == "little-herd" ? ["workload", "suite", "ios", "tvos", "herd-portable", "warm"] : ["mac", "portable"] }
     private var recent: [VerificationRequest] {
-        jobs.filter { showHistory || !["cancelled", "blocked", "shared"].contains($0.state) }
+        jobs.filter { row in
+            showHistory || !["cancelled", "blocked", "shared"].contains(row.state)
+                || (row.batch != nil && row.batch == item?.batch)
+        }
     }
     @State private var refresh = 0
     @State private var opened = false
@@ -544,9 +553,9 @@ private struct ProjectChecks: View {
         busy = true
         message = ""
         var args = ["job", action, argument]
+        if action == "plan" || action == "plan-set" { args += ["--project", project] }
         if action == "plan" {
-            args += ["--project", project]
-            if local && project == "little-herd" { args.append("--local") }
+            if local && project == "little-herd" && lane != "herd-portable" { args.append("--local") }
             if lane == "ios" || lane == "tvos" { args += ["--runtime", lane == "ios" ? "iOS-27.3@24C64" : "tvOS-27.3@24K310"] }
         }
         let command = args
@@ -557,10 +566,16 @@ private struct ProjectChecks: View {
                     try WorkReader.read(command)
                 }.value
                 if action == "disable" || action == "enable" { return }
-                let row = try JSONDecoder().decode(VerificationRequest.self, from: data)
-                jobs.removeAll { $0.id == row.id }
-                jobs.insert(row, at: 0)
-                selected = row.id
+                let decoder = JSONDecoder()
+                let rows = if action == "plan-set" {
+                    try decoder.decode(VerificationPlanSet.self, from: data).checks
+                } else {
+                    [try decoder.decode(VerificationRequest.self, from: data)]
+                }
+                let ids = Set(rows.map(\.id))
+                jobs.removeAll { ids.contains($0.id) }
+                jobs.insert(contentsOf: rows, at: 0)
+                selected = rows.first?.id
             } catch {
                 message = "Couldn’t confirm the change. Refresh to see whether the check started."
             }
@@ -574,6 +589,9 @@ private struct ProjectChecks: View {
                 Spacer()
                 if busy || loading { ProgressView().controlSize(.small) }
                 Menu {
+                    Button("Review Mac and Linux Checks…") { send("plan-set", "portable,mac-test") }
+                        .disabled(busy || loading || unavailable)
+                    Divider()
                     Button("Compare Run Times…") { showReport = true }.disabled(metrics.isEmpty)
                     Toggle("Show All Requests", isOn: $showHistory)
                     Divider()
@@ -583,7 +601,7 @@ private struct ProjectChecks: View {
                         }
                     }
                 } label: { Image(systemName: "ellipsis.circle").font(.title2) }
-                    .menuStyle(.borderlessButton).fixedSize().help("Check history and settings")
+                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More check actions")
             }
             HStack(spacing: 8) {
                 Picker("Project", selection: $project) {
@@ -593,7 +611,7 @@ private struct ProjectChecks: View {
                 Picker("Check", selection: $lane) {
                     ForEach(lanes, id: \.self) { Text(checkName($0)).tag($0) }
                 }.labelsHidden().fixedSize()
-                if project == "little-herd" {
+                if project == "little-herd" && lane != "herd-portable" {
                     Picker("Run on", selection: $local) {
                         Text("Best Mac").tag(false)
                         Text("This Mac").tag(true)
@@ -601,7 +619,15 @@ private struct ProjectChecks: View {
                 }
                 Spacer()
                 Button("Review…") {
-                    send("plan", lane == "workload" ? "mac" : ["ios", "tvos"].contains(lane) ? "simulator" : lane)
+                    let type = switch lane {
+                    case "workload", "mac": "mac-test"
+                    case "suite": "mac-suite"
+                    case "ios", "tvos": "simulator"
+                    case "herd-portable": "portable"
+                    case "warm": "prepare-source"
+                    default: lane
+                    }
+                    send("plan", type)
                 }.buttonStyle(.borderedProminent).keyboardShortcut("n", modifiers: [.command])
                     .disabled(busy || unavailable || loading || paused.contains(lane))
             }
@@ -615,9 +641,11 @@ private struct ProjectChecks: View {
                 }
             } else if lane == "suite" {
                 Text("Checks pinned main only. Review the revision before running.").foregroundStyle(.secondary)
+            } else if lane == "herd-portable" {
+                Text("Runs the Python command-line suites on Linux.").foregroundStyle(.secondary)
             }
             if paused.contains(lane) {
-                Label("Paused on both Macs", systemImage: "pause.circle")
+                Label("Check paused", systemImage: "pause.circle")
                 Button("Resume") { send("enable", lane) }
             } else if lane == "ios" || lane == "tvos" {
                 Text("Builds shared Swift code for the simulator. No device starts.").foregroundStyle(.secondary)
@@ -711,7 +739,7 @@ private struct ProjectChecks: View {
                     Text("Run Times").font(.title2.bold())
                     Text("Median and p95 in seconds. First verification includes review time and counts each revision once.").foregroundStyle(.secondary)
                     Form {
-                        ForEach(["workload", "suite", "ios", "tvos", "warm", "mac", "portable"], id: \.self) { key in
+                        ForEach(["workload", "suite", "ios", "tvos", "herd-portable", "warm", "mac", "portable"], id: \.self) { key in
                             if let stats = metrics[key] {
                                 Section((["mac", "portable"].contains(key) ? "KeyPath · " : "Little Herd · ") + checkName(key)) {
                                     LabeledContent("Shared runs", value: String(stats.duplicates ?? 0))
@@ -1469,6 +1497,8 @@ nonisolated struct LiveWork: Decodable, Sendable {
         let target, job, host, state, lane, nextTarget: String?
         let matched, executed, consistent: Bool?
         let observation, observedHost, operation: String?
+        let checkTitle, phase, route, routingReason: String?
+        let verifiedCount: Int?
         let builds: [Build]?
         let count: Int?
 
@@ -1749,7 +1779,7 @@ private struct LiveWorkRow: View {
                         .foregroundStyle(matched ? Color.green : .orange)
                 }
                 if let state = event.state {
-                    Text([event.lane?.capitalized, event.host?.capitalized, state.capitalized]
+                    Text([event.boardCheckTitle, event.host?.capitalized, state.capitalized]
                         .compactMap { $0 }.joined(separator: " · "))
                         .foregroundStyle(state == "failed" ? Color.red : .primary)
                 } else {
