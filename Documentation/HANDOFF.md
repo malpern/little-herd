@@ -2642,6 +2642,34 @@ accounts with CI and lab owners, reserve headroom, enforce fairness and
 avoid oscillation. Show why waiting or staying local wins. Require matched
 evidence of benefit without a CI or lab regression before changing defaults.
 
+##### Capacity planning
+
+Add **Capacity** in Work Placement and a matching `herd capacity` report after
+the working-week review. Start with one answer about current capacity and an
+estimate of what another eligible worker would save. An inspector shows the
+sample size, period, assumptions, and jobs behind the estimate.
+
+- Show the share of observed working time with an eligible worker ready,
+  reports missing, and all eligible workers busy. Define eligibility per
+  check using platform, toolchain, runtime, signing, and device requirements.
+- Show how often Mac-only checks waited and how long they waited. Use
+  timestamps from approvals and verified receipts. Separate time waiting
+  for a worker from human review, preparation, and missing prerequisites.
+  Show queue median and p95, minutes lost, and which projects or check types
+  contributed. Flag unmapped external work as incomplete coverage.
+- Replay the approved queue with one hypothetical worker. Allow a Mac with
+  selected tools and one build slot as the first scenario. Estimate its
+  runtime from matched measurements where available, with an explicit range
+  otherwise. Include setup, cold caches, CI and lab reserves, and independent
+  checks already eligible for Linux. Show time saved by check and per week.
+- Suggest making better use of existing workers, adding a specific eligible
+  worker, or gathering more evidence. Leave the recommendation uncertain
+  when samples are sparse, placement reasons are unknown, or plausible
+  runtimes give different answers. Keep the feature advisory.
+- Start with read-only summaries from the existing trial data. Verify the
+  replay on historical outcomes and a short shadow run before recommending
+  hardware. Exclude rollout verification jobs from ordinary-work baselines.
+
 #### Phase 8 — Verify continuity and integrate the Mac release
 
 Planned. Recheck native provider support and test actual coding tasks in
