@@ -2619,7 +2619,12 @@ reviewed recipe and source policy for each. Linux and Mac approval queues can
 make progress independently. Live shows the planned host, moves the row on a
 confirmed start, and retains the verified result. The Little Herd Linux lane runs
 the seven existing observation CLI suites. See [the portable worker setup](../scripts/observation/README.md#reusable-check-types).
-Keep isolated qualification outside the working-week trial.
+The first separate Linux qualification verified all seven Little Herd CLI
+suites at ae1e382 and 525 KeyPath simulations at 45a4a0e. The worker reported
+1.95 s setup and 0.86 s execution for Little Herd, and 5.92 s setup and 35.46 s
+execution for KeyPath. Both had zero slot wait and A/A grades. These are two
+individual runs with no matched baseline. Keep them outside the working-week
+trial. The installed 0.1.88 apps and their trust pins were left in place.
 
 Still planned. Extend the pilot to more Xcode builds and booted simulator tests.
 Record each

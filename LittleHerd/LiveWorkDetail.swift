@@ -201,6 +201,9 @@ struct LiveWorkDetail: View {
             Text(explanation).font(.caption).foregroundStyle(.secondary).lineLimit(compact ? 2 : nil)
         }
         if !compact {
+            if let route = event.route, route != explanation {
+                Text(route).font(.caption).foregroundStyle(.secondary)
+            }
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("Requested from", value: origin)

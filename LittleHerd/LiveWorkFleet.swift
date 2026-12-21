@@ -79,7 +79,7 @@ extension LiveWork.Event {
             case "planned":
                 status = plannedDestination.map { "\($0) planned" } ?? "Planned"
             case "blocked":
-                status = "Waiting for capacity"
+                status = "Waiting"
             case "running":
                 let destination = plannedDestination
                 if phase == "verifying" {

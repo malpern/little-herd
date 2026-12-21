@@ -601,7 +601,7 @@ private struct ProjectChecks: View {
                         }
                     }
                 } label: { Image(systemName: "ellipsis.circle").font(.title2) }
-                    .menuStyle(.borderlessButton).fixedSize().help("Check history and settings")
+                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More check actions")
             }
             HStack(spacing: 8) {
                 Picker("Project", selection: $project) {
