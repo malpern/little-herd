@@ -81,11 +81,15 @@ extension AgentSession {
         }
     }
 
-    var liveCPU: String? {
+    var liveProcessCPUPercent: Double? {
         guard let resource, let percent = resource.measuredCPUPercent ?? resource.cpuPercent,
               percent.isFinite, percent >= 0
         else { return nil }
-        return percent.formatted(.number.precision(.fractionLength(0))) + "%"
+        return percent
+    }
+
+    var liveCPU: String? {
+        liveProcessCPUPercent.map { $0.formatted(.number.precision(.fractionLength(0))) + "%" }
     }
 
     var liveMemory: String? {
@@ -128,9 +132,14 @@ struct LiveWorkDetail: View {
     @ViewBuilder
     private func agentDetail(_ row: MachineAgentSession) -> some View {
         let session = row.session
-        heading(session.liveTitle, [session.liveProviderName, session.projectName, row.machineName]
-            .filter { !$0.isEmpty }.joined(separator: " · ")) {
+        heading(session.liveTitle, [session.liveProviderName, row.machineName].joined(separator: " · ")) {
             AgentProviderIcon(provider: session.provider, size: compact ? 20 : 24)
+        }
+        if !session.projectName.isEmpty {
+            HStack(spacing: 5) {
+                LiveProjectIcon(project: session.projectName, size: 14)
+                Text(session.projectName).font(.caption).foregroundStyle(.secondary)
+            }
         }
         HStack(spacing: 6) {
             Label {
@@ -258,7 +267,10 @@ struct LiveWorkDetail: View {
             MachineAvatarView(avatar: machine?.avatar ?? host.avatar, size: compact ? 22 : 27)
         }
         if live {
-            resourceTiles(cpu: percentage(machine?.cpu.value), memory: percentage(machine?.memory.value))
+            let used = machine?.memory.auxiliaryValue
+            let total = machine?.memory.capacity
+            let memoryUsed = used.flatMap { used in total.flatMap { $0 > 0 ? used / $0 * 100 : nil } }
+            resourceTiles(cpu: percentage(machine?.cpu.value), memory: percentage(memoryUsed))
         }
         if let time = machine?.lastUpdated {
             HStack(spacing: 4) {
