@@ -2594,15 +2594,13 @@ the hooks). The thread review is scheduled for 09:00 Pacific Dec 22
 and Dec 26. Flag generic-only activity by Mac and provider. The ledger
 cannot distinguish desktop from CLI. Leave the pilot advisory.
 
-**Linux as a client.** Read-only inspection confirmed a fresh local generic
-snapshot, portable planning, a KeyPath pin file and a worker-only herd-job.
-The installed CLI lacks hook support. Direct herd-job list returns client
-not enabled. Keep the Mini as the single coordinator. Before enabling Linux
-submissions, check worker protocol compatibility, add local cached guidance
-and a narrow authenticated request path with explicit Linux origin. The Mini
-can pull pending requests over its existing worker connection. Keep approval
-on a Mac and reconcile by ID. Never route development through the CI account.
-No Linux changes during the Mac trial.
+**Linux as a client.** The Linux-to-Mac candidate makes Linux a submission
+client without a reverse connection or a new service. The Mini pulls exact
+pushed branch requests over the existing worker link and mirrors receipts to
+Linux. The first recipe is KeyPath’s focused Mac profile test. Approval stays
+on a Mac. Opt in through the Mini’s private project and branch policy after
+deploying matching helpers. See [Linux requests](../scripts/observation/README.md#request-a-mac-check-from-linux).
+The normal Mac trial does not use the isolated qualification jobs.
 
 The weekly CLI report
 includes shared lane timing and local slot statistics. Air also reports

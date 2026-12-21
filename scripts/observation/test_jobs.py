@@ -570,6 +570,106 @@ def portable_file_types(_):
                    lambda *a, **kw: ":100644 100644 a b M\0Scripts/fleet/portable.py\0").code == "checks-changed"
 
 
+def linux_request(case):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        def instance(role):
+            h = runpy.run_path(str(Path(__file__).with_name("herd-job")))
+            conf = root / role / "config"
+            conf.mkdir(parents=True)
+            h["coordinator"].__globals__.update(ROOT=conf.parent / "state", CONF=conf)
+            return h, conf
+
+        linux, _ = instance("linux")
+        mini, config = instance("mini")
+        request = dict(id="e" * 32, project="keypath", checkType="mac-test",
+                       branch="pilot/swift-test", sha="c" * 40, agent="claude")
+        launched = []
+        calls = []
+        linux_root = root / "linux" / "state"
+        mini_root = root / "mini" / "state"
+        ref = "refs/heads/" + request["branch"]
+        def read(work, *args, **kwargs):
+            assert work == root / "checkout"
+            result = {
+                ("remote", "get-url", "origin"): linux["ORIGIN"],
+                ("status", "--porcelain", "--ignore-submodules=none"): " M Swift.swift" if case == "dirty" else "",
+                ("branch", "--show-current"): request["branch"],
+                ("rev-parse", "HEAD"): request["sha"],
+                ("ls-remote", linux["ORIGIN"], ref): (
+                    "d" * 40 if case == "unpushed" else request["sha"]
+                ) + "\t" + ref,
+            }
+            return result[args]
+
+        linux["submit_branch"].__globals__["git"] = read
+        submit = linux["submit_branch"]
+        if case in ("dirty", "unpushed"):
+            reject(lambda: submit("keypath", "mac-test", "claude", root / "checkout"))
+            assert not linux["branch_inbox"]({"action": "pull"})
+            return
+
+        first = submit("keypath", "mac-test", "claude", root / "checkout")
+        rid = request["id"] = first["id"]
+        assert first == submit("keypath", "mac-test", "claude", root / "checkout")
+        assert first["state"] == "submitted"
+        reject(lambda: mini["validate_submission"](dict(request, argv=["sh"])))
+        reject(lambda: mini["validate_submission"](dict(request, branch="pilot/../payload")))
+        reject(lambda: mini["validate_submission"](dict(request, project="little-herd")))
+
+        pin = dict(sha="a" * 40, implemented=1)
+        availability = ["CI reserve"]
+        def source(item):
+            assert item == request
+            if case == "unapproved":
+                return None, mini["PortableSourceBlock"]("branch-unapproved", "Branch needs review")
+            return mini["branch_manifest"](pin, item["sha"], 2, item), None
+
+        def exchange(host, endpoint, message, timeout):
+            assert host == "linux-watchdog" and endpoint == "inbox"
+            calls.append(message["action"])
+            return linux["branch_inbox"](message)
+
+        def start(path, job_id, operation):
+            assert path == mini_root and job_id == rid and operation == "start"
+            row = json.loads((mini_root / "queue.json").read_text())[rid]
+            launched.append(row)
+            return row
+
+        mini["coordinator"].__globals__.update(
+            policy=lambda: pin, rpc=exchange, plan_branch_source=source,
+            readiness=lambda _: (availability[0], 100, {}), sync=start,
+        )
+        assert mini["collect_requests"]() == {"enabled": False, "imported": 0}
+        assert calls == []
+        (config / "linux-requests.json").write_text(json.dumps({"keypath": ["pilot/"]}))
+        assert mini["collect_requests"]()["imported"] == 1
+        assert not launched
+        stored = json.loads((mini_root / "queue.json").read_text())[rid]
+        assert (stored["owner"], stored["host"], stored["agent"]) == ("linux", "mini", "claude")
+        assert stored["state"] == "blocked" and stored["sha"] == request["sha"]
+        with linux["transaction"](linux_root, "inbox") as inbox:
+            assert inbox[rid]["result"]["state"] == "blocked"
+        if case == "unapproved":
+            assert stored["sourceBlocker"] == "branch-unapproved"
+            assert mini["coordinator"]("approve", rid, "mini") == stored
+            assert not launched and not linux["branch_inbox"]({"action": "pull"})
+            return
+
+        availability[0] = ""
+        assert mini["collect_requests"]()["imported"] == 0
+        with linux["transaction"](linux_root, "inbox") as inbox:
+            assert inbox[rid]["result"]["state"] == "planned"
+        if case == "policy-moved":
+            (config / "linux-requests.json").write_text(json.dumps({"keypath": ["herd/"]}))
+            assert mini["coordinator"]("approve", rid, "mini")["state"] == "refused"
+            assert not launched
+            return
+        approved = mini["coordinator"]("approve", rid, "mini")
+        assert (approved["owner"], approved["approvedBy"], approved["sha"]) == ("linux", "mini", request["sha"])
+        assert len(launched) == 1 and approved["state"] == "starting"
+
+
 def portable_result(failing):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -600,6 +700,7 @@ if __name__ == "__main__":
     cases += [(portable_result, failing) for failing in (False, True)]
     cases += [(portable_revisions, case) for case in ("mac-only", "lockfile", "toolchain")]
     cases += [(portable_file_types, None)]
+    cases += [(linux_request, case) for case in ("dirty", "unpushed", "unapproved", "policy-moved", "approved")]
     random.shuffle(cases)
     with cf.ThreadPoolExecutor(6) as pool:
         list(pool.map(lambda case: case[0](case[1]), cases))

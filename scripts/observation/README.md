@@ -299,6 +299,46 @@ an unrelated Mac check. Mac reservation limits and the global pause still apply.
 | `mac-suite` | Use KeyPath's existing full verification workflow | Full Mac suite |
 | `simulator` | — | Shared Swift build for a reviewed iOS or tvOS runtime |
 
+### Request a Mac check from Linux
+
+The first reviewed recipe runs KeyPath’s focused profile tests. From a clean,
+pushed KeyPath development checkout on Linux, either assistant can submit
+the same check type.
+
+```sh
+herd job submit mac-test --project keypath --agent codex
+herd job status REQUEST_ID
+```
+
+Use `claude` for Claude Code. The CLI returns a durable request ID immediately.
+The Mini’s existing observer pulls the request over its Linux SSH connection.
+The Linux inbox keeps the same ID as the Mini reviews capacity and returns the
+result. Retry an identical pending submission to recover its ID. The worker
+can receive only the project, check type, branch, exact commit and provider
+label. The label describes the submitter and does not authorize execution.
+
+On a Mac, use **Work Placement → Live → Machines** to see the request on
+Linux, then **Checks** to review the branch and commit. Only a Mac can approve
+it through the UI or with `herd job approve REQUEST_ID`. The Mini stays the
+destination and waits when its build checks are unavailable. A later push
+preserves the approved commit as long as it is still on the permitted branch.
+Submit again from Linux after addressing a source blocker.
+
+The Mini opts into this route with the private configuration file
+`~/.config/little-herd-observe/linux-requests.json`. The contents list reviewed
+branch namespaces per project, for example `{"keypath":["herd/"]}`. A project
+also needs an installed recipe. Deploy matching helpers on the Mini and Linux.
+Without the file, the observer leaves the inbox alone. The Mini checks the
+pinned origin, merged baseline, reviewed scripts and dependencies, macOS
+toolchain, and approval at launch. The existing Mini-to-Linux SSH connection
+carries only requests and receipts. Removing the file stops new imports and
+prevents approvals for queued branch revisions. Reconcile any running check.
+
+The same inbox, approval screen, and status protocol can serve other projects.
+Give each project a reviewed origin, permitted check, source policy and
+eligible machine. Keep the worker command in Herd’s reviewed recipe. Caller
+inputs never select commands, SDKs, or toolchain overrides.
+
 ### Reviewing a KeyPath Linux check
 
 ```sh
