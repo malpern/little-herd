@@ -45,6 +45,9 @@ struct LiveWorkPlacementTests {
         #expect(event.hasBoardFailure)
         #expect(event.boardCheckStatus == "1 failed · 1 passed")
         #expect(event.executionEvidence == "Build-slot receipt")
+
+        let linked = try self.event(state: "passed", executed: true, builds: ["failed", "passed"])
+        #expect(linked.boardCheckStatus == "Passed · earlier failure")
     }
 
     @Test

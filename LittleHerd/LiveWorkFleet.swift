@@ -73,16 +73,18 @@ extension LiveWork.Event {
 
     var boardCheckStatus: String {
         if let state {
+            let status: String
             switch state {
             case "running":
-                if executionHost != nil { return "Running" }
-                return LiveWorkHost(rawValue: host ?? "").map { "Preparing on \($0.name)" } ?? "Preparing"
+                let destination = LiveWorkHost(rawValue: host ?? "")?.name
+                status = executionHost != nil ? "Running" : destination.map { "Preparing on \($0)" } ?? "Preparing"
             case "queued", "reserved", "starting":
                 let destination = LiveWorkHost(rawValue: host ?? target ?? "")?.name
-                return destination.map { "\(state.capitalized) for \($0)" } ?? state.capitalized
-            case "unknown": return "Start or result unconfirmed"
-            default: return state.capitalized
+                status = destination.map { "\(state.capitalized) for \($0)" } ?? state.capitalized
+            case "unknown": status = "Start or result unconfirmed"
+            default: status = state.capitalized
             }
+            return hasBoardFailure && state != "failed" ? "\(status) · earlier failure" : status
         }
         if let builds, builds.count == 1, let result = builds.first {
             let outcome = result.outcome.capitalized
@@ -155,17 +157,25 @@ struct LiveWorkFleet: View {
     var body: some View {
         let sessions = visibleSessions
         let suggestions = suggestions
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 176, maximum: 420), spacing: 12, alignment: .top)],
-                      alignment: .leading, spacing: 12) {
-                ForEach(LiveWorkHost.allCases) { host in
-                    let machines = machines.filter { role(for: $0) == host }
-                    let machineIDs = Set(machines.map(\.id))
-                    lane(host, machines: machines, sessions: sessions.filter { machineIDs.contains($0.machine) },
-                         suggestions: suggestions)
+        GeometryReader { geometry in
+            let padding: CGFloat = 16
+            let spacing: CGFloat = 12
+            let minimumCardWidth: CGFloat = 176
+            let available = max(0, geometry.size.width - padding * 2)
+            let fit = Int((available + spacing) / (minimumCardWidth + spacing))
+            let count = min(LiveWorkHost.allCases.count, max(1, fit))
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: count),
+                          alignment: .leading, spacing: spacing) {
+                    ForEach(LiveWorkHost.allCases) { host in
+                        let machines = machines.filter { role(for: $0) == host }
+                        let machineIDs = Set(machines.map(\.id))
+                        lane(host, machines: machines, sessions: sessions.filter { machineIDs.contains($0.machine) },
+                             suggestions: suggestions)
+                    }
                 }
+                .padding(padding)
             }
-            .padding(16)
         }
         .overlayPreferenceValue(LiveWorkAnchors.self) { anchors in
             GeometryReader { geometry in
@@ -444,7 +454,7 @@ private struct LiveAgentActivityRow: View {
         HStack(alignment: .top, spacing: 8) {
             AgentProviderIcon(provider: session.provider, size: 22).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.liveTitle).font(.callout.weight(.medium)).lineLimit(1)
+                Text(session.liveTitle).font(.callout.weight(.medium)).lineLimit(2)
                 Label {
                     if session.state == .active, let activity = session.statusLine,
                        !activity.isEmpty, activity != session.liveTitle {
@@ -453,13 +463,14 @@ private struct LiveAgentActivityRow: View {
                         Text(session.state.title)
                     }
                 } icon: {
-                    Image(systemName: session.liveStateSymbol)
+                    Image(systemName: session.liveStateSymbol).foregroundStyle(session.liveStateColor)
                 }
                 .font(.caption)
-                .foregroundStyle(session.liveStateColor)
+                .foregroundStyle(.secondary)
                 .accessibilityLabel(Text(session.state.title))
                 .accessibilityValue(Text(session.statusLine ?? ""))
             }
+            .layoutPriority(1)
             Spacer(minLength: 0)
             if !session.projectName.isEmpty {
                 LiveProjectIcon(project: session.projectName, size: 14)
