@@ -29,6 +29,20 @@ struct LiveWorkPlacementTests {
     }
 
     @Test
+    func theMachineBoardShowsCurrentChecksAndLeavesCompletedWorkInActivity() throws {
+        let running = try event(state: "running", executed: true)
+        let pending = try event(state: "planned", executed: false)
+        let passed = try event(state: "passed", executed: true)
+        let receipt = try event(state: nil, executed: nil, job: nil, builds: ["passed"])
+
+        #expect(running.belongsOnMachineBoard(at: running.at + 2_000))
+        #expect(pending.belongsOnMachineBoard(at: pending.at + 20))
+        #expect(!pending.belongsOnMachineBoard(at: pending.at + 2_000))
+        #expect(!passed.belongsOnMachineBoard(at: passed.at))
+        #expect(!receipt.belongsOnMachineBoard(at: receipt.at))
+    }
+
+    @Test
     func aDifferentCheckAndLocalExecutionDoNotAnimateAcrossMachines() throws {
         let suggestion = try event(state: nil, executed: nil, job: nil)
         let different = try event(id: "another", state: "running", executed: true)

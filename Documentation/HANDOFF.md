@@ -1,5 +1,12 @@
 # Little Herd — handoff
 
+**Dec 21 · Live emphasizes current machine load.** The Machines cards show
+sampled CPU and memory pressure. Active agent rows describe the current task
+and, when sampled, show local process CPU in logical cores. Waiting and stopped
+sessions move into a disclosure. Completed checks stay in All activity and
+Checks. Recent plans and in-flight checks stay on the board, with its existing
+movement triggered by a worker-confirmed start.
+
 **Dec 21 · Little Herd is the second Linux-to-Mini recipe.** In a clean
 Little Herd checkout on Linux, submit a pushed branch with
 `herd job submit mac-test --project little-herd --agent codex` (or `claude`).
