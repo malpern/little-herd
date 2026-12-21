@@ -582,8 +582,11 @@ def linux_request(case):
 
         linux, _ = instance("linux")
         mini, config = instance("mini")
-        request = dict(id="e" * 32, project="keypath", checkType="mac-test",
-                       branch="pilot/swift-test", sha="c" * 40, agent="claude")
+        project = "little-herd" if case == "herd-approved" else "keypath"
+        agent = "codex" if project == "little-herd" else "claude"
+        origin = linux["branch_recipe"](dict(project=project, checkType="mac-test")).origin
+        request = dict(id="e" * 32, project=project, checkType="mac-test",
+                       branch="pilot/swift-test", sha="c" * 40, agent=agent)
         launched = []
         calls = []
         linux_root = root / "linux" / "state"
@@ -592,11 +595,11 @@ def linux_request(case):
         def read(work, *args, **kwargs):
             assert work == root / "checkout"
             result = {
-                ("remote", "get-url", "origin"): linux["ORIGIN"],
+                ("remote", "get-url", "origin"): origin,
                 ("status", "--porcelain", "--ignore-submodules=none"): " M Swift.swift" if case == "dirty" else "",
                 ("branch", "--show-current"): request["branch"],
                 ("rev-parse", "HEAD"): request["sha"],
-                ("ls-remote", linux["ORIGIN"], ref): (
+                ("ls-remote", origin, ref): (
                     "d" * 40 if case == "unpushed" else request["sha"]
                 ) + "\t" + ref,
             }
@@ -605,17 +608,17 @@ def linux_request(case):
         linux["submit_branch"].__globals__["git"] = read
         submit = linux["submit_branch"]
         if case in ("dirty", "unpushed"):
-            reject(lambda: submit("keypath", "mac-test", "claude", root / "checkout"))
+            reject(lambda: submit(project, "mac-test", agent, root / "checkout"))
             assert not linux["branch_inbox"]({"action": "pull"})
             return
 
-        first = submit("keypath", "mac-test", "claude", root / "checkout")
+        first = submit(project, "mac-test", agent, root / "checkout")
         rid = request["id"] = first["id"]
-        assert first == submit("keypath", "mac-test", "claude", root / "checkout")
+        assert first == submit(project, "mac-test", agent, root / "checkout")
         assert first["state"] == "submitted"
         reject(lambda: mini["validate_submission"](dict(request, argv=["sh"])))
         reject(lambda: mini["validate_submission"](dict(request, branch="pilot/../payload")))
-        reject(lambda: mini["validate_submission"](dict(request, project="little-herd")))
+        reject(lambda: mini["validate_submission"](dict(request, project="any-repository")))
 
         pin = dict(sha="a" * 40, implemented=1)
         availability = ["CI reserve"]
@@ -637,16 +640,16 @@ def linux_request(case):
             return row
 
         mini["coordinator"].__globals__.update(
-            policy=lambda: pin, rpc=exchange, plan_branch_source=source,
+            manifest=lambda _: pin, rpc=exchange, plan_branch_source=source,
             readiness=lambda _: (availability[0], 100, {}), sync=start,
         )
         assert mini["collect_requests"]() == {"enabled": False, "imported": 0}
         assert calls == []
-        (config / "linux-requests.json").write_text(json.dumps({"keypath": ["pilot/"]}))
+        (config / "linux-requests.json").write_text(json.dumps({project: ["pilot/"]}))
         assert mini["collect_requests"]()["imported"] == 1
         assert not launched
         stored = json.loads((mini_root / "queue.json").read_text())[rid]
-        assert (stored["owner"], stored["host"], stored["agent"]) == ("linux", "mini", "claude")
+        assert (stored["owner"], stored["host"], stored["agent"]) == ("linux", "mini", agent)
         assert stored["state"] == "blocked" and stored["sha"] == request["sha"]
         with linux["transaction"](linux_root, "inbox") as inbox:
             assert inbox[rid]["result"]["state"] == "blocked"
@@ -661,13 +664,81 @@ def linux_request(case):
         with linux["transaction"](linux_root, "inbox") as inbox:
             assert inbox[rid]["result"]["state"] == "planned"
         if case == "policy-moved":
-            (config / "linux-requests.json").write_text(json.dumps({"keypath": ["herd/"]}))
+            (config / "linux-requests.json").write_text(json.dumps({project: ["herd/"]}))
             assert mini["coordinator"]("approve", rid, "mini")["state"] == "refused"
             assert not launched
             return
         approved = mini["coordinator"]("approve", rid, "mini")
         assert (approved["owner"], approved["approvedBy"], approved["sha"]) == ("linux", "mini", request["sha"])
         assert len(launched) == 1 and approved["state"] == "starting"
+        if project == "little-herd":
+            assert approved["lane"] == "workload"
+            assert mini["request_manifest"](approved)["sha"] == request["sha"]
+            reject(lambda: mini["request_manifest"](dict(approved, host="air")))
+
+
+def little_herd_branch_source(case):
+    instance = runpy.run_path(str(Path(__file__).with_name("herd-job")))
+    g = instance["request_manifest"].__globals__
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "fixture"
+        repo.mkdir()
+        env = dict(os.environ, HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="file")
+        g.update(ENV=env, HERD_ORIGIN=str(repo))
+        recipe = g["BRANCH_RECIPES"]["little-herd", "mac-test"]
+        g["BRANCH_RECIPES"]["little-herd", "mac-test"] = recipe._replace(origin=str(repo))
+
+        def git(*args):
+            return instance["git"](repo, "-c", "user.name=Test", "-c",
+                                   "user.email=test@example.invalid", *args)
+
+        def commit(name, content):
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            git("add", "--", name)
+            git("commit", "-qm", "Fixture revision")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-qb", "main")
+        lock = instance["HERD_LOCK"]
+        baseline = commit(lock, "reviewed dependency")
+        g["HERD_PIN"] = dict(sha=baseline, implemented=1, lock=git("hash-object", lock), verifier=1)
+        conf = root / "config"
+        conf.mkdir()
+        (conf / "linux-requests.json").write_text('{"little-herd":["herd/little-herd/"]}')
+        g["CONF"] = conf
+        branch = "herd/little-herd/workload"
+        git("checkout", "-qb", branch)
+        path, body = {
+            "swift": ("LittleHerd/Workload.swift", "struct Fixture {}"),
+            "lockfile": (lock, "unreviewed dependency"),
+            "project": ("project.yml", "unreviewed build input"),
+        }[case]
+        sha = commit(path, body)
+        request = dict(id="a" * 32, project="little-herd", checkType="mac-test",
+                       agent="codex", branch=branch, sha=sha)
+        pin, blocker = instance["plan_branch_source"](request)
+        if case != "swift":
+            assert not pin
+            assert blocker.code == ("dependencies-changed" if case == "lockfile" else "checks-changed")
+            return
+
+        assert blocker is None and pin["sha"] == sha
+        tip = commit("LittleHerd/New.swift", "struct New {}")
+        assert instance["plan_branch_source"](request)[1].code == "branch-unavailable"
+        work = root / "job"
+        assert instance["herd_stage"](work, pin) is False
+        assert instance["git"](work, "rev-parse", "HEAD") == sha != tip
+        command = instance["herd_command"]("workload", work)
+        assert "-only-testing:LittleHerdTests/HerdWorkloadTests" in command
+        assert "CODE_SIGNING_ALLOWED=NO" in command
+
+        # A rewritten branch no longer vouches for the submitted commit.
+        git("reset", "--hard", baseline)
+        reject(lambda: instance["herd_stage"](root / "rewritten", pin))
 
 
 def portable_result(failing):
@@ -700,7 +771,8 @@ if __name__ == "__main__":
     cases += [(portable_result, failing) for failing in (False, True)]
     cases += [(portable_revisions, case) for case in ("mac-only", "lockfile", "toolchain")]
     cases += [(portable_file_types, None)]
-    cases += [(linux_request, case) for case in ("dirty", "unpushed", "unapproved", "policy-moved", "approved")]
+    cases += [(linux_request, case) for case in ("dirty", "unpushed", "unapproved", "policy-moved", "approved", "herd-approved")]
+    cases += [(little_herd_branch_source, case) for case in ("swift", "lockfile", "project")]
     random.shuffle(cases)
     with cf.ThreadPoolExecutor(6) as pool:
         list(pool.map(lambda case: case[0](case[1]), cases))
