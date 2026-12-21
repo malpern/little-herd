@@ -2118,6 +2118,19 @@ plist); and the name the target reaches the source by is not the name the
 command was invoked with, so running it with `--local` wrote a machine whose
 hostname was the literal string `--local`.
 
+- **Every copy of the app with the real bundle identifier competes for its
+  local network permission.** macOS keeps that permission by identifier plus
+  the binary's build UUID, and finds the UUID by asking LaunchServices for the
+  app with that identifier. On 2026-12-21 the mini had 90 copies registered as
+  `com.malpern.LittleHerd` (debug builds, archives, release exports, kept old
+  versions), and the installed app was asked "find devices on local networks?"
+  again and again while the setting stayed on. The log line is `Local network
+  allowed by preference ... but received prompt` from `nehelper`. Debug builds
+  are now `com.malpern.LittleHerd.dev`, so they have their own preferences and
+  their own prompt. `scripts/release` unregisters its archive and export on
+  exit. `scripts/unregister-stray-copies` clears a Mac that keeps asking; it
+  deletes nothing. Do not keep old versions as `.app` bundles: zip them.
+
 ## Method notes
 
 **Subagents in worktrees branch from what is pushed, not from what is in front

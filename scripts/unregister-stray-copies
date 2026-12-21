@@ -1,0 +1,45 @@
+#!/bin/zsh
+# Forget every copy of Little Herd except the installed one.
+#
+#   scripts/unregister-stray-copies [--dry-run]
+#
+# macOS keeps the local network permission by bundle identifier plus the
+# binary's build UUID, and it finds that UUID by asking LaunchServices for the
+# app with that identifier. Every archive, export and kept old version is
+# another app with the same identifier. When LaunchServices answers with one of
+# those, the installed app no longer matches what was allowed, and macOS asks
+# "Allow Little Herd to find devices on local networks?" again. The system log
+# says so: "allowed by preference ... but received prompt".
+#
+# This removes the registrations only. No file is deleted, and a copy registers
+# itself again the next time it is built or opened. scripts/release runs this
+# when it exits; run it by hand on a Mac that keeps asking.
+
+set -eu
+identifier=com.malpern.LittleHerd
+installed="/Applications/Little Herd.app"
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+dry_run=0
+[ "${1:-}" = "--dry-run" ] && dry_run=1
+
+# A bundle record lists its path before its identifier, and records are
+# separated by a line of dashes.
+copies=$("$lsregister" -dump | /usr/bin/awk -v id="$identifier" '
+  /^-{20,}/ { path = ""; next }
+  /^path:/ { path = $0; sub(/^path:[ \t]+/, "", path); sub(/ \(0x[0-9a-f]+\)$/, "", path); next }
+  /^identifier:/ { if ($2 == id && NF == 2 && path != "") print path }
+' | /usr/bin/sort -u)
+
+count=0
+while IFS= read -r copy; do
+  [ -n "$copy" ] || continue
+  [ "$copy" = "$installed" ] && continue
+  count=$(( count + 1 ))
+  if [ $dry_run -eq 1 ]; then
+    print "would unregister $copy"
+  else
+    "$lsregister" -u "$copy" >/dev/null 2>&1 || true
+  fi
+done <<< "$copies"
+
+[ $dry_run -eq 1 ] && print "$count stray copies registered" || print "unregistered $count stray copies"
