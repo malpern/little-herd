@@ -1,7 +1,8 @@
 # Little Herd — handoff
 
 **Dec 21 · Live emphasizes current machine load.** The Machines cards show
-sampled CPU and memory pressure. Active agent rows describe the current task
+sampled CPU on the dashboard’s vertical meter and call out memory pressure.
+Active agent rows describe the current task
 and, when sampled, show local process CPU in logical cores beside a four-core
 meter. Waiting and stopped
 sessions move into a disclosure. Completed checks stay in All activity and

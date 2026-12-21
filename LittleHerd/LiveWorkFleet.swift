@@ -279,16 +279,19 @@ struct LiveWorkFleet: View {
                     }
                     .font(.caption)
                     Spacer(minLength: 0)
+                    if let machine { machineLoad(machine) }
                 }
                 .padding(.horizontal, LiveBoardLayout.rowInset)
                 .padding(.vertical, 4)
             }
             .accessibilityAddTraits(.isHeader)
 
-            if let machine {
-                machineLoad(machine)
+            if let pressure = machine?.memoryPressure, pressure != .normal {
+                Label(pressure == .critical ? "Critical memory pressure" : "Memory pressure",
+                      systemImage: "memorychip")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(pressure == .critical ? .red : .orange)
                     .padding(.horizontal, LiveBoardLayout.rowInset)
-                    .padding(.bottom, 3)
             }
 
             ForEach(active.prefix(3)) { row in
@@ -326,36 +329,19 @@ struct LiveWorkFleet: View {
 
     private func machineLoad(_ machine: MachineMonitorModel) -> some View {
         let percent = machine.cpu.value.flatMap { $0.isFinite ? min(max($0, 0), 100) : nil }
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("CPU").foregroundStyle(.secondary)
-                Spacer(minLength: 4)
+        return HStack(spacing: 6) {
+            VStack(alignment: .trailing, spacing: 2) {
                 if let percent {
                     Text(percent / 100, format: .percent.precision(.fractionLength(0)))
-                        .monospacedDigit()
+                        .font(.callout.weight(.semibold).monospacedDigit())
                 } else {
-                    Text("Unavailable").foregroundStyle(.secondary)
+                    Text("—").font(.callout.weight(.semibold)).accessibilityLabel("Unavailable")
                 }
+                Text("CPU").font(.caption2).foregroundStyle(.secondary)
             }
-            .font(.caption.weight(.medium))
-            if let percent {
-                GeometryReader { geometry in
-                    Capsule().fill(.quaternary)
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(percent >= 90 ? Color.orange : Color.accentColor)
-                                .frame(width: geometry.size.width * percent / 100)
-                        }
-                }
-                .frame(height: 5)
-                .accessibilityHidden(true)
-            }
-            if machine.memoryPressure == .warning || machine.memoryPressure == .critical {
-                Label(machine.memoryPressure == .critical ? "Critical memory pressure" : "Memory pressure",
-                      systemImage: "memorychip")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(machine.memoryPressure == .critical ? .red : .orange)
-            }
+            SegmentedThermometer(value: percent, blockWidth: 18, blockHeight: 3, spacing: 1.5)
         }
+        .fixedSize()
         .accessibilityElement(children: .combine)
     }
 
