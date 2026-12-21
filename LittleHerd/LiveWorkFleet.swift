@@ -138,7 +138,8 @@ struct LiveWorkFleet: View {
                     && lastSample.timeIntervalSince($0.updatedAt) < 1_200)
             }.map {
                 MachineAgentSession(machine: machine.machine, session: $0,
-                                    machineName: machine.shortName, machineSymbolName: machine.symbolName)
+                                    machineName: role(for: machine)?.name ?? machine.shortName,
+                                    machineSymbolName: machine.symbolName)
             }
         }.sorted {
             let order: [AgentSessionState] = [.stalled, .active, .waiting]
@@ -164,7 +165,7 @@ struct LiveWorkFleet: View {
     var body: some View {
         let sessions = visibleSessions
         let suggestions = suggestions
-        GeometryReader { geometry in
+        let board = GeometryReader { geometry in
             let padding: CGFloat = 16
             let spacing: CGFloat = 12
             let minimumCardWidth: CGFloat = 176
@@ -182,6 +183,14 @@ struct LiveWorkFleet: View {
                     }
                 }
                 .padding(padding)
+            }
+        }
+        Group {
+            if #available(macOS 26, *) {
+                // The board sits below its own heading, so there is no overlapping toolbar to fade into.
+                board.scrollEdgeEffectHidden(for: .top)
+            } else {
+                board
             }
         }
         .overlayPreferenceValue(LiveWorkAnchors.self) { anchors in
