@@ -623,6 +623,16 @@ tool misreported it, most likely re-checking the frontmost app after the dialog
 closed and the app began relaunching. Do not trust that error against an app
 that is quitting; read the log.
 
+**A Linux host can answer ping while its SSH sample waits for a person.**
+On 21 December the dashboard showed Linux as unreachable when Tailscale SSH
+asked for browser approval. An interactive shell can mask this by renewing
+the approval. Check the unattended command first. If the local SSH config
+uses `Match command`, run `ssh -G` with the complete sampler both with and
+without the agent report after changing either script. Check that a plain
+shell still takes its usual route. Then run both samples in batch mode and
+confirm a fresh Linux point in the app’s history. A command match selects
+a connection. Only the server can limit what the key is allowed to run.
+
 **A warning for "Tailscale is not running" would be worse than nothing.** Linux
 showed a dash and "3 of 4 live" for about five minutes on 18 August. The box was
 fine — the mini pinged it 2/2 at 9.6 ms and the watchdog held `linux.fails: 0` —
