@@ -1565,7 +1565,7 @@ private struct LiveWorkPane: View {
             }
             Divider()
             HStack {
-                Text("Recent activity · Inferred locations use build timing. Agent reports are separate.")
+                Text("“Likely ran” uses build timing. “Reported” comes from the agent.")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button("View Checks", action: checks)
@@ -1589,65 +1589,116 @@ private struct LiveWorkPane: View {
 private struct LiveWorkRow: View {
     let event: LiveWork.Event
 
+    private var activity: (title: String, icon: String, color: Color) {
+        if event.choice == "handoff" {
+            let title = event.host.map { "Handoff to " + $0.capitalized } ?? "Handoff"
+            return (title, "arrow.right.arrow.left", .purple)
+        }
+        if let next = event.nextTarget {
+            return (next == "wait" ? "Wait next time" : "Next check on " + next.capitalized,
+                    "hammer", .secondary)
+        }
+        if let target = event.target {
+            return (target == "wait" ? "Wait suggested" : target.capitalized + " suggested",
+                    target == "wait" ? "pause.circle" : "arrow.right", .accentColor)
+        }
+        if event.choice == "build" {
+            return ("Build result", "hammer", .secondary)
+        }
+        if event.job != nil {
+            return ("Herd check", "checklist", .accentColor)
+        }
+        return ("Build detected", "hammer", .secondary)
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: event.source == "air" ? "laptopcomputer" : "macmini")
-                .font(.title2).foregroundStyle(.tint).frame(width: 32, height: 28)
+        let activity = activity
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: activity.icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(activity.color)
+                .frame(width: 34, height: 34)
+                .background(activity.color.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(event.agent).fontWeight(.semibold)
-                    Text("· " + event.title).foregroundStyle(.secondary)
-                    Spacer()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(activity.title).font(.headline)
+                    Spacer(minLength: 0)
                     Text(Date(timeIntervalSince1970: event.at), style: .relative)
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .layoutPriority(1)
                 }
-                HStack(spacing: 6) {
-                    Text(event.source.capitalized)
-                    if event.choice == "handoff", let destination = event.host {
-                        Image(systemName: "arrow.right.arrow.left").foregroundStyle(.tint)
-                        Text(destination.capitalized)
-                    } else if let next = event.nextTarget {
-                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                        Text(next == "wait" ? "Wait next time" : "Next check on " + next.capitalized)
-                    } else if let target = event.target {
-                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                        Text(target == "wait" ? "Wait suggested" : "\(target.capitalized) suggested")
-                    }
-                    Spacer()
-                    Label(event.response, systemImage: event.responseSymbol)
-                        .foregroundStyle(event.choice == "followed" ? Color.accentColor : .secondary)
-                }
-                if let observation = event.observation {
-                    switch observation {
-                    case "mixed": Label("Activity on both Macs", systemImage: "arrow.left.arrow.right")
-                    case "attempt": Label("Command seen · Execution unconfirmed", systemImage: "clock").foregroundStyle(.secondary)
-                    default:
-                        let prefix = observation == "local" ? "Observed on " : "Likely ran on "
-                        let detail = event.consistent.map { $0 ? " · Matches suggestion" : " · Different location" } ?? ""
-                        Label(prefix + (event.observedHost?.capitalized ?? "unknown") + detail, systemImage: "eye")
-                            .foregroundStyle(event.consistent == false ? Color.orange : .secondary)
+
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    context
+                    Spacer(minLength: 0)
+                    if event.choice != "build", event.choice != "check" {
+                        Label(event.response, systemImage: event.responseSymbol)
+                            .foregroundStyle(event.choice == "followed" ? Color.accentColor : .secondary)
                     }
                 }
-                if let builds = event.builds {
-                    BuildResults(builds: builds)
+                .font(.callout)
+
+                evidence
+                    .font(.callout)
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private var context: some View {
+        let agent = event.choice == "build" ? event.response : event.agent
+        return HStack(spacing: 6) {
+            Text(event.title)
+            Text("·").accessibilityHidden(true)
+            Text(agent)
+            Text("·").accessibilityHidden(true)
+            Label(event.source.capitalized, systemImage: event.source == "air" ? "laptopcomputer" : "macmini")
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var evidence: some View {
+        if let observation = event.observation {
+            switch observation {
+            case "mixed":
+                Label("Activity on both Macs", systemImage: "arrow.left.arrow.right")
+            case "attempt":
+                Label("Command seen · Execution unconfirmed", systemImage: "clock")
+                    .foregroundStyle(.secondary)
+            default:
+                let prefix = observation == "local" ? "Observed on " : "Likely ran on "
+                let detail = event.consistent.map { $0 ? " · Matches suggestion" : " · Different location" } ?? ""
+                Label(prefix + (event.observedHost?.capitalized ?? "unknown") + detail, systemImage: "eye")
+                    .foregroundStyle(event.consistent == false ? Color.orange : .secondary)
+            }
+        }
+
+        if let builds = event.builds {
+            BuildResults(builds: builds)
+        }
+
+        if let job = event.job {
+            HStack(spacing: 8) {
+                if let matched = event.matched {
+                    Label(matched ? "Ran as suggested" : "Ran elsewhere",
+                          systemImage: matched ? "checkmark.circle.fill" : "arrow.triangle.branch")
+                        .foregroundStyle(matched ? Color.green : .orange)
                 }
-                if let job = event.job {
-                    HStack(spacing: 6) {
-                        if let matched = event.matched {
-                            Label(matched ? "Ran as suggested" : "Ran elsewhere",
-                                  systemImage: matched ? "checkmark.circle.fill" : "arrow.triangle.branch")
-                                .foregroundStyle(matched ? Color.green : .orange)
-                        }
-                        if let state = event.state {
-                            Text([event.lane?.capitalized, event.host?.capitalized, state.capitalized]
-                                .compactMap { $0 }.joined(separator: " · "))
-                                .foregroundStyle(state == "failed" ? Color.red : .primary)
-                        } else { Text("Check unavailable") }
-                    }.font(.callout).help(job)
+                if let state = event.state {
+                    Text([event.lane?.capitalized, event.host?.capitalized, state.capitalized]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .foregroundStyle(state == "failed" ? Color.red : .primary)
+                } else {
+                    Text("Check unavailable")
                 }
             }
-        }.padding(.vertical, 8)
+            .help(job)
+        }
     }
 }
 

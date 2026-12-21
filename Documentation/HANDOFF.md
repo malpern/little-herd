@@ -1,5 +1,19 @@
 # Little Herd — handoff
 
+**Dec 21 · Settings and Live presentation (0.1.87, build 91).**
+Settings opens in General. Machines contains the saved fleet, Handoffs
+contains move settings, and Advanced contains the watcher, iPhone pairing,
+push delivery and custom commands. Existing preference keys, defaults,
+permissions and confirmations are preserved. Live puts the suggested action
+first and keeps the project, agent, origin, and execution evidence together.
+The same filters and data sources are used. Direct SSH attribution stays
+on the Dec 26 review agenda.
+
+For the Dec 21–25 trial, use the GitHub release publication time and each
+Mac's reported installation time when comparing activity before and after
+the UI update. A change in engagement can reflect the layout and labels.
+The release does not change hooks, routing, receipts, or decision rules.
+
 **Dec 20 · Build results in Work Placement (0.1.86, build 90).**
 Live → Checks and `herd live` include completed build-slot runs in
 `builds` with operation, host, completion time and passed/failed outcome.

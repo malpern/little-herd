@@ -726,360 +726,17 @@ private struct LittleHerdSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 7) {
-                Toggle("Notify me when a machine needs attention", isOn: $alertsEnabled)
-                    .font(.body.weight(.medium))
-                    .help(Text(
-                        "A disk nearly full, memory critical, or a machine "
-                            + "that has stopped responding."
-                    ))
-
-                Text("Once when something needs looking at, once when it recovers.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                // Not behind the alerts switch: this Mac is also what a phone
-                // reads, and someone who wants the phone without alerts must
-                // still be able to find it.
-                Toggle("This Mac watches the herd continuously", isOn: $watchesHerd)
-                    .font(.callout)
-                    .padding(.top, 4)
-                    .help(Text(
-                        "Leave this on for a Mac that stays awake. Alerts only "
-                            + "happen while Little Herd is running, so a laptop "
-                            + "that sleeps notices nothing while it is closed."
-                    ))
-
-                if watchesHerd {
-                    // The watcher is also what a phone reads. Said here,
-                    // beside the switch that starts it, rather than behind
-                    // a second one — and said with the address and a count,
-                    // because "on" is not the same as "reached".
-                    Text(herdServingStatus)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 2)
-
-                    HStack(spacing: 8) {
-                        Text("Pairing code")
-                        Text(herdWatcher.pairingCode)
-                            .font(.callout.monospaced().weight(.semibold))
-                            .textSelection(.enabled)
-                        Button("New code") { herdWatcher.regeneratePairingCode() }
-                            .controlSize(.small)
-                            .help(Text("Your iPhone will ask for the new one."))
-                    }
-                    .font(.callout)
-                    .padding(.top, 2)
-
-                    Text("Type it into Little Herd on your iPhone once, while the phone "
-                        + "is on Tailscale. The code is only accepted over Tailscale; after "
-                        + "that the phone signs every request, so it also works on the home network.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    // Phones that have paired for moves, so "who can start
-                    // work on this herd" is answerable without a terminal.
-                    Text(herdWatcher.pairedDeviceNames.isEmpty
-                        ? "No phone has paired yet."
-                        : "Paired: " + herdWatcher.pairedDeviceNames.joined(separator: ", ")
-                            + ". A new code forgets them.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    HStack(spacing: 6) {
-                        Text("Push key:")
-                        TextField("~/.config/apns/AuthKey_XXXXXXXXXX.p8", text: $pushKeyPath)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption.monospaced())
-                        TextField("Key ID", text: $pushKeyID)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption.monospaced())
-                            .frame(width: 96)
-                    }
-                    .font(.callout)
-                    .padding(.top, 4)
-
-                    Text(herdWatcher.push.isConfigured
-                        ? "Alerts are pushed to paired iPhones the moment they are raised."
-                        : "An APNs key from developer.apple.com (Keys → Apple Push "
-                            + "Notifications service) lets this Mac push alerts to a phone "
-                            + "that is asleep. Without one the phone still says them "
-                            + "whenever it reads the herd.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if alertsEnabled {
-                    // These shape *where* an alert goes, and shaping the
-                    // delivery of something switched off is noise.
-                    Text(
-                        watchesHerd
-                            ? "Turn the switch below on for your other Macs, so one event "
-                                + "does not arrive twice."
-                            : "A laptop is a poor watcher: it stops noticing the moment "
-                                + "it is closed."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    Toggle("Stay quiet — another Mac is watching", isOn: $alertsSuppressed)
-                        .font(.callout)
-                        .padding(.top, 2)
-
-                    HStack(spacing: 6) {
-                        Text("Also run:")
-                        TextField("/Users/you/.local/bin/notify-push", text: $alertCommand)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption.monospaced())
-                    }
-                    .font(.callout)
-                    .padding(.top, 4)
-
-                    Text(
-                        "A notification appears on the Mac that raised it, which is no "
-                            + "use on a machine you are not sitting at. This command is "
-                            + "run with the title and body as its two arguments — a full "
-                            + "path, and yours to choose: push, a webhook, a message."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                Text("Archive a moved session in the Claude app")
-                    .font(.body.weight(.medium))
-                Text(
-                    canArchiveInClaudeApp
-                        ? "On. After a move from this Mac, Little Herd archives the old copy "
-                            + "in the Claude app’s sidebar, so it isn’t continued twice. It does "
-                            + "this only while the Claude window is open on this desktop, and "
-                            + "only for a session with its own worktree and a title no other "
-                            + "session shares; otherwise the move tells you to."
-                        : "Little Herd can archive the old copy in the Claude app’s sidebar "
-                            + "after a move, so it isn’t continued twice. It needs Accessibility "
-                            + "access to press Archive there."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                if !canArchiveInClaudeApp {
-                    Button("Allow in Accessibility…") {
-                        DesktopAppSessions.requestAccess()
-                        canArchiveInClaudeApp = AXIsProcessTrusted()
-                    }
-                    .controlSize(.small)
-                }
-            }
-            .onAppear { canArchiveInClaudeApp = AXIsProcessTrusted() }
-
-            VStack(alignment: .leading, spacing: 7) {
-                Toggle("Carry the session’s transcript when moving work", isOn: $carriesTranscript)
-                    .font(.body.weight(.medium))
-                    .help(Text(
-                        "The machine it moves to resumes the actual session "
-                            + "rather than starting fresh from a written brief."
-                    ))
-
-                if carriesTranscript && carriesUnscrubbed {
-                    // **A privacy call-out, not a caption.** Unscrubbed is the
-                    // default, so this is the one place a person learns what a
-                    // move sends; a grey line under a toggle is easy to skip.
-                    Label {
-                        Text(
-                            "Privacy: a move sends the whole conversation to the other "
-                                + "machine, exactly as the session saw it, including any "
-                                + "passwords, API keys or tokens that appeared in files, "
-                                + "command output or anything pasted. It goes over ssh to "
-                                + "your own machine and is stored there in "
-                                + "~/.claude/projects. Turn on scrubbing below to remove "
-                                + "recognisable secrets first."
-                        )
-                        .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "hand.raised.fill")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(Color.orange)
-                    .padding(8)
-                    .background(
-                        Color.orange.opacity(0.1),
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    )
-                    .accessibilityElement(children: .combine)
-                } else {
-                    Text(
-                        !carriesTranscript
-                            ? "Off: a short brief is written instead, and the successor "
-                                + "starts from that."
-                            : "Recognisable secrets are removed before it is sent. That is "
-                                + "best-effort, not a guarantee."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-
-                // Only offered once carrying is on — there is nothing to leave
-                // unscrubbed otherwise, and an option that does nothing is worse
-                // than an absent one.
-                if carriesTranscript {
-                    Toggle("Send it unscrubbed, including secrets", isOn: Binding(
-                        get: { carriesUnscrubbed },
-                        // Turning it ON asks first; turning it OFF is immediate,
-                        // because nothing needs confirming to become safer.
-                        set: { wants in
-                            if wants { confirmingUnscrubbed = true } else { carriesUnscrubbed = false }
-                        }
-                    ))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(carriesUnscrubbed ? Color.orange : Color.secondary)
-                    .padding(.top, 2)
-                }
-            }
-            .confirmationDialog(
-                "Send transcripts unscrubbed?",
-                isPresented: $confirmingUnscrubbed,
-                titleVisibility: .visible
-            ) {
-                Button("Send everything, including secrets", role: .destructive) {
-                    carriesUnscrubbed = true
-                }
-                Button("Keep scrubbing", role: .cancel) { carriesUnscrubbed = false }
-            } message: {
-                Text(
-                    "Every byte the session saw goes to the other machine: file "
-                        + "contents, command output, anything pasted, and any API keys "
-                        + "or passwords it read. Only do this between your own machines, "
-                        + "and only if the scrub is removing something the work needs."
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                Toggle("Start CodexBar if it isn’t running", isOn: $startsUsageSource)
-                    .font(.body.weight(.medium))
-                    .help(Text(
-                        "Neither vendor writes a limit anywhere Little Herd "
-                            + "can read, so the figure comes from CodexBar. "
-                            + "When it is not running the number stops "
-                            + "moving, which looks like having no limit."
-                    ))
-
-                Text("Usage figures come from CodexBar. Without it they stop moving.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                Toggle(
-                    "Ask before a machine can take work",
-                    isOn: $requiresDestinationApproval
-                )
-                .font(.body.weight(.medium))
-                .help(Text(
-                    "Little Herd uses your own SSH access either way, so this "
-                        + "guards against dropping on the wrong machine "
-                        + "rather than against anyone reaching it."
-                ))
-
-                Text("Each machine has to be allowed once, on its own AI page.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                Toggle("Show status in menu bar", isOn: $menuBarEnabled)
-                    .font(.body.weight(.medium))
-
-                Text("The busiest machine, or whatever needs attention.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Label(
-                "No extra monitoring — it uses samples already being taken.",
-                systemImage: "leaf"
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-
-            Divider()
-
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Machines")
-                        .font(.body.weight(.medium))
-                    // **Only mentions the tick when there is one.** It
-                    // appears with "Ask before a machine can take work", so
-                    // describing it unconditionally sent anybody with that
-                    // setting off looking for a control that is not drawn.
-                    Text(
-                        requiresDestinationApproval
-                            ? "\(machineStore.machines.count) saved. Drag to reorder. Tick a machine to let work move onto it."
-                            : "\(machineStore.machines.count) saved. Drag to reorder."
-                    )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer()
-
-                Button("Add Machines…") {
-                    openWindow(id: LittleHerdWindowID.addMachines)
-                    NSApp.activate()
-                }
-            }
-
-            // A List rather than a VStack, because it is what gives rows drag
-            // reordering for free. Styled back down to the plain grouped look
-            // the rest of this window uses.
-            List {
-                ForEach(machineStore.machines) { machine in
-                    SettingsMachineRow(
-                        machine: machine,
-                        canRemove: machineStore.canRemove(machine.id),
-                        // Nothing to reorder in a herd of one, and an affordance
-                        // offering a move that cannot happen is worse than none.
-                        isReorderable: machineStore.machines.count > 1,
-                        position: position(of: machine.id),
-                        onRemove: { remove(machine.id) },
-                        onConnect: { configuringNAS = machine },
-                        onMove: { move(machine.id, by: $0) },
-                        credentialsRevision: credentialsRevision
-                    )
-                    .listRowInsets(
-                        EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
-                    )
-                    .listRowSeparator(.visible)
-                    .listRowBackground(Color.clear)
-                }
-                .onMove { source, destination in
-                    machineStore.move(fromOffsets: source, toOffset: destination)
-                    onConfigurationsChanged(machineStore.machines)
-                }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .scrollDisabled(true)
-            .frame(height: CGFloat(machineStore.machines.count) * 38 + 4)
-            .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: HerdRadius.surface))
+        TabView {
+            general
+                .tabItem { Label("General", systemImage: "gearshape") }
+            machines
+                .tabItem { Label("Machines", systemImage: "desktopcomputer") }
+            handoffs
+                .tabItem { Label("Handoffs", systemImage: "arrow.right.arrow.left") }
+            advanced
+                .tabItem { Label("Advanced", systemImage: "slider.horizontal.3") }
         }
-        .padding(24)
-        .frame(width: 420)
+        .frame(width: 560, height: 412)
         .onChange(of: alertsEnabled && watchesHerd && !alertsSuppressed) {
             model.updateWatcherFromPreferences()
         }
@@ -1090,6 +747,184 @@ private struct LittleHerdSettingsView: View {
                 credentialsRevision += 1
             }
         }
+    }
+
+    private var general: some View {
+        Form {
+            Section("Appearance") {
+                Toggle("Show status in menu bar", isOn: $menuBarEnabled)
+                    .help("Shows the busiest machine or the one that needs attention.")
+            }
+
+            Section("Notifications") {
+                Toggle("Notify me when a machine needs attention", isOn: $alertsEnabled)
+                    .help("Alerts for low disk space, critical memory pressure, and unreachable machines.")
+                if alertsEnabled {
+                    Toggle("Stay quiet when another Mac is watching", isOn: $alertsSuppressed)
+                        .help("Turn on for a Mac that should leave alerts to your designated watcher.")
+                }
+            }
+
+            Section("Usage") {
+                Toggle("Start CodexBar automatically", isOn: $startsUsageSource)
+                    .help("Little Herd uses CodexBar to refresh Codex and Claude usage figures.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var machines: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Saved machines").font(.headline)
+                    Text(
+                        requiresDestinationApproval
+                            ? "Drag to reorder. Check a machine to allow handoffs to it."
+                            : "Drag to reorder."
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Add Machines…") {
+                    openWindow(id: LittleHerdWindowID.addMachines)
+                    NSApp.activate()
+                }
+            }
+            List {
+                ForEach(machineStore.machines) { machine in
+                    SettingsMachineRow(
+                        machine: machine,
+                        canRemove: machineStore.canRemove(machine.id),
+                        isReorderable: machineStore.machines.count > 1,
+                        position: position(of: machine.id),
+                        onRemove: { remove(machine.id) },
+                        onConnect: { configuringNAS = machine },
+                        onMove: { move(machine.id, by: $0) },
+                        credentialsRevision: credentialsRevision
+                    )
+                    .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
+                    .listRowSeparator(.visible)
+                }
+                .onMove { source, destination in
+                    machineStore.move(fromOffsets: source, toOffset: destination)
+                    onConfigurationsChanged(machineStore.machines)
+                }
+            }
+            .listStyle(.inset)
+        }
+        .padding(20)
+    }
+
+    private var handoffs: some View {
+        Form {
+            Section("Destinations") {
+                Toggle("Ask before a machine can take work", isOn: $requiresDestinationApproval)
+                    .help("Approve each destination once in Machines or on its AI page.")
+            }
+
+            Section("Conversation") {
+                Toggle("Carry the session’s transcript", isOn: $carriesTranscript)
+                if carriesTranscript {
+                    if carriesUnscrubbed {
+                        Label(
+                            "Moves copy the full conversation over SSH, including secrets in files, output, or pasted text. The transcript is stored in ~/.claude/projects on the destination.",
+                            systemImage: "hand.raised.fill"
+                        )
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Toggle("Send the transcript without scrubbing", isOn: Binding(
+                        get: { carriesUnscrubbed },
+                        set: { wants in
+                            if wants { confirmingUnscrubbed = true } else { carriesUnscrubbed = false }
+                        }
+                    ))
+                    .help("Scrubbing removes recognizable secrets on a best-effort basis.")
+                } else {
+                    Text("The next session starts with a short handoff brief.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section("Claude app") {
+                if canArchiveInClaudeApp {
+                    Label("Archive the old session after a move", systemImage: "checkmark.circle")
+                        .help("Available while Claude is open, for sessions with a dedicated worktree and a unique title.")
+                } else {
+                    LabeledContent("Archive the old session after a move") {
+                        Button("Allow in Accessibility…") {
+                            DesktopAppSessions.requestAccess()
+                            canArchiveInClaudeApp = AXIsProcessTrusted()
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { canArchiveInClaudeApp = AXIsProcessTrusted() }
+        .confirmationDialog(
+            "Send transcripts unscrubbed?",
+            isPresented: $confirmingUnscrubbed,
+            titleVisibility: .visible
+        ) {
+            Button("Send everything, including secrets", role: .destructive) {
+                carriesUnscrubbed = true
+            }
+            Button("Keep scrubbing", role: .cancel) { carriesUnscrubbed = false }
+        } message: {
+            Text("The destination will receive everything the session saw, including file contents, command output, pasted text, passwords, and API keys.")
+        }
+    }
+
+    private var advanced: some View {
+        Form {
+            Section("Herd watcher") {
+                Toggle("This Mac watches the herd continuously", isOn: $watchesHerd)
+                    .help("Use a Mac that stays awake with Little Herd running.")
+                if watchesHerd {
+                    DisclosureGroup("iPhone pairing") {
+                        Text(herdServingStatus)
+                            .foregroundStyle(.secondary)
+                        LabeledContent("Pairing code") {
+                            HStack {
+                                Text(herdWatcher.pairingCode)
+                                    .monospacedDigit()
+                                    .textSelection(.enabled)
+                                Button("New code") { herdWatcher.regeneratePairingCode() }
+                                    .help("Resets paired devices. Pair again on the iPhone.")
+                            }
+                        }
+                        Text("Enter the code in Little Herd on your iPhone while connected to Tailscale.")
+                            .foregroundStyle(.secondary)
+                        Text(herdWatcher.pairedDeviceNames.isEmpty
+                             ? "No phones paired."
+                             : "Paired: " + herdWatcher.pairedDeviceNames.joined(separator: ", "))
+                            .foregroundStyle(.secondary)
+                    }
+                    DisclosureGroup("Push delivery") {
+                        TextField("APNs key path", text: $pushKeyPath, prompt: Text("Path to .p8 file"))
+                        TextField("APNs key ID", text: $pushKeyID)
+                        Text(herdWatcher.push.isConfigured
+                             ? "Push alerts are enabled for paired iPhones."
+                             : "Add an Apple Push Notification service key to deliver alerts while a paired iPhone is asleep.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if alertsEnabled {
+                Section("Notifications") {
+                    DisclosureGroup("Custom alert command") {
+                        TextField("Executable", text: $alertCommand, prompt: Text("Absolute path"))
+                        Text("Little Herd passes the notification title and message as arguments.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
     }
 
     private func remove(_ machineID: MachineID) {
