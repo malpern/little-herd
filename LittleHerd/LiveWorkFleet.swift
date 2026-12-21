@@ -547,16 +547,33 @@ private struct LiveAgentActivityRow: View {
             .layoutPriority(1)
             Spacer(minLength: 0)
             if session.state == .active, let percent = session.liveProcessCPUPercent {
-                let cores = percent / 100
-                Text("\(cores.formatted(.number.precision(.fractionLength(1)))) cores")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(cores >= 1 ? Color.primary : .secondary)
-                    .help("Local process CPU · 1.0 equals one logical core")
-                    .accessibilityLabel(Text("\(cores.formatted(.number.precision(.fractionLength(1)))) CPU cores"))
-                    .fixedSize()
+                agentLoad(cores: percent / 100)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func agentLoad(cores: Double) -> some View {
+        let label = cores.formatted(.number.precision(.fractionLength(1)))
+        return VStack(alignment: .trailing, spacing: 4) {
+            Text("\(label) cores")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(cores >= 1 ? Color.primary : .secondary)
+            HStack(spacing: 2) {
+                ForEach(0..<4) { core in
+                    let fill = min(max(cores - Double(core), 0), 1)
+                    Capsule().fill(.quaternary)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Color.accentColor.opacity(0.8)).frame(width: 10 * fill)
+                        }
+                        .frame(width: 10, height: 3)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .fixedSize()
+        .accessibilityLabel(Text("\(label) CPU cores"))
+        .help("Local process CPU. Each segment is one logical core. The bar tops out at four.")
     }
 }
 
