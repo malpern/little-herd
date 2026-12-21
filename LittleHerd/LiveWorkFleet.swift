@@ -53,6 +53,7 @@ extension LiveWork.Event {
     }
 
     var boardCheckTitle: String {
+        if let checkTitle { return checkTitle }
         if let operation = operation ?? builds?.last?.operation {
             switch operation {
             case "swift-test": return "Swift tests"
@@ -75,9 +76,17 @@ extension LiveWork.Event {
         if let state {
             let status: String
             switch state {
+            case "planned":
+                status = plannedDestination.map { "\($0) planned" } ?? "Planned"
+            case "blocked":
+                status = "Waiting for capacity"
             case "running":
-                let destination = LiveWorkHost(rawValue: host ?? "")?.name
-                status = executionHost != nil ? "Running" : destination.map { "Preparing on \($0)" } ?? "Preparing"
+                let destination = plannedDestination
+                if phase == "verifying" {
+                    status = "Verifying"
+                } else {
+                    status = executionHost != nil ? "Running" : destination.map { "Preparing on \($0)" } ?? "Preparing"
+                }
             case "queued", "reserved", "starting":
                 let destination = LiveWorkHost(rawValue: host ?? target ?? "")?.name
                 status = destination.map { "\(state.capitalized) for \($0)" } ?? state.capitalized
@@ -284,6 +293,15 @@ struct LiveWorkFleet: View {
                 Divider()
                 ForEach(checks.prefix(3)) { event in
                     checkButton(event)
+                }
+                if checks.count > 3 {
+                    DisclosureGroup("\(checks.count - 3) more checks") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(checks.dropFirst(3)) { event in
+                                checkButton(event)
+                            }
+                        }.padding(.top, 5)
+                    }.font(.caption)
                 }
                 if let suggestion { checkButton(suggestion) }
                 if let incoming {

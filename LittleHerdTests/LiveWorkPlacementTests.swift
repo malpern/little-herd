@@ -64,6 +64,34 @@ struct LiveWorkPlacementTests {
         #expect(started.executionEvidence == "Herd worker confirmed the start")
     }
 
+    @Test
+    func typedPortableCheckShowsLinuxBeforeAndAfterTheWorkerStarts() throws {
+        let fixture = [
+            "id": "portable", "source": "air", "host": "linux",
+            "provider": "claude", "project": "little-herd", "choice": "check",
+            "checkTitle": "Observation CLI tests", "lane": "herd-portable", "job": "worker"
+        ]
+        func decode(state: String, executed: Bool, count: Int? = nil) throws -> LiveWork.Event {
+            var values: [String: Any] = fixture
+            values["at"] = 10
+            values["state"] = state
+            values["executed"] = executed
+            values["verifiedCount"] = count
+            return try JSONDecoder().decode(LiveWork.Event.self, from: JSONSerialization.data(withJSONObject: values))
+        }
+        let planned = try decode(state: "planned", executed: false)
+        let started = try decode(state: "running", executed: true)
+        let passed = try decode(state: "passed", executed: true, count: 7)
+
+        #expect(planned.boardCheckTitle == "Observation CLI tests")
+        #expect(planned.boardCheckStatus == "Linux planned")
+        #expect(planned.boardHost == .air)
+        #expect(started.startedRemotely(since: planned))
+        #expect(passed.boardHost == .linux)
+        #expect(passed.actualDestination == "Linux")
+        #expect(passed.verifiedCount == 7)
+    }
+
     @Test(arguments: [
         ("Micah’s MacBook Air", LiveWorkHost.air),
         ("micahs-macbook-air", .air),

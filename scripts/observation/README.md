@@ -267,6 +267,61 @@ mac (KeyPath) or portable. Pausing closes pending reservations for that check
 and leaves launched work alone. Use `enable` to reopen it. The global pause
 below takes precedence.
 
+## Reusable check types
+
+Codex and Claude Code can split work by naming independent checks. The planner
+and approval flow are shared. A recipe supplies the reviewed command, source
+policy, host capabilities and verifier. The CLI accepts a check type or an
+existing pilot alias. It accepts no command text or caller-selected source.
+
+\`\`\`sh
+herd job types
+herd job types --project keypath
+herd job plan portable --project keypath --agent codex
+herd job plan portable --project little-herd --agent claude
+herd job plan-set portable,mac-test --project little-herd --agent codex
+herd job status ID
+herd live
+\`\`\`
+
+A plan-set returns a batch ID and a separate reviewable ID, revision, host and
+reason for each check. It starts no jobs. Review and approve each ID individually.
+In Work Placement, choose **Checks → More → Review Mac and Linux Checks…** for
+the same split plan. **Live → Machines** shows a plan on the requesting Mac,
+moves it when the worker confirms execution, and keeps its result on the worker
+that ran it. An unavailable Linux worker holds its own queue without blocking
+an unrelated Mac check. Mac reservation limits and the global pause still apply.
+
+| Check type | KeyPath | Little Herd |
+| --- | --- | --- |
+| \`portable\` | Rust/Kanata simulations and script checks on Linux | Seven observation CLI suites on Linux |
+| \`mac-test\` | Focused profile tests on the Mini | Workload tests on an eligible Mac |
+| \`mac-suite\` | Use KeyPath's existing full verification workflow | Full Mac suite |
+| \`simulator\` | — | Shared Swift build for a reviewed iOS or tvOS runtime |
+
+### Little Herd portable worker
+
+Use the reviewed worker on Linux and the matching coordinator on the Mini.
+The Linux checkout needs Git, Python 3.9 or newer, and jq. The verifier runs
+the same seven Python suites used by Ubuntu CI. A pass requires a clean
+exact-revision checkout, a stable toolchain, and positive evidence from every
+suite. The source lives in a private checkout under \`~/local-code/little-herd-worktrees\`.
+The test inputs and logs stay in the worker account.
+
+Before enabling this lane, independently review the pushed Little Herd main
+revision, then install the same private \`little-herd-portable.json\` under
+\`~/.config/little-herd-observe\` on the Mini and Linux. It holds \`sha\` (the
+reviewed 40-character main commit) and \`implemented\` (its Git committer time
+as Unix seconds). Neither the request nor its agent can change this pin. The
+worker refuses a moved main. Review a new revision before updating both pins.
+The separate KeyPath trust file and verification rules still apply to KeyPath.
+
+Disable the new lane with \`herd job disable herd-portable\`. Leave any in-flight
+job to finish or reconcile. To roll back a worker upgrade, restore the previous
+worker and its matching coordinator after the queue is clear. An isolated
+qualification can instead use separate coordinator and worker stores and pins,
+so its results and approvals stay outside the active trial.
+
 ## Opt-in KeyPath jobs
 
 Choose **KeyPath** in Checks. Profile tests run on the Mini and portable

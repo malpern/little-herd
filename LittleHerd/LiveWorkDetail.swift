@@ -44,6 +44,11 @@ extension LiveWork.Event {
         return target.map { LiveWorkHost(rawValue: $0)?.name ?? $0.capitalized }
     }
 
+    var plannedDestination: String? {
+        guard job != nil, let host else { return nil }
+        return LiveWorkHost(rawValue: host)?.name
+    }
+
     var actualDestination: String? {
         if let executionHost { return executionHost.name }
         if choice == "build", let receipt = builds?.first {
@@ -171,11 +176,11 @@ struct LiveWorkDetail: View {
         }
         HStack(spacing: 5) {
             Text(origin).fontWeight(.semibold)
-            if let destination = event.actualDestination ?? event.suggestedDestination, origin != destination {
+            if let destination = event.actualDestination ?? event.plannedDestination ?? event.suggestedDestination, origin != destination {
                 Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(destination).fontWeight(.semibold)
                 if event.actualDestination == nil {
-                    Text("Suggested").foregroundStyle(.secondary)
+                    Text(event.plannedDestination != nil ? "Planned" : "Suggested").foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
@@ -188,8 +193,12 @@ struct LiveWorkDetail: View {
         }
         Text(event.boardCheckStatus).font(.callout.weight(.medium))
             .foregroundStyle(event.hasBoardFailure ? Color.red : Color.primary)
-        if let evidence = event.executionEvidence {
-            Text(evidence).font(.caption).foregroundStyle(.secondary).lineLimit(compact ? 2 : nil)
+        let explanation = switch event.state {
+        case "blocked", "refused", "failed", "unknown": event.routingReason ?? event.executionEvidence
+        default: event.executionEvidence ?? event.route
+        }
+        if let explanation {
+            Text(explanation).font(.caption).foregroundStyle(.secondary).lineLimit(compact ? 2 : nil)
         }
         if !compact {
             Divider()
@@ -198,8 +207,18 @@ struct LiveWorkDetail: View {
                 if let destination = event.suggestedDestination {
                     LabeledContent("Suggestion", value: destination)
                 }
+                if let destination = event.plannedDestination, event.actualDestination == nil {
+                    LabeledContent("Planned for", value: destination)
+                }
                 if let destination = event.actualDestination {
                     LabeledContent("Executed on", value: destination)
+                }
+                if let count = event.verifiedCount {
+                    if event.lane == "herd-portable" {
+                        LabeledContent("Verified suites", value: count.formatted())
+                    } else if event.lane == "portable" {
+                        LabeledContent("Verified simulations", value: count.formatted())
+                    }
                 }
                 if event.target != nil {
                     LabeledContent("Agent response", value: event.response)

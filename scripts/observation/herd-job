@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Opt-in KeyPath pilot. The Mini owns the queue. Each destination owns start and completion."""
+"""Reviewed checks. The Mini owns the queue. Each destination owns start and completion."""
 
 import argparse
 import contextlib
@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import NamedTuple
 import uuid
 
 HOME = Path.home()
@@ -27,7 +28,6 @@ HERE = Path(__file__).resolve()
 ORIGIN = "https://github.com/malpern-labs/KeyPath.git"
 KANATA = "https://github.com/malpern/kanata.git"
 FILTER = "KarabinerProfileSelectionTests"
-TARGET = {"mac": "mini", "portable": "linux"}
 ACTIVE = {"reserved", "starting", "running", "unknown"}
 FINAL = {"passed", "failed", "refused", "cancelled"}
 ENV = dict(
@@ -136,13 +136,73 @@ SIM = {
     "ios": ("iOS-27.3@24C64", "iphonesimulator", "24C60", "IOSSimulator"),
     "tvos": ("tvOS-27.3@24K310", "appletvsimulator", "24K308", "TVOSSimulator"),
 }
-HERD = {
-    "workload": "HerdWorkloadTests",
-    "suite": "Full Mac test suite",
-    "ios": "iOS shared Swift build",
-    "tvos": "tvOS shared Swift build",
-    "warm": "Prepare source cache",
+# Public types describe what an agent wants. Recipes select only reviewed
+# commands; the durable lane IDs keep existing queues and receipts readable.
+class CheckRecipe(NamedTuple):
+    project: str
+    kind: str
+    title: str
+    hosts: tuple
+    resource_class: str = ""
+    route: str = ""
+
+
+RECIPES = {
+    "mac": CheckRecipe(
+        "keypath", "mac-test", "Profile tests", ("mini",), "unsigned-swift",
+        "Unsigned Swift requires the approved Mini. The Air stays available for editing.",
+    ),
+    "portable": CheckRecipe(
+        "keypath", "portable", "Kanata simulator and script checks", ("linux",), "portable-rust",
+        "Kanata and the script checks use the approved Linux Rust toolchain.",
+    ),
+    "workload": CheckRecipe("little-herd", "mac-test", "Workload tests", ("air", "mini")),
+    "suite": CheckRecipe("little-herd", "mac-suite", "Full Mac test suite", ("air", "mini")),
+    "ios": CheckRecipe("little-herd", "simulator", "iOS shared Swift build", ("air", "mini")),
+    "tvos": CheckRecipe("little-herd", "simulator", "tvOS shared Swift build", ("air", "mini")),
+    "warm": CheckRecipe("little-herd", "prepare-source", "Prepare source cache", ("air", "mini")),
+    "herd-portable": CheckRecipe(
+        "little-herd", "portable", "Observation CLI tests", ("linux",), "portable-python",
+        "The observation CLI tests run on Linux with Python and jq.",
+    ),
 }
+HERD = {lane: recipe.title for lane, recipe in RECIPES.items() if recipe.project == "little-herd"}
+TARGET = {lane: recipe.hosts[0] for lane, recipe in RECIPES.items() if len(recipe.hosts) == 1}
+PORTABLE_SUITES = ("herd", "jobs", "handoff", "effectiveness", "live", "observe", "receipts")
+
+
+def catalog(project=None):
+    return [
+        dict(project=recipe.project, checkType=recipe.kind, title=recipe.title,
+             hosts=recipe.hosts, lane=lane, runtime=SIM[lane][0] if lane in SIM else None)
+        for lane, recipe in RECIPES.items()
+        if project is None or recipe.project == project
+    ]
+
+
+def resolve_check(project, check, runtime):
+    # Keep the pilot's documented CLI aliases.
+    check = {"mac": "mac-test", "suite": "mac-suite", "warm": "prepare-source"}.get(check, check)
+    for recipe in catalog(project):
+        if recipe["checkType"] == check and recipe["runtime"] == (
+            runtime if check == "simulator" else None
+        ):
+            return recipe["lane"]
+    raise ValueError("check type or simulator runtime unavailable for this project")
+
+
+def portable_herd_pin():
+    # The Linux worker has no signed app bundle. Both sides independently read
+    # this operator-reviewed source pin; an RPC cannot choose a revision.
+    data = json.loads((CONF / "little-herd-portable.json").read_text())
+    require(isinstance(data.get("sha"), str)
+            and re.fullmatch("[0-9a-f]{40}", data["sha"]), "invalid Little Herd portable pin")
+    require(type(data.get("implemented")) == int and data["implemented"] > 0,
+            "invalid Little Herd portable revision time")
+    return dict(sha=data["sha"], implemented=data["implemented"], origin=HERD_ORIGIN,
+                lane="herd-portable", verifier=1)
+
+
 TEST_NAMES = set(
     """aSaturatedMachineCarryingTheSessionsIsSaidOnce theSentenceObservesRatherThanRecommends
 aMachineWithNoSustainedAverageIsNotCalledIdle anUnmeasuredMachineDoesNotCrowdOutARealIdleOne
@@ -153,6 +213,8 @@ oneSessionIsNotPluralised""".split()
 
 
 def manifest(lane):
+    if lane == "herd-portable":
+        return portable_herd_pin()
     return (
         dict(
             HERD_PIN,
@@ -177,7 +239,7 @@ def herd_inputs(work, p):
         "source mismatch",
     )
     require(
-        git(work, "hash-object", HERD_LOCK) == p["lock"]
+        (p["lane"] == "herd-portable" or git(work, "hash-object", HERD_LOCK) == p["lock"])
         and not git(work, "status", "--porcelain", "--untracked-files=no"),
         "changed package lock or source",
     )
@@ -193,7 +255,7 @@ def herd_stage(work, p, read=git, location=cache_dir, validate=herd_inputs):
     require(remote == p["sha"], "main moved since approval")
     cache = location()
     require(not cache.exists() or p["lane"] != "warm", "source already prepared")
-    warm = cache.exists()
+    warm = p["lane"] != "herd-portable" and cache.exists()
     if warm:
         require(read(cache, "rev-parse", "HEAD") == remote, "cache identity mismatch")
         read(work, "fetch", "--no-tags", "--update-shallow", cache.as_uri(), "HEAD")
@@ -206,6 +268,13 @@ def herd_stage(work, p, read=git, location=cache_dir, validate=herd_inputs):
 
 
 def herd_tools(lane, work):
+    if lane == "herd-portable":
+        require(platform.system() == "Linux", "requires Linux")
+        python = output("/usr/bin/python3", "--version", cwd=work)
+        version = re.fullmatch(r"Python (\d+)\.(\d+)\.\d+", python)
+        require(version and tuple(map(int, version.groups())) >= (3, 9), "requires Python 3.9 or newer")
+        require(os.access("/usr/bin/jq", os.X_OK), "requires jq")
+        return f"linux-{platform.machine()}-{python}"
     require(
         platform.system() == "Darwin" and platform.machine() == "arm64",
         "requires Apple silicon",
@@ -344,6 +413,28 @@ def herd_command(lane, work):
         "LittleHerd/HerdByteCount.swift",
         "LittleHerd/SSHHostName.swift",
     ]
+
+
+def portable_suite(work, log, run=sp.call):
+    completed = []
+    for suite in PORTABLE_SUITES:
+        script = f"scripts/observation/test_{suite}.py"
+        code = run(
+            ["/usr/bin/python3", "-IB", script], cwd=work, env=ENV,
+            stdin=sp.DEVNULL, stdout=log, stderr=sp.STDOUT, timeout=120,
+        )
+        if code:
+            return code
+        completed.append(suite)
+    log.write(("\n" + json.dumps({"portableSuites": completed}) + "\n").encode())
+    return 0
+
+
+def verify_portable_suite(raw):
+    result = json.loads(raw.strip().splitlines()[-1]) if raw.strip() else {}
+    require(result.get("portableSuites") == list(PORTABLE_SUITES),
+            "missing Little Herd portable suite evidence")
+    return len(PORTABLE_SUITES)
 
 
 def herd_verify(lane, work, read=output, location=cache_dir):
@@ -577,7 +668,7 @@ def capacity(role, inside=False, lane=None):
     fresh = h["sample"](role)
     reason = limits(fresh, role, time.time(), inside)
     require(not reason, reason)
-    if lane in HERD:
+    if lane in RECIPES:
         require(not disabled(lane).exists(), "check paused")
     if lane in SIM:
         require(not fresh["simulators"], "simulator in use")
@@ -646,7 +737,7 @@ def in_slot(rid):
         row = records[rid]
         require(
             row["state"] == "running"
-            and (row["lane"] == "mac" or row["lane"] in HERD)
+            and RECIPES[row["lane"]].hosts != ("linux",)
             and row["phase"] == "slot",
             "invalid slot",
         )
@@ -710,14 +801,15 @@ def execute(rid):
             envID = toolchain(lane, work)
         capacity(host, lane=lane)
         now = time.time()
+        direct = lane in ("portable", "herd-portable", "warm")
         worker_record(
             ROOT,
             rid,
-            phase="executing" if lane in ("portable", "warm") else "slot",
+            phase="executing" if direct else "slot",
             prepared=now,
             environment=envID,
             cache=identity([envID, p, lane]),
-            **({"executionStart": now} if lane in ("portable", "warm") else {}),
+            **({"executionStart": now} if direct else {}),
         )
         command = (
             [HOME / ".local/bin/build-slot", "--", HERE, "slot", rid]
@@ -726,14 +818,18 @@ def execute(rid):
         )
         if lane == "warm":
             command = ["/usr/bin/git", "-C", work, "fsck", "--no-dangling"]
+        result.update(state="failed", reason="execution interrupted")
         with log.open("xb") as f:
-            code = sp.call(
-                command,
-                cwd=work,
-                stdout=f,
-                stderr=sp.STDOUT,
-                env=dict(ENV, XDG_CACHE_HOME=str(work / ".herd-cache")),
-            )
+            if lane == "herd-portable":
+                code = portable_suite(work, f)
+            else:
+                code = sp.call(
+                    command,
+                    cwd=work,
+                    stdout=f,
+                    stderr=sp.STDOUT,
+                    env=dict(ENV, XDG_CACHE_HOME=str(work / ".herd-cache")),
+                )
         result.update(state="failed", reason="verification failed", exit=code)
         worker_record(ROOT, rid, phase="verifying", executionEnd=time.time())
         raw = log.read_bytes()
@@ -742,7 +838,11 @@ def execute(rid):
             herd_inputs(work, p)
             require(herd_tools(lane, work) == envID, "environment changed")
             require(code == 0, "check returned nonzero")
-            count, result["artifact"] = herd_verify(lane, work)
+            if lane == "herd-portable":
+                count = verify_portable_suite(raw)
+                result["artifact"] = digest(raw)
+            else:
+                count, result["artifact"] = herd_verify(lane, work)
         else:
             source(work, p)
             require(toolchain(lane, work) == envID, "environment changed")
@@ -776,11 +876,8 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
     rid = request["id"]
     valid_id(rid)
     lane = request["lane"]
-    require(
-        (lane in HERD and role in ("mini", "air") and request["host"] == role)
-        or TARGET.get(lane) == role,
-        "wrong worker",
-    )
+    require(lane in RECIPES and role in RECIPES[lane].hosts
+            and request.get("host") == role, "wrong worker")
     with transaction(root, "worker") as records:
         if rid in records:
             row = records[rid]
@@ -896,11 +993,17 @@ def expire(records, now):
             )
 
 
+def same_pool(a, b):
+    # Keep the existing Mac admission budget. Linux has a separate worker and
+    # an uncertain Linux start holds that worker without stopping Mac checks.
+    return (a.get("host") == "linux") == (b.get("host") == "linux")
+
+
 def reserve(records, row, now):
     require(row["state"] in ("planned", "queued"), "request is not pending")
     require(
-        not any(r["state"] in ACTIVE for r in records.values()),
-        "another request owns the pilot",
+        not any(r["state"] in ACTIVE and same_pool(r, row) for r in records.values()),
+        "another request owns this worker pool",
     )
     row.update(
         state="reserved",
@@ -988,8 +1091,10 @@ def sync(root, rid, operation, call=contact, pinned=policy):
                         else (
                             receipt["count"] >= 600
                             if request["lane"] == "suite"
-                            else receipt["count"]
-                            == (10 if request["lane"] == "workload" else 1)
+                            else receipt["count"] == {
+                                "workload": 10,
+                                "herd-portable": len(PORTABLE_SUITES),
+                            }.get(request["lane"], 1)
                         )
                         and (
                             receipt["artifact"] == request["sha"]
@@ -1055,8 +1160,8 @@ def readiness(lane):
             row,
             "full" if spec else "portable",
             int(time.time()),
-            {} if spec else {"rust": "1.100.1"},
-            spec,
+            {"rust": "1.100.1"} if lane == "portable" else {},
+            spec, portable_rust=lane != "herd-portable",
         )
         reason = ", ".join(reasons)
     if (ROOT / "paused").exists() or disabled(lane).exists():
@@ -1115,7 +1220,7 @@ def events(rows):
 
 def report(rows):
     result = {}
-    for lane in (*TARGET, *HERD):
+    for lane in RECIPES:
         items = [r for r in rows if r["lane"] == lane and r["state"] in FINAL]
         passed = [r for r in items if r["state"] == "passed"]
         first = {}
@@ -1250,7 +1355,7 @@ def destination_cost(lane, host, sample, previous, rows, now, owner, local, pin)
             statistics.median([r[field] for r in subset if field in r] or [default]), 2
         )
 
-    active = next((r for r in rows if r["state"] in ACTIVE), None)
+    active = next((r for r in rows if r["state"] in ACTIVE and r.get("host") != "linux"), None)
     wait = max(1, (active.get("expectedFinish") or now + 30) - now) if active else 0
     parts = dict(
         queue=round(wait, 1) + cost("queue", 1) + 3 * (sample.get("busy") or 0),
@@ -1435,8 +1540,9 @@ def equivalent(a, b):
 
 def queue_turn(rows, row, now):
     # Only approved contenders enter the line. Older requests have first refusal until expiry.
-    waiting = [r for r in rows if r["state"] == "queued"]
-    if any(r["state"] in ACTIVE for r in rows) or (
+    peers = [r for r in rows if same_pool(r, row)]
+    waiting = [r for r in peers if r["state"] == "queued"]
+    if any(r["state"] in ACTIVE for r in peers) or (
         waiting and min(waiting, key=lambda r: r["queued"])["id"] != row["id"]
     ):
         row.setdefault("queued", now)
@@ -1448,13 +1554,65 @@ def queue_turn(rows, row, now):
     return True
 
 
+def plan_check(lane, pin, rows, owner, agent, local, group):
+    recipe = RECIPES[lane]
+    now = time.time()
+    row = dict(
+        id=uuid.uuid4().hex, project=recipe.project, lane=lane,
+        checkType=recipe.kind, checkTitle=recipe.title,
+        owner=owner, agent=agent, requested=now, local=local,
+        runtime=SIM[lane][0] if lane in SIM else None, job=recipe.title,
+        sha=pin["sha"], policy=identity(pin), implemented=pin.get("implemented"),
+    )
+    if group:
+        row["batch"] = group
+    if "kanata" in pin:
+        row["kanata"] = pin["kanata"]
+    if len(recipe.hosts) > 1:
+        row.update(placement(lane, owner, local, pin, list(rows.values())))
+        return row
+    try:
+        why, at, evidence = readiness(lane)
+    except (KeyError, ValueError, OSError):
+        why, at, evidence = "unknown or stale reading", None, {}
+    host = recipe.hosts[0]
+    prior = [
+        r for r in rows.values()
+        if r["lane"] == lane and r["sha"] == pin["sha"]
+        and r["state"] in ("passed", "failed", "refused")
+    ]
+    history = [r for r in prior if r["state"] == "passed" and r["policy"] == row["policy"]]
+    costs = {
+        k: sorted(r[k] for r in history)[len(history) // 2]
+        for k in ("queue", "transfer", "setup", "execution", "verification")
+        if history and all(k in r for r in history)
+    }
+    durations = sorted(r["setup"] for r in prior if "setup" in r and r.get("policy") == row["policy"])
+    estimate = round(sum(costs.values()), 2) if costs else None
+    row.update(
+        estimate=estimate, expectedFinish=now + estimate if estimate and not why else None,
+        choices=[dict(host=host, reason=why, parts=costs, n=len(history), warm=False,
+                      seconds=estimate)] if estimate else [],
+        retryOf=prior[-1]["id"] if prior and prior[-1]["state"] == "refused" else None,
+        estimatedSetup=durations[len(durations) // 2] if durations else None,
+        resourceClass=recipe.resource_class,
+        remedy=("Refresh fleet readings and review capacity before planning again." if why
+                else "Approve the pinned inputs to stage an isolated checkout."),
+        host=host, evidence=evidence, route=recipe.route, sample=at,
+        state="blocked" if why else "planned",
+        reason=why or "capacity available, exact checkout required",
+        readiness=("unknown" if "unknown" in why else "blocked" if why else "safely preparable"),
+    )
+    return row
+
+
 def coordinator(
     action, arg, owner, agent="manual", project="keypath", runtime=None, local=False
 ):
     require(agent in ("manual", "codex", "claude"), "unknown requester")
     require(project in ("keypath", "little-herd"), "unknown project")
     if action in ("disable", "enable"):
-        require(arg in (*HERD, *TARGET), "unknown check")
+        require(arg in RECIPES, "unknown check")
         with transaction(ROOT, "queue") as rows:
             if action == "disable":
                 for row in rows.values():
@@ -1467,133 +1625,27 @@ def coordinator(
             else:
                 disabled(arg).unlink(missing_ok=True)
         return dict(lane=arg, disabled=disabled(arg).exists())
-    if action == "plan" and project == "little-herd":
-        lane = {
-            "mac": "workload",
-            "suite": "suite",
-            "simulator": next((k for k, v in SIM.items() if v[0] == runtime), None),
-            "warm": "warm",
-        }.get(arg)
-        require(
-            lane in HERD and (lane in SIM or runtime is None),
-            "choose mac, suite, warm or simulator with exact approved runtime",
-        )
-        pin = manifest(lane)
-        rid = uuid.uuid4().hex
+    if action == "types":
+        return catalog(project)
+    if action in ("plan", "plan-set"):
+        batch = action == "plan-set"
+        checks = (arg or "").split(",") if batch else [arg]
+        require(not batch or 2 <= len(checks) <= 4, "request two to four check types")
+        require(runtime is None or "simulator" in checks, "runtime applies only to a simulator")
+        lanes = [resolve_check(project, check, runtime) for check in checks]
+        require(len(set(lanes)) == len(lanes), "request each check only once")
+        require(not local or all(owner in RECIPES[lane].hosts for lane in lanes),
+                "a requested check is unavailable locally")
+        pins = [manifest(lane) for lane in lanes]
+        group = uuid.uuid4().hex if batch else None
         with transaction(ROOT, "queue") as rows:
             expire(rows, time.time())
-            decision = placement(lane, owner, local, pin, list(rows.values()))
-            row = rows[rid] = dict(
-                id=rid,
-                project=project,
-                requested=time.time(),
-                owner=owner,
-                agent=agent,
-                job=HERD[lane],
-                lane=lane,
-                policy=identity(pin),
-                sha=pin["sha"],
-                implemented=pin["implemented"],
-                local=local,
-                runtime=runtime,
-                **decision,
-            )
-            return row
-    if action == "plan":
-        require(
-            not local or TARGET.get(arg) == owner, "this check is unavailable locally"
-        )
-        require(runtime is None, "no simulator for KeyPath")
-        require(arg in TARGET, "choose mac or portable")
-        p = policy()
-        try:
-            why, at, evidence = readiness(arg)
-        except (KeyError, ValueError, OSError):
-            why, at, evidence = "unknown or stale reading", None, {}
-        rid = uuid.uuid4().hex
-        with transaction(ROOT, "queue") as rows:
-            prior = [
-                r
-                for r in rows.values()
-                if r["lane"] == arg
-                and r["sha"] == p["sha"]
-                and r["state"] in ("passed", "failed", "refused")
+            plans = [
+                plan_check(lane, pin, rows, owner, agent, local, group)
+                for lane, pin in zip(lanes, pins)
             ]
-            durations = [
-                r["setup"]
-                for r in prior
-                if "setup" in r and r.get("policy") == identity(p)
-            ]
-            history = [
-                r
-                for r in prior
-                if r["state"] == "passed" and r["policy"] == identity(p)
-            ]
-            costs = {
-                k: sorted(r[k] for r in history)[len(history) // 2]
-                for k in ("queue", "transfer", "setup", "execution", "verification")
-                if history and all(k in r for r in history)
-            }
-            estimate = round(sum(costs.values()), 2) if costs else None
-            row = rows[rid] = dict(
-                project="keypath",
-                estimate=estimate,
-                expectedFinish=time.time() + estimate if estimate and not why else None,
-                choices=(
-                    [
-                        dict(
-                            host=TARGET[arg],
-                            reason=why,
-                            parts=costs,
-                            n=len(history),
-                            warm=False,
-                            seconds=estimate,
-                        )
-                    ]
-                    if estimate
-                    else []
-                ),
-                implemented=p.get("implemented"),
-                retryOf=(
-                    prior[-1]["id"]
-                    if prior and prior[-1]["state"] == "refused"
-                    else None
-                ),
-                estimatedSetup=(
-                    sorted(durations)[len(durations) // 2] if durations else None
-                ),
-                resourceClass="unsigned-swift" if arg == "mac" else "portable-rust",
-                remedy=(
-                    "Refresh fleet readings and review capacity before planning again."
-                    if why
-                    else "Approve the pinned inputs to stage an isolated checkout."
-                ),
-                id=rid,
-                lane=arg,
-                host=TARGET[arg],
-                owner=owner,
-                agent=agent,
-                evidence=evidence,
-                route=(
-                    "Unsigned Swift requires the approved Mini. The Air is reserved for interactive work."
-                    if arg == "mac"
-                    else "The portable verifier needs the approved Linux Rust environment. Both Macs stay available."
-                ),
-                sha=p["sha"],
-                kanata=p["kanata"],
-                policy=identity(p),
-                requested=time.time(),
-                sample=at,
-                state="blocked" if why else "planned",
-                reason=why or "capacity available, exact checkout required",
-                job=FILTER if arg == "mac" else "portable.py",
-                readiness=(
-                    "unknown"
-                    if "unknown" in why
-                    else "blocked" if why else "safely preparable"
-                ),
-            )
-            return row
+            rows.update((plan["id"], plan) for plan in plans)
+        return dict(batch=group, checks=plans) if batch else plans[0]
     if action in ("list", "report", "events", "activity"):
         with transaction(ROOT, "queue") as rows:
             expire(rows, time.time())
@@ -1626,7 +1678,7 @@ def coordinator(
                 return dict(
                     jobs=items,
                     metrics=report(items),
-                    disabled=[k for k in (*TARGET, *HERD) if disabled(k).exists()],
+                    disabled=[k for k in RECIPES if disabled(k).exists()],
                     at=time.time(),
                 )
             if action == "events":
@@ -1660,7 +1712,7 @@ def coordinator(
         require(row["policy"] == identity(manifest(row["lane"])), "policy changed")
         require(row["state"] in ("planned", "queued", "reserved"), "already launched")
         lane = row["lane"]
-        if lane in HERD:
+        if len(RECIPES[lane].hosts) > 1:
             d = placement(
                 lane,
                 row["owner"],
@@ -1733,12 +1785,13 @@ def coordinator(
 
 def main():
     os.umask(0o077)
-    role = json.loads((CONF / "config.json").read_text())["role"]
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "action",
         choices=[
             "plan",
+            "plan-set",
+            "types",
             "disable",
             "enable",
             "approve",
@@ -1757,24 +1810,30 @@ def main():
             "slot",
         ],
     )
-    parser.add_argument("arg", nargs="?")
+    parser.add_argument(
+        "arg", nargs="?", help="check type, comma-separated types for plan-set, or exact job ID"
+    )
     parser.add_argument(
         "--agent", choices=("manual", "codex", "claude"), default="manual"
     )
     parser.add_argument(
-        "--project", choices=["keypath", "little-herd"], default="keypath"
+        "--project", choices=["keypath", "little-herd"]
     )
     parser.add_argument("--runtime")
     parser.add_argument("--local", action="store_true")
     args = parser.parse_args()
     action, arg = args.action, args.arg
-    if action != "plan" and (
-        args.runtime
-        or args.local
-        or args.project != "keypath"
-        or args.agent != "manual"
+    if action not in ("plan", "plan-set") and (
+        args.runtime or args.local or args.agent != "manual"
+        or (action != "types" and args.project not in (None, "keypath"))
     ):
-        parser.error("placement options apply only to plan")
+        parser.error("placement options apply only to planning")
+    if action == "types":
+        # The catalog is static and works before an observer is configured.
+        print(json.dumps(catalog(args.project)))
+        return
+    role = json.loads((CONF / "config.json").read_text())["role"]
+    args.project = args.project or "keypath"
     if action in ("execute", "slot"):
         valid_id(arg)
         return (execute if action == "execute" else in_slot)(arg)

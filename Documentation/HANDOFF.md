@@ -2613,8 +2613,16 @@ outside the trial. No changes to KeyPath’s dispatcher or CI.
 
 #### Phase 6 — Cover everyday development work
 
-Planned. Extend the pilot beyond the two full checks to more Xcode
-builds, booted simulator tests and proven portable checks. Record each
+Reusable check types now have an opt-in KeyPath and Little Herd pilot. One plan
+can return separately approved Mac and Linux checks, with an independently
+reviewed recipe and source policy for each. Linux and Mac approval queues can
+make progress independently. Live shows the planned host, moves the row on a
+confirmed start, and retains the verified result. The Little Herd Linux lane runs
+the seven existing observation CLI suites. See [the portable worker setup](../scripts/observation/README.md#reusable-check-types).
+Keep isolated qualification outside the working-week trial.
+
+Still planned. Extend the pilot to more Xcode builds and booted simulator tests.
+Record each
 task’s required tools, operating system, data access and verification steps
 without hardcoding a destination. Keep signing and devices on authorized
 hosts and guests under vm-lab. Design and review scoped local-only snapshots

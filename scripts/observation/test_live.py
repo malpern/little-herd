@@ -39,6 +39,17 @@ def check(provider):
             )["events"]
 
         assert len(feed()) == 2  # Time and provider are not proof.
+        portable = dict(
+            job, id="f" * 32, lane="herd-portable", checkType="portable",
+            checkTitle="Observation CLI tests", state="passed", host="linux",
+            phase="complete", executionStart=103, count=7,
+            route="Observation CLI tests run on Linux.",
+        )
+        result = h["timeline"]([], [portable], 105)[0]
+        assert (result["source"], result["host"], result["executed"]) == ("air", "linux", True)
+        assert (result["checkType"], result["verifiedCount"]) == ("portable", 7)
+        assert result["checkTitle"] == "Observation CLI tests"
+        assert "PRIVATE" not in json.dumps(result)
         for edit in [
             dict(owner="mini"),
             dict(agent="manual"),
