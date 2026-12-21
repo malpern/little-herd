@@ -411,8 +411,11 @@ struct LiveWorkFleet: View {
                         Button {
                             showsInspector = false
                         } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).keyboardShortcut(.cancelAction)
                         .accessibilityLabel("Close inspector")

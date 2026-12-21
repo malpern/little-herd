@@ -135,7 +135,7 @@ struct LiveWorkDetail: View {
             }
             .foregroundStyle(isCurrent ? session.liveStateColor : Color.secondary)
             Spacer(minLength: 6)
-            Text(session.updatedAt, style: .relative).foregroundStyle(.secondary)
+            Text("Updated \(session.updatedAt, style: .relative) ago").foregroundStyle(.secondary)
         }
         .font(.caption.weight(.medium))
         if let activity = session.statusLine, !activity.isEmpty, activity != session.liveTitle {
