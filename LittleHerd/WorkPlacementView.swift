@@ -801,8 +801,6 @@ private struct ProjectChecks: View {
                 }
                 if let blocker = row.sourceBlocker {
                     Section("Before this check can run") {
-                        Label(row.reason, systemImage: "exclamationmark.circle")
-                            .foregroundStyle(.orange)
                         if let remedy = row.remedy { Text(remedy).foregroundStyle(.secondary) }
                         if !row.sha.isEmpty {
                             LabeledContent("Revision", value: String(row.sha.prefix(9)))
@@ -854,7 +852,7 @@ private struct ProjectChecks: View {
                                 }
                             }
                         }
-                        if let remedy = row.remedy { Text(remedy) }
+                        if row.sourceBlocker == nil, let remedy = row.remedy { Text(remedy) }
                     }
                     DisclosureGroup("Timeline", isExpanded: $showDetails) { JobTimeline(row: row).padding(.vertical, 6) }
                     DisclosureGroup("Technical Details") {
@@ -868,8 +866,8 @@ private struct ProjectChecks: View {
                             LabeledContent("Submitted from", value: row.owner)
                             if let sample = row.sample { LabeledContent("Capacity sample") { Text(Date(timeIntervalSince1970: sample), style: .time) } }
 
-                            Text(row.reason)
-                            if row.state == "planned" || row.state == "blocked" {
+                            if row.sourceBlocker == nil { Text(row.reason) }
+                            if row.sourceBlocker == nil && ["planned", "blocked"].contains(row.state) {
                                 if let remedy = row.remedy { Text(remedy).foregroundStyle(.secondary) }
                                 LabeledContent("Expected setup", value: row.estimatedSetup.map { String(format: "%.1f s", $0) } ?? "No matching history")
                             }
