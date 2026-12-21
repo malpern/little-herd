@@ -1,5 +1,86 @@
 # Little Herd — handoff
 
+**Dec 21 · VM Lab board.** Work Placement → VM Lab and `herd lab --json` read
+VM Lab’s versioned snapshot through the Mini console account. The view shows
+real Parallels and Tart capacity, leases, visible admission waiters and the
+clone volume and console checks. A request with a stable ID moves from waiting
+through admission into its slot as the controller records the change. Reduce
+Motion disables the move. Work Placement → VM Lab opens the separate
+400-point window with stacked provider cards. Click a guest to open its lease
+details in a sheet.
+Older leases can lack a requester label. The lab returns capacity-busy rather
+than retaining calls in a durable job queue. Run the richer VM Lab doctor when
+investigating health.
+
+**Dec 21 · Live emphasizes current machine load.** The Machines cards show
+sampled CPU on the dashboard’s vertical meter and call out memory pressure.
+Active agent rows describe the current task
+and, when sampled, show local process CPU in logical cores beside a four-core
+meter. Waiting and stopped
+sessions move into a disclosure. Completed checks stay in All activity and
+Checks. Recent plans and in-flight checks stay on the board, with its existing
+movement triggered by a worker-confirmed start.
+
+**Dec 21 · Little Herd is the second Linux-to-Mini recipe.** In a clean
+Little Herd checkout on Linux, submit a pushed branch with
+`herd job submit mac-test --project little-herd --agent codex` (or `claude`).
+The Mini must enable a dedicated Little Herd branch namespace in its
+Linux request policy. Live and `herd job list` surface the exact commit for
+approval. The worker uses the installed signed release as the reviewed
+baseline and runs the existing ten workload tests on the Mini. It checks
+Git ancestry, package lock, Xcode and SDK, and reports the verified count
+back to Linux. Use a branch based on the installed release. Changes outside
+ordinary Swift files and documentation need a project review. Standard Mac
+requests for Little Herd still use the usual Air or Mini placement.
+
+**Dec 21 · Linux requests a Mac check.** Candidate on
+`feature/linux-mac-check-requests`, stacked on PR #44. The isolated workflow
+submitted KeyPath d89dfad from Linux as request
+`b8af92871d5240dd8f6379847252f38c`. The Mini pulled the request through its
+existing worker SSH connection. A direct approval attempt on Linux was
+refused. The request waited for the lab reserve before the normal Mini
+approval. The pinned checkout passed all five profile tests, including the
+Linux-authored test, in 175.51 s from import, with 105.46 s execution, 0.165 s
+slot wait, and A/A grades. Linux read back the same request ID, SHA and
+verified count. The native QA inspector showed Linux as the source, the branch
+and commit, and confirmed execution on the Mini. Keep this job out of the
+ordinary-use timing baseline.
+
+The inbox, approval, queue and Live status are shared. The first reviewed
+recipe is the KeyPath focused Mac check. Other projects need an approved
+origin, check inputs and permitted runner, and can reuse the same transport.
+All seven CLI suites and nine focused native tests passed. A sandboxed Linux
+install upgraded the managed worker and refused an unrelated executable.
+Production opt-in requires matching helpers and a Mini namespace policy.
+
+**Dec 21 · Per-check KeyPath Linux revisions.** Candidate on
+`feature/keypath-portable-revisions`. The Mini resolves merged KeyPath master
+without checking it out. The private policy on the Mini and Linux records the
+reviewed baseline. Ordinary Mac source, test, translation and documentation
+changes can advance the check. Changed scripts, dependencies, toolchain
+requirements, links or other inputs block the request before approval. The
+worker verifies the policy, approved commit, branch ancestry and final inputs.
+Work Placement and the CLI show the same blocker. Existing KeyPath Mac and
+Little Herd check policies still apply to those lanes.
+
+An isolated Mini coordinator and Linux worker used the installed a4ffa48
+review and ran 8b6c321 from the real merged branch. Linux verified 525
+simulations plus the script checks in 42.98 s total (6.85 s setup, 35.58 s
+execution, zero queue, A/A). The next Mac-only tip c1b09c0 was ready for a
+separate approval. With the earlier reviewed 5794612 baseline, the real
+changed Kanata dependency at the same c1b09c0 tip blocked planning. An approval
+attempt preserved the blocked row and sent nothing to the worker. An isolated
+Git fixture advances master between plan and approval and confirms that
+staging still uses only the reviewed request revision. Reinstating the
+tip-only rule or ignoring a dependency change fails the new tests.
+
+The QA app showed the blocker and remedy in Live and the commit in the
+approval sheet. The full Mac suite passed 953 tests on the Air, and all seven
+CLI suites passed. Keep the pilot rows outside ordinary-work timing. Release
+the coordinator and Linux worker together before enabling this protocol in
+normal use. Restore the previous worker and matching coordinator after active
+jobs settle to roll back.
+
 **Dec 21 · Machine-first Live.** Machines opens with the Air, Mini and Linux.
 It uses the dashboard's active sessions, with provider icons, project icons,
 session titles and short activity. The machine name and avatar lead each card.
@@ -2725,15 +2806,13 @@ the hooks). The thread review is scheduled for 09:00 Pacific Dec 22
 and Dec 26. Flag generic-only activity by Mac and provider. The ledger
 cannot distinguish desktop from CLI. Leave the pilot advisory.
 
-**Linux as a client.** Read-only inspection confirmed a fresh local generic
-snapshot, portable planning, a KeyPath pin file and a worker-only herd-job.
-The installed CLI lacks hook support. Direct herd-job list returns client
-not enabled. Keep the Mini as the single coordinator. Before enabling Linux
-submissions, check worker protocol compatibility, add local cached guidance
-and a narrow authenticated request path with explicit Linux origin. The Mini
-can pull pending requests over its existing worker connection. Keep approval
-on a Mac and reconcile by ID. Never route development through the CI account.
-No Linux changes during the Mac trial.
+**Linux as a client.** The Linux-to-Mac candidate makes Linux a submission
+client without a reverse connection or a new service. The Mini pulls exact
+pushed branch requests over the existing worker link and mirrors receipts to
+Linux. The first recipe is KeyPath’s focused Mac profile test. Approval stays
+on a Mac. Opt in through the Mini’s private project and branch policy after
+deploying matching helpers. See [Linux requests](../scripts/observation/README.md#request-a-mac-check-from-linux).
+The normal Mac trial does not use the isolated qualification jobs.
 
 The weekly CLI report
 includes shared lane timing and local slot statistics. Air also reports

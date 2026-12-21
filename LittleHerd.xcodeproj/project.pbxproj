@@ -82,6 +82,7 @@
 		58F616158D246EB318C6BE2B /* AIUsageLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD201A3C46AB062F71E564EF /* AIUsageLimits.swift */; };
 		5A2C47ED93339214F65ADD11 /* TransferDepartureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A25D8E05197294CF85F80D /* TransferDepartureTests.swift */; };
 		5A715684EB4014D5CEF73795 /* MonitorModel+Cloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 083FCFAB3BD8E5B847B707F5 /* MonitorModel+Cloud.swift */; };
+		5C3F88D66A2EC397EC4EE3F1 /* LabBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C180505B0F54EA7AE83E4BE3 /* LabBoard.swift */; };
 		5CB3283CDCE6D84BF5D5D30B /* HerdWorkload.swift in Sources */ = {isa = PBXBuildFile; fileRef = F82C710E619943CBDCBE3355 /* HerdWorkload.swift */; };
 		5D8BE1402757C64CF32D5855 /* CPUOverviewHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 965A795B156AE46A3D239AFB /* CPUOverviewHeaderView.swift */; };
 		5E3CE5327A2EA4F166BDD893 /* MachineConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD2A66D13D5D677C68BF37D /* MachineConfiguration.swift */; };
@@ -430,6 +431,7 @@
 		C0180D64F840CC482E396D1C /* MachineAgentStack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachineAgentStack.swift; sourceTree = "<group>"; };
 		C03247C9E6019749B240BDA1 /* TransferDiffView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferDiffView.swift; sourceTree = "<group>"; };
 		C16F47258E1F821A6789607B /* HerdNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerdNotifier.swift; sourceTree = "<group>"; };
+		C180505B0F54EA7AE83E4BE3 /* LabBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabBoard.swift; sourceTree = "<group>"; };
 		C1A0DC0F7A6B9443E5F6E450 /* PanelRenderHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelRenderHarness.swift; sourceTree = "<group>"; };
 		C1B84E18576938DDB61E77B6 /* CodexBarSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexBarSource.swift; sourceTree = "<group>"; };
 		C2ACEE7A3A10D1A9CE3D0F22 /* HerdByteCountTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerdByteCountTests.swift; sourceTree = "<group>"; };
@@ -575,6 +577,7 @@
 				F82C710E619943CBDCBE3355 /* HerdWorkload.swift */,
 				CE6423E97058743B9C08DD97 /* Info.plist */,
 				6513E7513A64EC239339381A /* KeychainSecret.swift */,
+				C180505B0F54EA7AE83E4BE3 /* LabBoard.swift */,
 				66BA172D3CC6CD4B8AEBC144 /* LittleHerdApp.swift */,
 				E37B21B22B4948B6336D6258 /* LittleHerdBranding.swift */,
 				95AE8F2DDA68410E75ED5239 /* LiveWorkDetail.swift */,
@@ -1043,6 +1046,7 @@
 				5CB3283CDCE6D84BF5D5D30B /* HerdWorkload.swift in Sources */,
 				3A45C65052806FE4A571A349 /* HerdwareAvatar.swift in Sources */,
 				0173CB23C12E9DDBD3B79AE2 /* KeychainSecret.swift in Sources */,
+				5C3F88D66A2EC397EC4EE3F1 /* LabBoard.swift in Sources */,
 				D91CA4B85E7162E4DB2649A6 /* LittleHerdApp.swift in Sources */,
 				2ED305BEE5B202DD76C12D58 /* LittleHerdBranding.swift in Sources */,
 				C2B081BEF9EA6DCFDCFDD517 /* LiveWorkDetail.swift in Sources */,

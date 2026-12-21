@@ -29,6 +29,20 @@ struct LiveWorkPlacementTests {
     }
 
     @Test
+    func theMachineBoardShowsCurrentChecksAndLeavesCompletedWorkInActivity() throws {
+        let running = try event(state: "running", executed: true)
+        let pending = try event(state: "planned", executed: false)
+        let passed = try event(state: "passed", executed: true)
+        let receipt = try event(state: nil, executed: nil, job: nil, builds: ["passed"])
+
+        #expect(running.belongsOnMachineBoard(at: running.at + 2_000))
+        #expect(pending.belongsOnMachineBoard(at: pending.at + 20))
+        #expect(!pending.belongsOnMachineBoard(at: pending.at + 2_000))
+        #expect(!passed.belongsOnMachineBoard(at: passed.at))
+        #expect(!receipt.belongsOnMachineBoard(at: receipt.at))
+    }
+
+    @Test
     func aDifferentCheckAndLocalExecutionDoNotAnimateAcrossMachines() throws {
         let suggestion = try event(state: nil, executed: nil, job: nil)
         let different = try event(id: "another", state: "running", executed: true)
@@ -90,6 +104,50 @@ struct LiveWorkPlacementTests {
         #expect(passed.boardHost == .linux)
         #expect(passed.actualDestination == "Linux")
         #expect(passed.verifiedCount == 7)
+    }
+
+    @Test
+    func keyPathSourceBlockerStaysOnOriginAndExplainsWhyItCannotRun() throws {
+        let values: [String: Any] = [
+            "id": "blocked-check", "source": "air", "host": "linux",
+            "provider": "codex", "project": "keypath", "choice": "check",
+            "at": 10, "job": "request", "lane": "portable", "state": "blocked", "executed": false,
+            "checkTitle": "Kanata simulator and script checks", "revision": String(repeating: "a", count: 40),
+            "sourceBlocker": "dependencies-changed", "routingReason": "KeyPath dependencies changed",
+            "remedy": "Review the KeyPath policy."
+        ]
+        let event = try JSONDecoder().decode(LiveWork.Event.self, from: JSONSerialization.data(withJSONObject: values))
+        #expect(event.boardHost == .air)
+        #expect(event.actualDestination == nil)
+        #expect(event.boardCheckStatus == "Blocked")
+        #expect(event.routingReason == "KeyPath dependencies changed")
+        #expect(event.revision?.count == 40)
+    }
+
+    @Test
+    func anApprovedLinuxBranchCheckMovesOnlyWhenTheMiniStartsIt() throws {
+        let values: [String: Any] = [
+            "id": "linux-request", "source": "linux", "host": "mini", "provider": "claude",
+            "project": "keypath", "choice": "check", "at": 10, "job": "request",
+            "checkTitle": "Profile tests", "lane": "mac",
+            "branch": "pilot/swift", "revision": String(repeating: "a", count: 40)
+        ]
+        func decode(_ state: String, executed: Bool) throws -> LiveWork.Event {
+            var event = values
+            event["state"] = state
+            event["executed"] = executed
+            return try JSONDecoder().decode(LiveWork.Event.self, from: JSONSerialization.data(withJSONObject: event))
+        }
+
+        let planned = try decode("planned", executed: false)
+        let staging = try decode("running", executed: false)
+        let running = try decode("running", executed: true)
+        #expect(planned.branch == "pilot/swift")
+        #expect(planned.boardHost == .linux)
+        #expect(staging.boardHost == .linux)
+        #expect(!staging.startedRemotely(since: planned))
+        #expect(running.startedRemotely(since: staging))
+        #expect(running.boardHost == .mini)
     }
 
     @Test(arguments: [

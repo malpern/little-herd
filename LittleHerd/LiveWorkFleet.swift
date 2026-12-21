@@ -40,6 +40,20 @@ extension LiveWork.Event {
 
     var boardHost: LiveWorkHost? { executionHost ?? LiveWorkHost(rawValue: source) }
 
+    func belongsOnMachineBoard(at sample: Double?) -> Bool {
+        guard job != nil, let state else { return false }
+        switch state {
+        case "running", "starting", "queued", "reserved", "unknown":
+            return true
+        case "planned", "blocked":
+            return sample.map { at >= $0 - 1_200 } ?? false
+        default:
+            return false
+        }
+    }
+
+    var workingOnCheck: Bool { state == "running" || state == "starting" }
+
     func startedRemotely(since previous: Self) -> Bool {
         guard id == previous.id, state == "running",
               let executionHost, let origin = LiveWorkHost(rawValue: source)
@@ -79,7 +93,7 @@ extension LiveWork.Event {
             case "planned":
                 status = plannedDestination.map { "\($0) planned" } ?? "Planned"
             case "blocked":
-                status = "Waiting"
+                status = sourceBlocker == nil ? "Waiting" : "Blocked"
             case "running":
                 let destination = plannedDestination
                 if phase == "verifying" {
@@ -116,7 +130,7 @@ extension LiveWork.Event {
 }
 
 private enum LiveBoardLayout {
-    static let iconColumn: CGFloat = 34
+    static let iconColumn: CGFloat = 30
     static let iconSpacing: CGFloat = 8
     static let rowInset: CGFloat = 4
     static let workIconSize: CGFloat = 18
@@ -133,7 +147,7 @@ struct LiveWorkFleet: View {
 
     @Namespace private var checkRoute
     @State private var hovered: LiveWorkHover?
-    @State private var previewID: LiveWorkAnchor?
+    @State private var previewID: LiveWorkItem.ID?
     @State private var previewHeight: CGFloat = 140
     @State private var selection: LiveWorkItem?
 
@@ -150,10 +164,6 @@ struct LiveWorkFleet: View {
                                     machineSymbolName: machine.symbolName)
             }
         }.sorted {
-            let order: [AgentSessionState] = [.stalled, .active, .waiting]
-            let lhs = order.firstIndex(of: $0.session.state) ?? order.count
-            let rhs = order.firstIndex(of: $1.session.state) ?? order.count
-            if lhs != rhs { return lhs < rhs }
             if $0.session.updatedAt != $1.session.updatedAt { return $0.session.updatedAt > $1.session.updatedAt }
             return $0.id < $1.id
         }
@@ -242,93 +252,97 @@ struct LiveWorkFleet: View {
         _ host: LiveWorkHost, machines: [MachineMonitorModel], sessions: [MachineAgentSession],
         suggestions: [LiveWork.Event]
     ) -> some View {
-        let live = machines.filter { $0.state == .live }
-        let checks = events.filter { $0.isBoardCheck && $0.boardHost == host }
+        let machine = machines.filter { $0.state == .live }.max {
+            ($0.lastUpdated ?? .distantPast) < ($1.lastUpdated ?? .distantPast)
+        }
+        let active = sessions.filter { $0.session.state == .active }
+        let other = sessions.filter { $0.session.state != .active }
+        let checks = events.filter { $0.boardHost == host && $0.belongsOnMachineBoard(at: sampledAt) }
+            .sorted { $0.workingOnCheck != $1.workingOnCheck ? $0.workingOnCheck : $0.at > $1.at }
         let suggestion = suggestions.first { $0.source == host.rawValue }
-        let incoming = suggestions.first { $0.source != host.rawValue && $0.target == host.rawValue }
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             inspectable(.machine(host)) {
                 HStack(spacing: LiveBoardLayout.iconSpacing) {
-                    MachineAvatarView(avatar: live.first?.avatar ?? machines.first?.avatar ?? host.avatar, size: 40)
+                    MachineAvatarView(avatar: machine?.avatar ?? machines.first?.avatar ?? host.avatar, size: 36)
                         .frame(width: LiveBoardLayout.iconColumn)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(host.name).font(.title2.weight(.semibold))
-                        if live.contains(where: { $0.memoryPressure == .warning || $0.memoryPressure == .critical }) {
-                            Label("Memory pressure", systemImage: "exclamationmark.circle")
-                                .foregroundStyle(.orange)
-                        } else if !live.isEmpty {
-                            Text("\(sessions.count { $0.session.state == .active }) active")
+                        if machine != nil {
+                            Text(active.isEmpty ? "No active agents" : "\(active.count) active")
                                 .foregroundStyle(.secondary)
                         } else if machines.contains(where: { $0.state == .offline }) {
                             Label("Offline", systemImage: "wifi.slash").foregroundStyle(.orange)
                         } else {
-                            Text(machines.isEmpty ? "Session data unavailable" : "Waiting for machine")
+                            Text(machines.isEmpty ? "Machine data unavailable" : "Waiting for machine")
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .font(.caption)
-                    .layoutPriority(1)
                     Spacer(minLength: 0)
+                    if let machine { machineLoad(machine) }
                 }
                 .padding(.horizontal, LiveBoardLayout.rowInset)
-                .padding(.vertical, 5)
+                .padding(.vertical, 4)
             }
             .accessibilityAddTraits(.isHeader)
-            .padding(.bottom, 3)
 
-            ForEach(sessions.prefix(3)) { row in
+            if let pressure = machine?.memoryPressure, pressure != .normal {
+                Label(pressure == .critical ? "Critical memory pressure" : "Memory pressure",
+                      systemImage: "memorychip")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(pressure == .critical ? .red : .orange)
+                    .padding(.horizontal, LiveBoardLayout.rowInset)
+            }
+
+            ForEach(active.prefix(3)) { row in
                 agentButton(row)
             }
-            if sessions.count > 3 {
-                DisclosureGroup("\(sessions.count - 3) more sessions") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(sessions.dropFirst(3)) { row in
-                            agentButton(row)
-                        }
-                    }.padding(.top, 5)
+            if active.count > 3 {
+                DisclosureGroup("\(active.count - 3) more active") {
+                    ForEach(active.dropFirst(3)) { row in agentButton(row) }
                 }.font(.caption)
             }
 
-            if !checks.isEmpty || suggestion != nil || incoming != nil {
-                Divider()
-                ForEach(checks.prefix(3)) { event in
-                    checkButton(event)
-                }
+            if !checks.isEmpty || suggestion != nil {
+                if !active.isEmpty { Divider() }
+                ForEach(checks.prefix(3)) { event in checkButton(event) }
+                if let suggestion { checkButton(suggestion) }
                 if checks.count > 3 {
                     DisclosureGroup("\(checks.count - 3) more checks") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(checks.dropFirst(3)) { event in
-                                checkButton(event)
-                            }
-                        }.padding(.top, 5)
+                        ForEach(checks.dropFirst(3)) { event in checkButton(event) }
                     }.font(.caption)
                 }
-                if let suggestion { checkButton(suggestion) }
-                if let incoming {
-                    let source = LiveWorkHost(rawValue: incoming.source)?.name ?? incoming.source
-                    inspectable(.check(incoming), isDestination: true) {
-                        HStack(spacing: LiveBoardLayout.iconSpacing) {
-                            Image(systemName: "arrow.down.to.line")
-                                .frame(width: LiveBoardLayout.iconColumn)
-                                .accessibilityHidden(true)
-                            Text("Suggested from \(source)")
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, LiveBoardLayout.rowInset)
-                        .padding(.vertical, 7)
-                        .background {
-                            RoundedRectangle(cornerRadius: 7)
-                                .strokeBorder(.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        }
-                    }
+            }
+
+            if !other.isEmpty {
+                DisclosureGroup("Waiting and stopped (\(other.count))") {
+                    ForEach(other) { row in agentButton(row) }
                 }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func machineLoad(_ machine: MachineMonitorModel) -> some View {
+        let percent = machine.cpu.value.flatMap { $0.isFinite ? min(max($0, 0), 100) : nil }
+        return HStack(spacing: 6) {
+            VStack(alignment: .trailing, spacing: 2) {
+                if let percent {
+                    Text(percent / 100, format: .percent.precision(.fractionLength(0)))
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                } else {
+                    Text("—").font(.callout.weight(.semibold)).accessibilityLabel("Unavailable")
+                }
+                Text("CPU").font(.caption2).foregroundStyle(.secondary)
+            }
+            SegmentedThermometer(value: percent, blockWidth: 18, blockHeight: 3, spacing: 1.5)
+        }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
     }
 
     private func agentButton(_ row: MachineAgentSession) -> some View {
@@ -347,21 +361,16 @@ struct LiveWorkFleet: View {
                     .frame(width: LiveBoardLayout.iconColumn)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(event.boardCheckTitle).font(.callout.weight(.medium))
-                    if event.hasBoardFailure {
-                        Label(event.boardCheckStatus, systemImage: "xmark.circle.fill").foregroundStyle(.red)
-                    } else if event.state == "passed" || event.builds?.contains(where: { $0.outcome == "passed" }) == true {
-                        Label(event.boardCheckStatus, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    } else {
-                        Label(event.boardCheckStatus, systemImage: event.isBoardCheck ? "clock" : "arrow.right")
-                            .foregroundStyle(event.executionHost != nil ? Color.accentColor : Color.secondary)
-                    }
+                    Label(event.boardCheckStatus, systemImage: event.workingOnCheck ? "hammer" :
+                          event.isBoardCheck ? "clock" : "arrow.right")
+                        .foregroundStyle(event.workingOnCheck ? Color.accentColor : Color.secondary)
                 }.font(.caption)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, LiveBoardLayout.rowInset)
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.accentColor.opacity(event.executionHost != nil ? 0.12 : 0.06),
+            .background(Color.accentColor.opacity(event.workingOnCheck ? 0.10 : 0),
                         in: RoundedRectangle(cornerRadius: 8))
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
@@ -370,9 +379,9 @@ struct LiveWorkFleet: View {
     }
 
     private func inspectable<Content: View>(
-        _ item: LiveWorkItem, isDestination: Bool = false, @ViewBuilder content: () -> Content
+        _ item: LiveWorkItem, @ViewBuilder content: () -> Content
     ) -> some View {
-        let anchor = LiveWorkAnchor(item: item.id, isDestination: isDestination)
+        let anchor = item.id
         return Button {
             hovered = nil
             previewID = nil
@@ -402,7 +411,7 @@ struct LiveWorkFleet: View {
         .anchorPreference(key: LiveWorkAnchors.self, value: .bounds) { [anchor: $0] }
     }
 
-    private func endHover(at anchor: LiveWorkAnchor) {
+    private func endHover(at anchor: LiveWorkItem.ID) {
         guard hovered?.anchor == anchor else { return }
         hovered = nil
         previewID = nil
@@ -483,20 +492,15 @@ struct LiveWorkFleet: View {
 
 }
 
-private struct LiveWorkAnchor: Hashable {
-    let item: LiveWorkItem.ID
-    let isDestination: Bool
-}
-
 private struct LiveWorkHover {
     let item: LiveWorkItem
-    let anchor: LiveWorkAnchor
+    let anchor: LiveWorkItem.ID
 }
 
 private struct LiveWorkAnchors: PreferenceKey {
-    static var defaultValue: [LiveWorkAnchor: Anchor<CGRect>] { [:] }
+    static var defaultValue: [LiveWorkItem.ID: Anchor<CGRect>] { [:] }
 
-    static func reduce(value: inout [LiveWorkAnchor: Anchor<CGRect>], nextValue: () -> [LiveWorkAnchor: Anchor<CGRect>]) {
+    static func reduce(value: inout [LiveWorkItem.ID: Anchor<CGRect>], nextValue: () -> [LiveWorkItem.ID: Anchor<CGRect>]) {
         value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
 }
@@ -528,11 +532,34 @@ private struct LiveAgentActivityRow: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 0)
-            if !session.projectName.isEmpty {
-                LiveProjectIcon(project: session.projectName, size: 14)
+            if session.state == .active, let percent = session.liveProcessCPUPercent {
+                agentLoad(cores: percent / 100)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func agentLoad(cores: Double) -> some View {
+        let label = cores.formatted(.number.precision(.fractionLength(1)))
+        return VStack(alignment: .trailing, spacing: 4) {
+            Text("\(label) cores")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(cores >= 1 ? Color.primary : .secondary)
+            HStack(spacing: 2) {
+                ForEach(0..<4) { core in
+                    let fill = min(max(cores - Double(core), 0), 1)
+                    Capsule().fill(.quaternary)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Color.accentColor.opacity(0.8)).frame(width: 10 * fill)
+                        }
+                        .frame(width: 10, height: 3)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .fixedSize()
+        .accessibilityLabel(Text("\(label) CPU cores"))
+        .help("Local process CPU. Each segment is one logical core. The bar tops out at four.")
     }
 }
 

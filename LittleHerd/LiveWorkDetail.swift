@@ -81,11 +81,15 @@ extension AgentSession {
         }
     }
 
-    var liveCPU: String? {
+    var liveProcessCPUPercent: Double? {
         guard let resource, let percent = resource.measuredCPUPercent ?? resource.cpuPercent,
               percent.isFinite, percent >= 0
         else { return nil }
-        return percent.formatted(.number.precision(.fractionLength(0))) + "%"
+        return percent
+    }
+
+    var liveCPU: String? {
+        liveProcessCPUPercent.map { $0.formatted(.number.precision(.fractionLength(0))) + "%" }
     }
 
     var liveMemory: String? {
@@ -128,9 +132,14 @@ struct LiveWorkDetail: View {
     @ViewBuilder
     private func agentDetail(_ row: MachineAgentSession) -> some View {
         let session = row.session
-        heading(session.liveTitle, [session.liveProviderName, session.projectName, row.machineName]
-            .filter { !$0.isEmpty }.joined(separator: " · ")) {
+        heading(session.liveTitle, [session.liveProviderName, row.machineName].joined(separator: " · ")) {
             AgentProviderIcon(provider: session.provider, size: compact ? 20 : 24)
+        }
+        if !session.projectName.isEmpty {
+            HStack(spacing: 5) {
+                LiveProjectIcon(project: session.projectName, size: 14)
+                Text(session.projectName).font(.caption).foregroundStyle(.secondary)
+            }
         }
         HStack(spacing: 6) {
             Label {
@@ -191,8 +200,13 @@ struct LiveWorkDetail: View {
         if !isCurrent {
             Label("Last recorded", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
         }
-        Text(event.boardCheckStatus).font(.callout.weight(.medium))
-            .foregroundStyle(event.hasBoardFailure ? Color.red : Color.primary)
+        if event.sourceBlocker != nil {
+            Label(event.boardCheckStatus, systemImage: "exclamationmark.circle")
+                .font(.callout.weight(.medium)).foregroundStyle(.orange)
+        } else {
+            Text(event.boardCheckStatus).font(.callout.weight(.medium))
+                .foregroundStyle(event.hasBoardFailure ? Color.red : Color.primary)
+        }
         let explanation = switch event.state {
         case "blocked", "refused", "failed", "unknown": event.routingReason ?? event.executionEvidence
         default: event.executionEvidence ?? event.route
@@ -201,12 +215,17 @@ struct LiveWorkDetail: View {
             Text(explanation).font(.caption).foregroundStyle(.secondary).lineLimit(compact ? 2 : nil)
         }
         if !compact {
-            if let route = event.route, route != explanation {
+            if let remedy = event.remedy { Text(remedy).font(.caption).foregroundStyle(.secondary) }
+            if let route = event.route, route != explanation, event.sourceBlocker == nil {
                 Text(route).font(.caption).foregroundStyle(.secondary)
             }
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("Requested from", value: origin)
+                if let branch = event.branch { LabeledContent("Branch", value: branch) }
+                if let revision = event.revision, !revision.isEmpty {
+                    LabeledContent("Revision", value: String(revision.prefix(9)))
+                }
                 if let destination = event.suggestedDestination {
                     LabeledContent("Suggestion", value: destination)
                 }
@@ -221,6 +240,8 @@ struct LiveWorkDetail: View {
                         LabeledContent("Verified suites", value: count.formatted())
                     } else if event.lane == "portable" {
                         LabeledContent("Verified simulations", value: count.formatted())
+                    } else if ["mac", "workload", "suite"].contains(event.lane ?? "") {
+                        LabeledContent("Verified tests", value: count.formatted())
                     }
                 }
                 if event.target != nil {
@@ -246,7 +267,10 @@ struct LiveWorkDetail: View {
             MachineAvatarView(avatar: machine?.avatar ?? host.avatar, size: compact ? 22 : 27)
         }
         if live {
-            resourceTiles(cpu: percentage(machine?.cpu.value), memory: percentage(machine?.memory.value))
+            let used = machine?.memory.auxiliaryValue
+            let total = machine?.memory.capacity
+            let memoryUsed = used.flatMap { used in total.flatMap { $0 > 0 ? used / $0 * 100 : nil } }
+            resourceTiles(cpu: percentage(machine?.cpu.value), memory: percentage(memoryUsed))
         }
         if let time = machine?.lastUpdated {
             HStack(spacing: 4) {
