@@ -1,5 +1,13 @@
 # Little Herd — handoff
 
+**Dec 22 · Clearer Live status.** Machine cards label Total CPU and summarize
+CI, VMs or other work from a fresh sampler reading. The machine inspector
+shows top processes. Live keeps ended conversations under Recent sessions.
+Ready for a message, Hold off, and Queued identify conversations,
+recommendations, and admitted checks. Future wait suggestions save the
+planner's reason with the event. Existing events retain their original
+evidence. The routing rules, hook settings, and trial counters are unchanged.
+
 **Dec 22 · KeyPath portable source review.** The Linux verifier scans
 ordinary Swift files under Sources and Tests as text. PNG fixtures under
 the Mac snapshot test directory may also change between reviewed revisions.

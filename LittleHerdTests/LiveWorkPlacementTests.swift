@@ -6,6 +6,23 @@ import Testing
 @Suite("Live check placement")
 struct LiveWorkPlacementTests {
     @Test
+    func aHoldOffRecommendationShowsItsCheckAndReasonWithoutAQueueState() throws {
+        let feed = try JSONDecoder().decode(LiveWork.self, from: Data("""
+        {"at":100,"missing":[],"machineActivity":{"mini":{"runners":1,"guests":1,"simulators":2,"compilers":1}},
+         "events":[{"id":"suggestion","at":99,"source":"mini","provider":"codex","project":"keypath",
+         "choice":"unknown","lane":"full","target":"wait","waitReasons":{"air":["memory pressure"],
+         "mini":["high normalized load","VM and CI overlap"]}}]}
+        """.utf8))
+        let recommendation = try #require(feed.events.first)
+        #expect(recommendation.boardCheckTitle == "KeyPath macOS check")
+        #expect(recommendation.boardCheckStatus == "Hold off")
+        #expect(recommendation.waitSummary == "Air memory pressure · Mini CI + VM")
+        #expect(recommendation.suggestedDestination == nil)
+        #expect(recommendation.state == nil)
+        #expect(feed.machineActivity?["mini"]?.labels.prefix(2).elementsEqual(["CI running", "1 VM open"]) == true)
+    }
+
+    @Test
     func aLinkedCheckMovesWhenItsWorkerBeginsExecution() throws {
         let staged = try event(state: "running", executed: false)
         let running = try event(state: "running", executed: true)

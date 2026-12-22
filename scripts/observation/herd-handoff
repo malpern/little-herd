@@ -315,9 +315,17 @@ def suggestions(payload, profiles, rows, now, plan):
             if lane == "simulator" and spec.get("runtime")
             else {}
         )
-        pick = plan(rows, lane, now, needs, dict(spec, id=key))["inspectNext"]
-        picks.append((key, lane, pick))
+        decision = plan(rows, lane, now, needs, dict(spec, id=key))
+        picks.append((key, lane, decision["inspectNext"], wait_reasons(decision, lane)))
     return picks
+
+
+def wait_reasons(decision, lane):
+    if decision["inspectNext"] != "wait":
+        return {}
+    candidates = ("linux",) if lane == "portable" else ("air", "mini")
+    reasons = decision.get("reasons", {})
+    return {host: reasons[host] for host in candidates if reasons.get(host)}
 
 
 @contextlib.contextmanager
@@ -340,16 +348,20 @@ def ledger(root, now):
             "CREATE TABLE IF NOT EXISTS advice(at INTEGER, provider TEXT, kind TEXT, project TEXT, target TEXT, n INTEGER, PRIMARY KEY(at,provider,kind,project,target))"
         )
         db.execute("DELETE FROM advice WHERE at < ?", (now - 2 * WEEK,))
+        db.execute("CREATE TABLE IF NOT EXISTS hint_wait (hint TEXT PRIMARY KEY, reasons TEXT NOT NULL)")
+        db.execute("DELETE FROM hint_wait WHERE hint NOT IN (SELECT id FROM hints)")
         yield db
 
 
-def record_hint(root, provider, project, lane, target, now):
+def record_hint(root, provider, project, lane, target, now, reasons=None):
     token = uuid.uuid4().hex[:16]
     with ledger(root, now) as db:
         db.execute(
             "INSERT INTO hints VALUES(?,?,?,?,?,?,'unknown')",
             (token, now, provider, project, lane, target),
         )
+        if reasons:
+            db.execute("INSERT INTO hint_wait VALUES (?,?)", (token, json.dumps(reasons)))
     return token
 
 
@@ -745,8 +757,8 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
         )
     )
     if not matched and (busy or build):
-        target = plan(rows, "full", now)["inspectNext"]
-        picks = [("capacity", "full", target)]
+        decision = plan(rows, "full", now)
+        picks = [("capacity", "full", decision["inspectNext"], wait_reasons(decision, "full"))]
     kind = (
         ("projectBuilds" if matched else "otherBuilds")
         if build
@@ -759,7 +771,7 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
                 (now, provider, kind),
             )
             if build:
-                for project, _, target in picks:
+                for project, _, target, _ in picks:
                     db.execute(
                         "INSERT INTO advice VALUES(?,?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1",
                         (now, provider, kind, project, target),
@@ -772,7 +784,7 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
         with ledger(root, now) as db:
             db.execute("DELETE FROM contexts WHERE session=?", (session,))
     messages = []
-    for project, lane, target in picks:
+    for project, lane, target, reasons in picks:
         if matched:
             msg = f"Little Herd suggests {target} for {project} {lane} checks. Recheck with herd plan {lane} --project {project}."
         else:
@@ -796,7 +808,7 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
             )
         else:
             try:
-                key = record_hint(root, provider, project, lane, target, now)
+                key = record_hint(root, provider, project, lane, target, now, reasons)
                 if session and len(picks) == 1:
                     with ledger(root, now) as db:
                         db.execute(
@@ -1398,15 +1410,17 @@ def local_events(root, role, now):
     # Only send display metadata. No prompt, paths, commands or session identifiers.
     with ledger(root, now) as db:
         db.row_factory = sqlite3.Row
-        rows = [
-            dict(row, source=role)
-            for row in db.execute(
-                "SELECT id,coalesce(answered,at) AS at,provider,project,target,choice,job FROM hints "
-                "LEFT JOIN responses ON responses.hint=id "
-                "LEFT JOIN links ON links.hint=id WHERE hints.at>=? ORDER BY coalesce(answered,at) DESC LIMIT 100",
-                (now - WEEK,),
-            )
-        ]
+        rows = []
+        for row in db.execute(
+            "SELECT id,coalesce(answered,at) AS at,provider,project,lane,target,choice,job,reasons FROM hints "
+            "LEFT JOIN responses ON responses.hint=id "
+            "LEFT JOIN links ON links.hint=id LEFT JOIN hint_wait ON hint_wait.hint=id "
+            "WHERE hints.at>=? ORDER BY coalesce(answered,at) DESC LIMIT 100", (now - WEEK,),
+        ):
+            item = dict(row, source=role)
+            if reasons := item.pop("reasons"):
+                item["waitReasons"] = json.loads(reasons)
+            rows.append(item)
         rows.extend(observed_events(db, role, now - WEEK, now + 1))
         for row in db.execute(
             "SELECT at,provider,kind,coalesce(advice.n,coverage.n) AS n,project,target FROM coverage "
@@ -1544,7 +1558,21 @@ def check_status(job):
     return status
 
 
-def live(role, now, local, peer=peer_events, queue=queue_events, root=ROOT):
+def live_machine_activity(now, root=None):
+    try:
+        rows = H["decode"](((root or H["ROOT"]) / "latest.json").read_text())["hosts"]
+        keys = ("runners", "guests", "simulators", "compilers")
+        return {
+            host: {key: row[key] for key in keys}
+            for host, row in rows.items()
+            if "error" not in row and 0 <= now - row["at"] <= H["TTL"]
+        }
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def live(role, now, local, peer=peer_events, queue=queue_events, root=ROOT,
+         machine_activity=live_machine_activity):
     if local:
         return local_events(root, role, now)
     missing = []
@@ -1564,6 +1592,7 @@ def live(role, now, local, peer=peer_events, queue=queue_events, root=ROOT):
     return dict(
         at=now,
         missing=missing,
+        machineActivity=machine_activity(now),
         events=timeline(parts["air"] + parts["mini"], parts["checks"], now),
     )
 

@@ -36,6 +36,7 @@ def check(provider):
                 lambda peer: h["local_events"](mini, peer, 105),
                 lambda: [job],
                 air,
+                machine_activity=lambda _: {},
             )["events"]
 
         assert len(feed()) == 2  # Time and provider are not proof.
@@ -117,9 +118,30 @@ def check(provider):
         def offline(*args):
             raise TimeoutError
 
-        data = h["live"]("air", 105, False, offline, offline, air)
+        data = h["live"]("air", 105, False, offline, offline, air, machine_activity=lambda _: {})
         assert set(data["missing"]) == {"mini", "checks"} and len(data["events"]) == 2
         assert not h["local_events"](air, "air", 3 * h["WEEK"])
+
+        reasons = h["wait_reasons"](
+            dict(inspectNext="wait", reasons={"air": ["memory pressure"],
+                "mini": ["VM and CI overlap"], "linux": ["outside lane"]}), "full"
+        )
+        h["record_hint"](air, provider, "keypath", "full", "wait", 100, reasons)
+        wait, = h["local_events"](air, "air", 105)
+        assert wait["lane"] == "full" and wait["target"] == "wait"
+        assert wait["waitReasons"] == {"air": ["memory pressure"], "mini": ["VM and CI overlap"]}
+
+        observer = h["H"]
+        sample = dict.fromkeys(observer["FIELDS"], 0)
+        sample.update(at=100, pressure=1, slots=3, freeGiB=80, idlePct=60,
+                      runners=1, guests=1, simulators=2, compilers=1)
+        observer["save"](root, observer["snapshot"]({
+            "mini": sample, "air": dict(sample, at=0), "linux": {"error": "timeout"}
+        }, 100))
+        assert h["live_machine_activity"](105, root) == {
+            "mini": dict(runners=1, guests=1, simulators=2, compilers=1)
+        }
+        assert not h["live_machine_activity"](300, root)
 
 
 if __name__ == "__main__":

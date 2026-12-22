@@ -1691,7 +1691,8 @@ private struct LiveWorkPane: View {
         #if !HERD_WORK
         if filter == "machines" {
             LiveWorkFleet(machines: monitor?.machines ?? [], events: feed?.events ?? [],
-                          sampledAt: feed?.at, unavailableSources: feed?.missing ?? [],
+                          sampledAt: feed?.at, machineActivity: failed ? [:] : feed?.machineActivity ?? [:],
+                          unavailableSources: feed?.missing ?? [],
                           feedPaused: failed, openMachineActivity: machineActivity, openChecks: checks)
             .onAppear { monitor?.activate(.workPlacement) }
             .onDisappear { monitor?.deactivate(.workPlacement) }
@@ -1753,11 +1754,11 @@ private struct LiveWorkRow: View {
             return (title, "arrow.right.arrow.left", .purple)
         }
         if let next = event.nextTarget {
-            return (next == "wait" ? "Wait next time" : "Next check on " + next.capitalized,
+            return (next == "wait" ? "Hold off next time" : "Next check on " + next.capitalized,
                     "hammer", .secondary)
         }
         if let target = event.target {
-            return (target == "wait" ? "Wait suggested" : target.capitalized + " suggested",
+            return (target == "wait" ? "Hold off" : target.capitalized + " suggested",
                     target == "wait" ? "pause.circle" : "arrow.right", .accentColor)
         }
         if event.choice == "build" {
@@ -1834,6 +1835,10 @@ private struct LiveWorkRow: View {
                 Label(prefix + (event.observedHost?.capitalized ?? "unknown") + detail, systemImage: "eye")
                     .foregroundStyle(event.consistent == false ? Color.orange : .secondary)
             }
+        }
+
+        if event.target == "wait", let reason = event.waitSummary, event.job == nil {
+            Text(reason).foregroundStyle(.secondary)
         }
 
         if let builds = event.builds {

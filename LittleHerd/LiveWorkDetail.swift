@@ -40,7 +40,7 @@ extension LiveWork.Event {
     }
 
     var suggestedDestination: String? {
-        if target == "wait" { return "Wait" }
+        if target == "wait" { return nil }
         return target.map { LiveWorkHost(rawValue: $0)?.name ?? $0.capitalized }
     }
 
@@ -63,10 +63,18 @@ extension AgentSession {
 
     var liveTitle: String { displayTitle.isEmpty ? liveProviderName : displayTitle }
 
+    var liveStateTitle: LocalizedStringResource {
+        switch state {
+        case .waiting: "Ready for a message"
+        case .stalled: "Stopped mid-task"
+        case .active, .completed: state.title
+        }
+    }
+
     var liveStateSymbol: String {
         switch state {
         case .active: "waveform"
-        case .waiting: "pause.circle"
+        case .waiting: "bubble.left"
         case .stalled: "exclamationmark.circle"
         case .completed: "checkmark.circle"
         }
@@ -143,7 +151,7 @@ struct LiveWorkDetail: View {
         }
         HStack(spacing: 6) {
             Label {
-                if isCurrent { Text(session.state.title) } else { Text("Last seen") }
+                if isCurrent { Text(session.liveStateTitle) } else { Text("Last seen") }
             } icon: {
                 Image(systemName: isCurrent ? session.liveStateSymbol : "clock")
             }
@@ -152,7 +160,8 @@ struct LiveWorkDetail: View {
             Text("Updated \(session.updatedAt, style: .relative) ago").foregroundStyle(.secondary)
         }
         .font(.caption.weight(.medium))
-        if let activity = session.statusLine, !activity.isEmpty, activity != session.liveTitle {
+        if session.state == .active, let activity = session.statusLine,
+           !activity.isEmpty, activity != session.liveTitle {
             Text(activity).font(.callout).lineLimit(compact ? 2 : nil)
         }
         if isCurrent {
@@ -209,7 +218,7 @@ struct LiveWorkDetail: View {
         }
         let explanation = switch event.state {
         case "blocked", "refused", "failed", "unknown": event.routingReason ?? event.executionEvidence
-        default: event.executionEvidence ?? event.route
+        default: (event.job == nil ? event.waitSummary : nil) ?? event.executionEvidence ?? event.route
         }
         if let explanation {
             Text(explanation).font(.caption).foregroundStyle(.secondary).lineLimit(compact ? 2 : nil)
@@ -263,14 +272,28 @@ struct LiveWorkDetail: View {
     private func machineDetail(_ host: LiveWorkHost) -> some View {
         let live = machine?.state == .live
         let pressure = live && (machine?.memoryPressure == .warning || machine?.memoryPressure == .critical)
-        heading(host.name, pressure ? "Memory pressure" : live ? "Reporting" : machine?.state == .offline ? "Offline" : "Waiting for machine") {
+        heading(host.name, pressure ? "Memory pressure" : live ? "Reporting" : machine?.state == .offline ? "Offline" : "Machine data unavailable") {
             MachineAvatarView(avatar: machine?.avatar ?? host.avatar, size: compact ? 22 : 27)
         }
         if live {
             let used = machine?.memory.auxiliaryValue
             let total = machine?.memory.capacity
             let memoryUsed = used.flatMap { used in total.flatMap { $0 > 0 ? used / $0 * 100 : nil } }
-            resourceTiles(cpu: percentage(machine?.cpu.value), memory: percentage(memoryUsed))
+            resourceTiles(cpu: percentage(machine?.cpu.value), memory: percentage(memoryUsed), cpuTitle: "Total CPU")
+            if !compact, let processes = machine?.activities.prefix(3), !processes.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Top processes").font(.caption.weight(.medium))
+                    ForEach(Array(processes.enumerated()), id: \.offset) { _, activity in
+                        LabeledContent {
+                            Text("\(activity.cpuCores.formatted(.number.precision(.fractionLength(1)))) cores")
+                                .monospacedDigit()
+                        } label: {
+                            Text(activity.shortLabel).lineLimit(1)
+                        }
+                        .font(.caption)
+                    }
+                }.foregroundStyle(.secondary)
+            }
         }
         if let time = machine?.lastUpdated {
             HStack(spacing: 4) {
@@ -281,10 +304,10 @@ struct LiveWorkDetail: View {
     }
 
     @ViewBuilder
-    private func resourceTiles(cpu: String?, memory: String?) -> some View {
+    private func resourceTiles(cpu: String?, memory: String?, cpuTitle: String = "CPU") -> some View {
         if cpu != nil || memory != nil {
             HStack(spacing: 7) {
-                if let cpu { tile("CPU", value: cpu, symbol: "cpu") }
+                if let cpu { tile(cpuTitle, value: cpu, symbol: "cpu") }
                 if let memory { tile("Memory", value: memory, symbol: "memorychip") }
             }
         }

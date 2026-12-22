@@ -63,7 +63,7 @@ def scenario(provider):
             dict(payload, cwd="/elsewhere"), profiles, {}, 10, plan
         )
         picks = h["suggestions"](payload, profiles, {}, 10, plan)
-        assert picks == [("sample", "simulator", "mini")]
+        assert picks == [("sample", "simulator", "mini", {})]
 
         generic = dict(payload, cwd=str(root / "Documents/Codex/demo"))
         data = root / "events"
@@ -174,7 +174,8 @@ def scenario(provider):
         )
 
         def record(i):
-            return h["record_hint"](root, provider, *picks[0], 10)
+            project, lane, target, reasons = picks[0]
+            return h["record_hint"](root, provider, project, lane, target, 10, reasons)
 
         with ThreadPoolExecutor(4) as pool:
             ids = list(pool.map(record, range(6)))
