@@ -1,5 +1,26 @@
 # Little Herd — handoff
 
+**VM Lab timing and iPhone relay.** Mac guest cards keep setup and remap
+elapsed times separate from lease expiry. Typical ranges describe total
+duration for their own recipe. In the separate iPhone companion, VM Lab
+uses the paired watcher's signed, read-only `GET /vm-lab`; it never sends
+control requests to the lab. The watcher probes only when asked by a paired
+phone and shares briefly cached readings. Older watchers can still serve
+the original machine dashboard.
+
+**Dec 21 · KeyPath check milestones in VM Lab.** The ready guest card and
+lease inspector show the KeyPath virtual remap check when its harness reports
+one. The newest confirmed milestone follows the harness’s signed app,
+baseline, remap, and reopen checks. The CLI includes the same optional
+`check` field. The VM Lab window can still read snapshots from earlier
+controllers. An ordinary lab run and the Air’s rollout remain live checks.
+
+**Dec 21 · VM Lab Mini CPU.** The installed 0.1.91 window read all three live
+lanes on the Mini but omitted its CPU meter. The local machine entry has
+hostname `localhost`. VM Lab and Live now share the configured machine
+matcher, which can identify the local Mini by name and remote Minis by
+their hostname.
+
 **Dec 21 · VM Lab board.** Work Placement → VM Lab and `herd lab --json` read
 VM Lab’s versioned snapshot through the Mini console account. The view shows
 real Parallels and Tart capacity, leases, visible admission waiters and the
@@ -10,7 +31,12 @@ Motion disables the move. Work Placement → VM Lab opens the separate
 details in a sheet.
 Older leases can lack a requester label. The lab returns capacity-busy rather
 than retaining calls in a durable job queue. Run the richer VM Lab doctor when
-investigating health.
+investigating health. VM Lab PR #57 is installed on the Mini console account
+at `96330ba`. Its first production snapshot agreed with preflight and the
+lease inventory: two Parallels lanes, one Tart lane, all open, 100 GiB reserved
+and a live Parallels console. Little Herd PR #49 passed the full macOS suite
+and observation checks on macOS and Ubuntu before merging. The next ordinary
+lab run will verify transitions with real admission and setup events.
 
 **Dec 21 · Live emphasizes current machine load.** The Machines cards show
 sampled CPU on the dashboard’s vertical meter and call out memory pressure.

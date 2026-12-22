@@ -105,6 +105,7 @@
 		7058D0AE010DF60E80BD5BFE /* HerdWriteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40E2C150DB719BD5363FB581 /* HerdWriteTests.swift */; };
 		70DBAF4509BF93B06DAD9ACB /* HerdMoves.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC62DC739A0F7D2119251264 /* HerdMoves.swift */; };
 		70EB5EA66F9E59B60F49E5B3 /* TransferRemedy.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0CDCC63FDE97F8AF096DF7 /* TransferRemedy.swift */; };
+		712A703FC0CA192C8C2721C0 /* fixture-lab.json in Resources */ = {isa = PBXBuildFile; fileRef = 581EA8AABE209A1D90E4904F /* fixture-lab.json */; };
 		719F7048B9365DAC539DF931 /* TransferEligibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F08728BB291BD559EB4D267B /* TransferEligibilityTests.swift */; };
 		743C8BF95DFC643AE5AED3F7 /* MonitorModel+Command.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17E709EDE7AEAEC62A0C1D22 /* MonitorModel+Command.swift */; };
 		7489682831E4100047A572BD /* HerdLens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AF11799901E4E46F6BE0BC8 /* HerdLens.swift */; };
@@ -134,6 +135,7 @@
 		8DD396E36A5A20911D765DEF /* DesktopAppSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09BE6C0A1AD34A3352E89407 /* DesktopAppSessions.swift */; };
 		8E2E480F568E7B8138BEF36E /* HerdServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDDE99D0177A29D8C0C33049 /* HerdServer.swift */; };
 		90532838856F85E5F86C2290 /* CloudTaskLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94319E83A20BB71D3CA9703C /* CloudTaskLoader.swift */; };
+		9072BE1B60ED7A06023A5004 /* LabSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = E16DCC596B6598775B9F4820 /* LabSnapshot.swift */; };
 		908AC8A727784963D66AAC6C /* MachineAgentActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F32D4B7CE84B3F6870AC568 /* MachineAgentActivity.swift */; };
 		91F6B852A3336CC402F7EB0B /* CodexProbeLitterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36110B3097981A9060E6631D /* CodexProbeLitterTests.swift */; };
 		920B95435D7A332B3733C090 /* DashboardChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75AEA2BD4FDDBC0DB466CF07 /* DashboardChrome.swift */; };
@@ -150,6 +152,7 @@
 		9E4826EE9CDB2CC88329E54B /* MachineDetailPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0268A4FEC4C1CE1B192EB31C /* MachineDetailPane.swift */; };
 		9EBFA43128EEF75AFFDC4C3F /* SynologyTrustTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C57E556B607FDBFC533B251 /* SynologyTrustTests.swift */; };
 		A23B343EAFCC59009DBBB951 /* DashboardWindowBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76F86234553E6FA795BAE88C /* DashboardWindowBridge.swift */; };
+		A2B95E087E1F93ED0A0E94B6 /* LabSnapshotReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEC2EB969C2DB7AF02264E3B /* LabSnapshotReader.swift */; };
 		A3B86273DEF5E8F43616CE18 /* HerdWorkloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD1898FFA14E2C7BC9A924C2 /* HerdWorkloadTests.swift */; };
 		A5EE002AE56504F17741530C /* HerdCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 025CEE59D30B500DFF89F77E /* HerdCommand.swift */; };
 		A60F1417F52FA9615225F1D3 /* TransferRemedyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A777FBB6EC7730A980C2B3A3 /* TransferRemedyTests.swift */; };
@@ -169,6 +172,7 @@
 		B09394ED183529448EC7972E /* SectionLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23AD0B2D7F46C4487A7F96B3 /* SectionLabel.swift */; };
 		B1CBBC606DBFA8120A191462 /* AgentFanLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F953CB0925E1D06878BAB6 /* AgentFanLayoutTests.swift */; };
 		B22446FC9AC7AFEC617586B8 /* AgentSessionOrigin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89327889C868D9CD864F2D1A /* AgentSessionOrigin.swift */; };
+		B225B855AF2A1986BDFDEFA6 /* MobileLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A475587683D96DC8262FE79 /* MobileLabView.swift */; };
 		B270CF7B1257E519C16B1B71 /* CodexRolloutUsageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29F273B61D78B7B84881FE18 /* CodexRolloutUsageTests.swift */; };
 		B483C1B199FE71052505E2BF /* TranscriptCarry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 871452F90FC35F859F6860BF /* TranscriptCarry.swift */; };
 		B503079BC74767A615F0B400 /* CodexBarSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B84E18576938DDB61E77B6 /* CodexBarSource.swift */; };
@@ -224,6 +228,7 @@
 		E4C079524ADA3AAB9F0B9CD2 /* LiveWorkPlacementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9DD7DDED178D0893CB2B2A1 /* LiveWorkPlacementTests.swift */; };
 		E659D1A1902120A9C526DA65 /* RemoteUnavailability.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48E107D7CC3B01B621E4483E /* RemoteUnavailability.swift */; };
 		E7F43BCCC0483A294B725859 /* MetricAlarmTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D545BC2C02FDA5FAB459508 /* MetricAlarmTests.swift */; };
+		EDEF27A7850DD2AB6B79259D /* LabSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = E16DCC596B6598775B9F4820 /* LabSnapshot.swift */; };
 		F0C018891D4F81D70E48139C /* RemoteMetricsSampler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5BBA732DB8512138D7F61E0 /* RemoteMetricsSampler.swift */; };
 		F1A156FDB00BC2F7D53A2A32 /* LiveTransferHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A3F211A1CB3FB031F11E6D /* LiveTransferHarness.swift */; };
 		F1CC199504DF09B4C8362D87 /* CompactionSeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 989B1846C85DC25C36F54BAC /* CompactionSeedTests.swift */; };
@@ -334,6 +339,7 @@
 		534D974DB37BC45F1990D18E /* DesktopAppSessionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopAppSessionsTests.swift; sourceTree = "<group>"; };
 		542ADA4729226F9EBB0D48D6 /* AddMachinesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddMachinesView.swift; sourceTree = "<group>"; };
 		55CAB9D6F79EE9C1500E9440 /* TransferCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferCoordinatorTests.swift; sourceTree = "<group>"; };
+		581EA8AABE209A1D90E4904F /* fixture-lab.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "fixture-lab.json"; sourceTree = "<group>"; };
 		5A5668D532B426CE86B8AB41 /* CodexCloudTask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexCloudTask.swift; sourceTree = "<group>"; };
 		5F2409153C594416FF09B3E1 /* MachineAgentActivityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachineAgentActivityTests.swift; sourceTree = "<group>"; };
 		6010F90DC7DFEDFDFF7F8869 /* TransferPilot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferPilot.swift; sourceTree = "<group>"; };
@@ -383,6 +389,7 @@
 		98B97C99C6AC039F6AF57C8A /* LiveWorkFleet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveWorkFleet.swift; sourceTree = "<group>"; };
 		994A0D0BCDDCAE35789476F8 /* SuccessorSSHTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuccessorSSHTests.swift; sourceTree = "<group>"; };
 		9964820C13B89705570C2A79 /* SecretCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretCacheTests.swift; sourceTree = "<group>"; };
+		9A475587683D96DC8262FE79 /* MobileLabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileLabView.swift; sourceTree = "<group>"; };
 		9B1E4988B07342992D546101 /* SynologyDSMClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SynologyDSMClient.swift; sourceTree = "<group>"; };
 		9C9493E32EF1E74685B2C637 /* TransferCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferCoordinator.swift; sourceTree = "<group>"; };
 		9D5DE0551F7DDD29BEEE08FE /* AgentDestinationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentDestinationTests.swift; sourceTree = "<group>"; };
@@ -448,6 +455,7 @@
 		CBC1386A8106D9388424FC62 /* HerdView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HerdView.swift; sourceTree = "<group>"; };
 		CD88947F9BC77489C83CD330 /* AgentDragSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentDragSessionTests.swift; sourceTree = "<group>"; };
 		CE6423E97058743B9C08DD97 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		CEC2EB969C2DB7AF02264E3B /* LabSnapshotReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabSnapshotReader.swift; sourceTree = "<group>"; };
 		D008220E0A0FEC672DD4198B /* TransferRemnantTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferRemnantTests.swift; sourceTree = "<group>"; };
 		D047AA9280E8D79DC01E7EC3 /* TaskTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskTransfer.swift; sourceTree = "<group>"; };
 		D0D6B89FAEEF81043B174D73 /* RepositoryCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryCheck.swift; sourceTree = "<group>"; };
@@ -463,6 +471,7 @@
 		DD2759DDB72F3A36D70A071D /* TestLocalMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestLocalMachine.swift; sourceTree = "<group>"; };
 		DD7F9A685AB70FC2022E8D62 /* WatcherPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatcherPicker.swift; sourceTree = "<group>"; };
 		DDB4D2062B7AF22AE79268DF /* MonitorModel+Transfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitorModel+Transfer.swift"; sourceTree = "<group>"; };
+		E16DCC596B6598775B9F4820 /* LabSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabSnapshot.swift; sourceTree = "<group>"; };
 		E3177E4E4559A03AD06E8A03 /* TransferDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferDriver.swift; sourceTree = "<group>"; };
 		E37B21B22B4948B6336D6258 /* LittleHerdBranding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LittleHerdBranding.swift; sourceTree = "<group>"; };
 		E3A27FA19E2D234113937C21 /* SynologyWiringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SynologyWiringTests.swift; sourceTree = "<group>"; };
@@ -578,6 +587,8 @@
 				CE6423E97058743B9C08DD97 /* Info.plist */,
 				6513E7513A64EC239339381A /* KeychainSecret.swift */,
 				C180505B0F54EA7AE83E4BE3 /* LabBoard.swift */,
+				E16DCC596B6598775B9F4820 /* LabSnapshot.swift */,
+				CEC2EB969C2DB7AF02264E3B /* LabSnapshotReader.swift */,
 				66BA172D3CC6CD4B8AEBC144 /* LittleHerdApp.swift */,
 				E37B21B22B4948B6336D6258 /* LittleHerdBranding.swift */,
 				95AE8F2DDA68410E75ED5239 /* LiveWorkDetail.swift */,
@@ -781,6 +792,7 @@
 			children = (
 				A6DD20E8E2282AAF494F50C4 /* Assets.xcassets */,
 				1F102B07AB74465137895C33 /* fixture-herd.json */,
+				581EA8AABE209A1D90E4904F /* fixture-lab.json */,
 				E66EEFF801318F198F8B91A5 /* HerdClient.swift */,
 				3AF11799901E4E46F6BE0BC8 /* HerdLens.swift */,
 				FC62DC739A0F7D2119251264 /* HerdMoves.swift */,
@@ -790,6 +802,7 @@
 				04A0EF187E8B42BAD511487B /* LittleHerdMobile.entitlements */,
 				A9412B86A7A317B7D9889090 /* LittleHerdMobileApp.swift */,
 				ADFED1C7AB67432390D6D0DA /* MachineView.swift */,
+				9A475587683D96DC8262FE79 /* MobileLabView.swift */,
 				DD7F9A685AB70FC2022E8D62 /* WatcherPicker.swift */,
 			);
 			path = LittleHerdMobile;
@@ -938,6 +951,7 @@
 			files = (
 				BB37539F9B6DF9329F83BC0C /* Assets.xcassets in Resources */,
 				49F48DB38043AA34C8B5FFCD /* fixture-herd.json in Resources */,
+				712A703FC0CA192C8C2721C0 /* fixture-lab.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1047,6 +1061,8 @@
 				3A45C65052806FE4A571A349 /* HerdwareAvatar.swift in Sources */,
 				0173CB23C12E9DDBD3B79AE2 /* KeychainSecret.swift in Sources */,
 				5C3F88D66A2EC397EC4EE3F1 /* LabBoard.swift in Sources */,
+				9072BE1B60ED7A06023A5004 /* LabSnapshot.swift in Sources */,
+				A2B95E087E1F93ED0A0E94B6 /* LabSnapshotReader.swift in Sources */,
 				D91CA4B85E7162E4DB2649A6 /* LittleHerdApp.swift in Sources */,
 				2ED305BEE5B202DD76C12D58 /* LittleHerdBranding.swift in Sources */,
 				C2B081BEF9EA6DCFDCFDD517 /* LiveWorkDetail.swift in Sources */,
@@ -1222,8 +1238,10 @@
 				AF3A6D987D13CCBE46C89B4D /* HerdNotifier.swift in Sources */,
 				60FE2DD3443B095A28A7CB0B /* HerdView.swift in Sources */,
 				65558B49F1CCADE40C53DE17 /* HerdWire.swift in Sources */,
+				EDEF27A7850DD2AB6B79259D /* LabSnapshot.swift in Sources */,
 				CD66BCEDDB0B2849A144AD83 /* LittleHerdMobileApp.swift in Sources */,
 				BFC44083DEC300BED8A17D21 /* MachineView.swift in Sources */,
+				B225B855AF2A1986BDFDEFA6 /* MobileLabView.swift in Sources */,
 				C48C07AF294DE05838BF36DD /* WatcherPicker.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
