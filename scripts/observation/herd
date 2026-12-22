@@ -961,7 +961,130 @@ def show_lab(role):
         raise SystemExit(1)
 
 
+CI_PROJECTS = {"keypath": "malpern-labs/KeyPath", "little-herd": "malpern/little-herd"}
+
+
+def github_actions(path):
+    candidates = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh",
+                  str(Path.home() / ".local/bin/gh"))
+    gh = next((item for item in candidates if os.access(item, os.X_OK)), None)
+    if gh is None:
+        raise FileNotFoundError("GitHub CLI")
+    result = subprocess.check_output(
+        [gh, "api", "--hostname", "github.com", "--method", "GET", path],
+        env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
+        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=7,
+    )
+    return json.loads(result)
+
+
+def ci_name(value):
+    return " ".join(value.split())[:140]
+
+
+def ci_run(repository, raw):
+    sha = raw["head_sha"]
+    run_id = raw["id"]
+    attempt = raw["run_attempt"]
+    if (not re.fullmatch(r"[0-9a-f]{40}", sha) or type(run_id) is not int
+            or run_id <= 0 or type(attempt) is not int or attempt <= 0):
+        raise ValueError("Invalid GitHub run identity")
+    return dict(id=run_id, attempt=attempt, sha=sha, name=ci_name(raw["name"]),
+                branch=ci_name(raw["head_branch"] or ""), status=raw["status"],
+                conclusion=raw["conclusion"], updatedAt=raw["updated_at"],
+                url=f"https://github.com/{repository}/actions/runs/{run_id}/attempts/{attempt}")
+
+
+def ci_job(repository, run, read):
+    try:
+        reply = read(f"repos/{repository}/actions/runs/{run['id']}"
+                     f"/attempts/{run['attempt']}/jobs?per_page=100")
+        jobs = reply["jobs"]
+        if run["status"] == "in_progress":
+            selected = next((job for job in jobs if job["status"] == "in_progress"), None)
+        elif run["conclusion"] in ("failure", "timed_out", "action_required", "startup_failure"):
+            selected = next((job for job in jobs if job["conclusion"] in
+                             ("failure", "timed_out", "action_required", "startup_failure")), None)
+        else:
+            selected = None
+        if selected is not None and type(selected["id"]) is int and selected["id"] > 0:
+            return dict(name=ci_name(selected["name"]),
+                        url=f"https://github.com/{repository}/actions/runs/{run['id']}/job/{selected['id']}")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        # A job query can fail independently. Keep the run and its link.
+        pass
+    return None
+
+
+def ci_project(project, sha, read):
+    repository = CI_PROJECTS[project]
+    path = f"repos/{repository}/actions/runs?per_page=30"
+    if sha:
+        path += f"&head_sha={sha}"
+    try:
+        reply = read(path)
+        runs = [ci_run(repository, raw) for raw in reply["workflow_runs"]]
+        if sha:
+            runs = [run for run in runs if run["sha"] == sha]
+        runs.sort(key=lambda run: run["updatedAt"], reverse=True)
+        running = [run for run in runs if run["status"] == "in_progress"]
+        pending = [run for run in runs if run["status"] in
+                   ("queued", "requested", "waiting", "pending")]
+        finished = [run for run in runs if run not in running and run not in pending]
+        visible = running + pending + finished
+        # Attach one actual job to the most useful rows, with an attempt-scoped
+        # lookup so a rerun never displays a failed job from its previous attempt.
+        details = running[:2] + [run for run in finished if run["conclusion"] in
+                                 ("failure", "timed_out", "action_required", "startup_failure")][:1]
+        if details:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(details)) as workers:
+                for run, job in zip(details, workers.map(lambda run: ci_job(repository, run, read), details)):
+                    if job:
+                        run["job"] = job
+        return dict(project=project, repository=repository, runs=visible[:12],
+                    running=len(running), queued=len(pending), available=True)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return dict(project=project, repository=repository, runs=[], running=0, queued=0, available=False)
+
+
+def ci_snapshot(projects, sha=None, read=github_actions, clock=time.time):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(projects)) as workers:
+        snapshots = list(workers.map(lambda project: ci_project(project, sha, read), projects))
+    return dict(at=clock(), projects=snapshots)
+
+
+def show_ci(argv):
+    parser = argparse.ArgumentParser(prog="herd ci", description="Read GitHub Actions status.")
+    parser.add_argument("--project", choices=CI_PROJECTS)
+    parser.add_argument("--sha", help="exact 40-character commit, with --project")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    if args.sha and (not args.project or not re.fullmatch(r"[0-9a-f]{40}", args.sha)):
+        parser.error("--sha requires a project and a complete lowercase Git commit")
+    data = ci_snapshot([args.project] if args.project else list(CI_PROJECTS), args.sha)
+    if args.json:
+        print(json.dumps(data))
+    else:
+        for project in data["projects"]:
+            print(project["repository"])
+            if not project["available"]:
+                print("  GitHub unavailable. Check the GitHub CLI and repository access.")
+            elif not project["runs"]:
+                print("  No workflow runs found.")
+            for run in project["runs"]:
+                status = run["conclusion"] if run["status"] == "completed" else run["status"]
+                job = run.get("job")
+                print(f"  {status or 'unknown':14} {run['sha'][:9]}  {run['name']}"
+                      + (f" · {job['name']}" if job else ""))
+                print(f"    {job['url'] if job else run['url']}")
+    if not any(project["available"] for project in data["projects"]):
+        raise SystemExit(1)
+
+
 def main():
+    if sys.argv[1:2] == ["ci"]:
+        show_ci(sys.argv[2:])
+        return
     if sys.argv[1:] in (["lab"], ["lab", "--json"]):
         show_lab(json.loads(CONFIG.read_text())["role"])
         return
@@ -973,7 +1096,7 @@ def main():
         os.execv(job, [str(job), *sys.argv[2:]])
     p = argparse.ArgumentParser(
         description=__doc__,
-        epilog="See herd updates --help, herd observe --help, herd live, herd job --help, herd handoff --help herd hook --help, herd effectiveness or herd decision --help.",
+        epilog="See herd ci --help, herd updates --help, herd observe --help, herd live, herd job --help, herd handoff --help herd hook --help, herd effectiveness or herd decision --help.",
     )
     p.add_argument(
         "action",
