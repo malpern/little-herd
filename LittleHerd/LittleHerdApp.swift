@@ -901,6 +901,7 @@ private struct LittleHerdSettingsView: View {
                              : "Paired: " + herdWatcher.pairedDeviceNames.joined(separator: ", "))
                             .foregroundStyle(.secondary)
                     }
+                    .disclosureGroupStyle(MacDisclosureGroupStyle())
                     DisclosureGroup("Push delivery") {
                         TextField("APNs key path", text: $pushKeyPath, prompt: Text("Path to .p8 file"))
                         TextField("APNs key ID", text: $pushKeyID)
@@ -909,6 +910,7 @@ private struct LittleHerdSettingsView: View {
                              : "Add an Apple Push Notification service key to deliver alerts while a paired iPhone is asleep.")
                             .foregroundStyle(.secondary)
                     }
+                    .disclosureGroupStyle(MacDisclosureGroupStyle())
                 }
             }
 
@@ -919,6 +921,7 @@ private struct LittleHerdSettingsView: View {
                         Text("Little Herd passes the notification title and message as arguments.")
                             .foregroundStyle(.secondary)
                     }
+                    .disclosureGroupStyle(MacDisclosureGroupStyle())
                 }
             }
         }
