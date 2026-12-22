@@ -273,13 +273,6 @@ struct CPUOverviewView: View {
                 namespace: namespace,
                 onSelectMetric: onSelectMetric,
                 onSelectMachine: onSelectMachine,
-                onReadingHover: { entered in
-                    if entered && metric == .memory {
-                        hoveredMemoryReading = machine.machine
-                    } else if hoveredMemoryReading == machine.machine {
-                        hoveredMemoryReading = nil
-                    }
-                },
                 agents: AgentTokenContext(
                     agentCPU: agentCPU,
                     padState: padState(for: machine.machine),
@@ -395,6 +388,7 @@ struct CPUOverviewView: View {
         .padding(.bottom, 16)
         .overlay(alignment: .topLeading) { fanOverlay }
         .overlay(alignment: .topLeading) { transitOverlay }
+        .overlay(alignment: .top) { memoryWarningTargets }
         .overlay(alignment: .topLeading) { memoryWarningHelp }
         .onChange(of: metric) { _, _ in hoveredMemoryReading = nil }
         .onChange(of: sessionFingerprint) { _, _ in noticeArrivals() }
@@ -411,6 +405,46 @@ struct CPUOverviewView: View {
         .task(id: refusal) { await holdRefusal() }
     }
 
+    // Put the warning's pointer target above the agent deck. The ordinary
+    // meter button still handles keyboard access and clicks below the warning.
+    @ViewBuilder
+    private var memoryWarningTargets: some View {
+        if metric == .memory, carrying == nil {
+            HStack(spacing: columnSpacing) {
+                ForEach(machines, id: \.id) { machine in
+                    if machine.state == .live,
+                       let pressure = machine.memoryPressure, pressure != .normal {
+                        Button {
+                            hoveredMemoryReading = nil
+                            onSelectMetric?(machine.machine)
+                        } label: {
+                            Color.clear
+                                .frame(width: columnWidth, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .pointerStyle(.link)
+                        .accessibilityLabel("\(machine.name) memory warning")
+                        .accessibilityHidden(true)
+                        .onHover { entered in
+                            if entered {
+                                hoveredMemoryReading = machine.machine
+                            } else if hoveredMemoryReading == machine.machine {
+                                hoveredMemoryReading = nil
+                            }
+                        }
+                    } else {
+                        Color.clear
+                            .frame(width: columnWidth, height: 32)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .padding(.top, 12)
+        }
+    }
+
     @ViewBuilder
     private var memoryWarningHelp: some View {
         if metric == .memory, carrying == nil,
@@ -421,7 +455,10 @@ struct CPUOverviewView: View {
             let paragraphs = explanation.components(separatedBy: "\n\n")
             GeometryReader { geometry in
                 let cardWidth = min(238, max(0, geometry.size.width - 16))
-                let center = horizontalPadding + columnWidth / 2 + CGFloat(index) * (columnWidth + columnSpacing)
+                let columnsWidth = CGFloat(machines.count) * columnWidth
+                    + CGFloat(machines.count - 1) * columnSpacing
+                let center = (geometry.size.width - columnsWidth + columnWidth) / 2
+                    + CGFloat(index) * (columnWidth + columnSpacing)
                 let leading = min(max(8, center - cardWidth / 2), geometry.size.width - cardWidth - 8)
                 VStack(alignment: .leading, spacing: 6) {
                     Label {
@@ -1192,7 +1229,6 @@ private struct CPUThermometerColumn: View {
     var namespace: Namespace.ID?
     var onSelectMetric: ((MachineID) -> Void)?
     var onSelectMachine: ((MachineID) -> Void)?
-    var onReadingHover: ((Bool) -> Void)?
     var agents = AgentTokenContext()
 
 
@@ -1300,7 +1336,6 @@ private struct CPUThermometerColumn: View {
             // a region of its own: the button owns the whole label, so the
             // help has to be declared out here.
             .help(columnHelp)
-            .onHover { onReadingHover?($0) }
 
             // …the icon opens everything about the machine.
             Button {
