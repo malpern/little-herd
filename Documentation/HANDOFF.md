@@ -1,5 +1,13 @@
 # Little Herd — handoff
 
+**Dec 21 · Little Herd 0.1.94.** Sparkle build 98 shipped from
+`5c0040d` after #54 and #55. The Xcode release suite recorded 953 passes,
+five skips, and zero failures. Verified the notarized bundle, bundled CLI
+and three open VM Lab lanes on both Macs. Automatic updates are enabled
+on both. The Mini's installed app opened VM Lab in Work Placement, and
+the dark-mode QA build expanded and collapsed a Live group with the
+filled disclosure triangles. The Air's desktop was not inspected directly.
+
 **Native macOS disclosures.** Inline details use Finder-style filled triangles
 on the leading edge and native Mac buttons with accessible expanded and
 collapsed states. Work Placement, Settings, agent groups, and the storage
