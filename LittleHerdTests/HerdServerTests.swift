@@ -212,6 +212,45 @@ struct HerdServerTests {
         #expect(reads == 1)
     }
 
+    @Test @MainActor
+    func workActivityRequiresAPairedPhoneBeforeReadingTheFeed() async throws {
+        var reads = 0
+        let sample = WorkActivitySnapshot(version: 1, at: 1234, unavailable: [], checks: [])
+        let writes = HerdWrites(
+            pair: { _ in throw CocoaError(.fileReadNoPermission) },
+            verify: { request in
+                request.headers[HerdWire.Signing.signatureHeader.lowercased()] == "verified fixture"
+                    ? .accepted(deviceID: "fixture") : .refused("invalid signature")
+            },
+            move: { _ in fatalError("Reading activity must not move anything") },
+            registerPush: { _, _ in }
+        )
+        func request(_ signature: String?, method: String = "GET", available: Bool = true) async -> String {
+            var headers = ["authorization": "Bearer ABCDEFGH"]
+            if let signature { headers[HerdWire.Signing.signatureHeader.lowercased()] = signature }
+            let provider: HerdServer.ActivityProvider = {
+                reads += 1
+                return available ? sample : nil
+            }
+            let data = await HerdServer.response(
+                for: HerdRequest(method: method, path: WorkActivitySnapshot.path, headers: headers),
+                pairingCode: "ABCDEFGH", snapshot: { Self.snapshot() }, writes: writes, activity: provider
+            )
+            return String(decoding: data, as: UTF8.self)
+        }
+        #expect(await request(nil).hasPrefix("HTTP/1.1 403"))
+        #expect(await request("forged").hasPrefix("HTTP/1.1 403"))
+        #expect(await request("verified fixture", method: "POST").hasPrefix("HTTP/1.1 404"))
+        #expect(reads == 0)
+
+        let accepted = await request("verified fixture")
+        #expect(accepted.hasPrefix("HTTP/1.1 200"))
+        let json = try #require(accepted.components(separatedBy: "\r\n\r\n").last)
+        #expect(try HerdWire.decoder().decode(WorkActivitySnapshot.self, from: Data(json.utf8)) == sample)
+        #expect(await request("verified fixture", available: false).hasPrefix("HTTP/1.1 503"))
+        #expect(reads == 2)
+    }
+
     // MARK: - Fixtures
 
     @MainActor

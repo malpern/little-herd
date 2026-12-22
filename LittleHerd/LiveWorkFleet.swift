@@ -74,26 +74,6 @@ extension LiveWork.Event {
         job != nil || builds?.isEmpty == false
     }
 
-    var boardCheckTitle: String {
-        if let checkTitle { return checkTitle }
-        if let operation = operation ?? builds?.last?.operation {
-            switch operation {
-            case "swift-test": return "Swift tests"
-            case "swift-build": return "Swift build"
-            case "xcodebuild": return "Xcode build"
-            default: break
-            }
-        }
-        switch lane {
-        case "suite": return "Full test suite"
-        case "full": return "Full check"
-        case "focused": return "Focused check"
-        case "portable": return "Portable check"
-        case "simulator": return "Simulator check"
-        default: return "Check"
-        }
-    }
-
     var boardCheckStatus: String {
         if let state {
             let status: String
