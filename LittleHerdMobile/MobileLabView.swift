@@ -107,17 +107,19 @@ struct MobileLabView: View {
         let mini = client.snapshot?.machines.first {
             $0.id == "macMini" || ["mini", "mac mini"].contains($0.name.lowercased())
         }
-        return HStack(spacing: 12) {
-            Image("calf-mini")
-                .resizable().scaledToFit().frame(width: 40, height: 40)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Mac mini").font(.headline)
-                Text("\(open) of \(total) lanes open")
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
+        return labRow {
+            HStack(spacing: 12) {
+                Image("calf-mini")
+                    .resizable().scaledToFit().frame(width: 40, height: 40)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Mac mini").font(.headline)
+                    Text("\(open) of \(total) lanes open")
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
+                }
             }
-            Spacer()
+        } detail: {
             if message == nil, let mini, mini.state == "live",
                let cpu = mini.cpuPercent, cpu.isFinite {
                 HStack(spacing: 6) {
@@ -149,9 +151,9 @@ struct MobileLabView: View {
                 Label("Available", systemImage: "macwindow").foregroundStyle(.secondary)
             }
         } header: {
-            HStack {
+            labRow {
                 Label(lane.name, systemImage: lane.provider == "parallels" ? "macwindow.on.rectangle" : "macwindow")
-                Spacer()
+            } detail: {
                 Text("\(lane.open) open").monospacedDigit()
             }
         }
@@ -159,9 +161,9 @@ struct MobileLabView: View {
 
     private func guestRow(_ guest: LabSnapshot.Guest, at sample: Double) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack {
+            labRow {
                 Text(title(guest.tenant, macOS: guest.macOS)).font(.headline)
-                Spacer()
+            } detail: {
                 if let requester = requesterName(guest.requester) {
                     Text(requester).font(.caption).foregroundStyle(.secondary)
                 }
@@ -191,9 +193,9 @@ struct MobileLabView: View {
 
     private func requestRow(_ request: LabSnapshot.Request, status: String, at sample: Double) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            labRow {
                 Text(title(request.tenant, macOS: request.macOS)).font(.headline)
-                Spacer()
+            } detail: {
                 if let requester = requesterName(request.requester) {
                     Text(requester).font(.caption).foregroundStyle(.secondary)
                 }
@@ -202,6 +204,23 @@ struct MobileLabView: View {
             timing(request.since, at: sample)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func labRow<Title: View, Detail: View>(
+        @ViewBuilder title: () -> Title,
+        @ViewBuilder detail: () -> Detail
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                title().fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                detail().fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                title()
+                detail()
+            }
+        }
     }
 
     private func timing(_ startedAt: Double?, at sample: Double, typical: LabSnapshot.Typical? = nil) -> some View {

@@ -12,9 +12,12 @@ The candidate is based on the iPhone VM Lab branch from #53. In Xcode
 27.3 Device Hub, verified the cover and inner displays in both
 orientations, book and tabletop, machine lens changes, VM Lab, Watcher
 pairing, and a fixture Move review. Added automated checks for compact,
-wide, book, and tabletop window geometry. Device Hub's resizable canvas
-and the live two-app Split View gesture still need direct visual
-confirmation. Physical hardware and TestFlight distribution are pending.
+wide, book, and tabletop window geometry. Verified live landscape Split
+View beside Files. The dashboard, machine details, and Lab lanes and queue
+fit the half-width pane. Lab rows stack when text and status do not fit
+side by side, including at the largest accessibility size. The selected
+Mini and Memory lens stay open when rotating back to the full inner
+display. Physical hardware and TestFlight distribution are pending.
 
 **VM Lab timing and iPhone relay.** Mac guest cards keep setup and remap
 elapsed times separate from lease expiry. Typical ranges describe total
