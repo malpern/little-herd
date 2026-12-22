@@ -508,17 +508,22 @@ def portable_revisions(case):
             readiness=lambda _: ("", 100, {}), sync=sync,
         )
         path, content = {
-            "mac-only": ("Sources/KeyPathAppKit/App.swift", "struct App {}"),
+            "mac-only": ("Sources/KeyPathRulesCore/ANSIPositionTable+XY.swift", "struct Table {}"),
             "lockfile": ("Package.resolved", "unreviewed dependency"),
-            "toolchain": ("rust-toolchain.toml", "[toolchain]"),
+            "toolchain": ("Sources/KeyPathRulesCore/rust-toolchain.toml", "[toolchain]"),
+            "script": ("Scripts/fleet/portable.py", "unreviewed verifier"),
         }[case]
         sha = commit(path, content)
+        if case == "mac-only":
+            commit("Sources/KeyPathInstallationWizard/Core/InstallerEngine.swift", "struct Installer {}")
+            sha = commit("Tests/KeyPathSnapshotTests/__Snapshots__/Status/Ready.png", "new image")
         plan = entry("plan", "portable", "mini", "codex", "keypath")
         assert plan["sha"] == sha and plan["host"] == "linux"
         if case != "mac-only":
             assert plan["state"] == "blocked"
             assert plan["sourceBlocker"] == (
-                "dependencies-changed" if case == "lockfile" else "toolchain-changed"
+                {"lockfile": "dependencies-changed", "toolchain": "toolchain-changed",
+                 "script": "checks-changed"}[case]
             )
             for action in ("approve", "reserve", "launch"):
                 assert entry(action, plan["id"], "mini") == plan
@@ -539,6 +544,9 @@ def portable_revisions(case):
             policy = instance["request_manifest"](row)
             assert policy["sha"] == sha and policy["baseline"] == baseline
             instance["review_portable_source"](work, baseline, sha, main)
+            branch_recipe = instance["BRANCH_RECIPES"]["keypath", "mac-test"]
+            assert branch_recipe.changes(work, baseline, sha).code == "inputs-changed"
+            reject(lambda: instance["request_manifest"](dict(row, revisionPolicy=1)))
             git("checkout", "--detach", baseline)
             unrelated = commit("README.md", "not on the merged branch")
             # The approved SHA must be fetched from main, not supplied by a caller.
@@ -561,13 +569,31 @@ def portable_revisions(case):
 def portable_file_types(_):
     baseline, revision = "a" * 40, "b" * 40
     blocker = h["portable_change_blocker"]
-    for source, dest in [("100644", "120000"), ("100644", "100755"), ("000000", "160000")]:
-        # A familiar-looking source filename cannot hide a link, gitlink or executable.
+    for path in ("Sources/KeyPathWizardCore/Thing.swift",
+                 "Tests/KeyPathSnapshotTests/__Snapshots__/Status/Ready.png"):
+        for source, dest in [("100644", "120000"), ("100644", "100755"), ("000000", "160000")]:
+            # A familiar-looking source filename cannot hide a link, gitlink or executable.
+            def read(*args, **kwargs):
+                return f":{source} {dest} a b M\0{path}\0"
+            assert blocker(Path("/unused"), baseline, revision, read).code == "inputs-changed"
+    for path in ("Tests/KeyPathSnapshotTests/Resources/Ready.png", "Sources/Resources/Runner.py",
+                 "Tests/.gitattributes", ".cargo/config.toml"):
         def read(*args, **kwargs):
-            return f":{source} {dest} a b M\0Sources/KeyPathAppKit/Thing.swift\0"
+            return f":100644 100644 a b M\0{path}\0"
         assert blocker(Path("/unused"), baseline, revision, read).code == "inputs-changed"
-    assert blocker(Path("/unused"), baseline, revision,
-                   lambda *a, **kw: ":100644 100644 a b M\0Scripts/fleet/portable.py\0").code == "checks-changed"
+
+
+def portable_worker_versions(_):
+    instance = runpy.run_path(str(Path(__file__).with_name("herd-job")))
+    worker = instance["portable_worker_blocker"]
+    pin = {"baselinePolicy": "reviewed"}
+    reply = dict(pin, revisionPolicy=1)
+    worker.__globals__["rpc"] = lambda *args, **kwargs: reply
+    assert worker(pin).code == "worker-outdated"
+    reply["revisionPolicy"] = instance["PORTABLE_REVISION_POLICY"]
+    assert worker(pin) is None
+    reply["baselinePolicy"] = "different"
+    assert worker(pin).code == "worker-review-mismatch"
 
 
 def linux_request(case):
@@ -769,8 +795,8 @@ if __name__ == "__main__":
     cases = [(test, i) for i in range(54)]
     cases += [(typed_plan, i) for i in range(2)]
     cases += [(portable_result, failing) for failing in (False, True)]
-    cases += [(portable_revisions, case) for case in ("mac-only", "lockfile", "toolchain")]
-    cases += [(portable_file_types, None)]
+    cases += [(portable_revisions, case) for case in ("mac-only", "lockfile", "toolchain", "script")]
+    cases += [(portable_file_types, None), (portable_worker_versions, None)]
     cases += [(linux_request, case) for case in ("dirty", "unpushed", "unapproved", "policy-moved", "approved", "herd-approved")]
     cases += [(little_herd_branch_source, case) for case in ("swift", "lockfile", "project")]
     random.shuffle(cases)

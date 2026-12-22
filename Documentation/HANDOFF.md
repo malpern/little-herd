@@ -1,5 +1,13 @@
 # Little Herd — handoff
 
+**Dec 22 · KeyPath portable source review.** The Linux verifier scans
+ordinary Swift files under Sources and Tests as text. PNG fixtures under
+the Mac snapshot test directory may also change between reviewed revisions.
+The Linux coordinator and worker both require policy version 2. Keep the
+existing reviewed baseline and approve each exact commit in Checks. Scripts,
+dependencies, tool configuration, executable files and links still need
+review. The Mac branch submission rule and protocol stay at version 1.
+
 **iPhone Activity watcher.** A paired iPhone can read Live placement through
 the signed, read-only `/work-activity` route. It uses the same feed as Mac
 Live and keeps receipt timing distinct from worker-confirmed execution.
