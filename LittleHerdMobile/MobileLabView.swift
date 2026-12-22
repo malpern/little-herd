@@ -141,7 +141,7 @@ struct MobileLabView: View {
                     Text(requester).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Label(guest.stateTitle, systemImage: guest.state == "ready" ? "checkmark.circle.fill" : "circle.dotted")
+            Label(guest.stateTitle(at: sample), systemImage: guest.state == "ready" ? "checkmark.circle.fill" : "circle.dotted")
                 .font(.subheadline)
                 .foregroundStyle(guest.state == "ready" ? Color.green : Color.secondary)
             if let check = guest.reportedCheck, let phase = check.phase {
