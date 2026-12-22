@@ -192,23 +192,19 @@ private struct FolderRowView: View {
             Color.clear.frame(width: CGFloat(row.depth) * 14, height: 1)
 
             if row.entry.isDirectory {
-                MacDisclosureButton(
-                    isExpanded: Binding(
-                        get: { model.isExpanded(row.entry.path) },
-                        set: { expanded in
-                            if expanded != model.isExpanded(row.entry.path) {
-                                model.toggle(row.entry.path)
-                            }
+                MacDisclosureLabel(isExpanded: Binding(
+                    get: { model.isExpanded(row.entry.path) },
+                    set: { expanded in
+                        if expanded != model.isExpanded(row.entry.path) {
+                            model.toggle(row.entry.path)
                         }
-                    ),
-                    accessibilityName: row.entry.name
-                )
-                .frame(width: 14, height: 14)
+                    }
+                )) {
+                    rowContent
+                }
             } else {
-                Color.clear.frame(width: 14)
+                rowContent.padding(.leading, 18)
             }
-
-            rowContent
         }
         .font(.caption)
         .padding(.vertical, 2)
@@ -261,11 +257,6 @@ private struct FolderRowView: View {
             )
                 .monospacedDigit()
                 .frame(width: 58, alignment: .trailing)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard row.entry.isDirectory else { return }
-            model.toggle(row.entry.path)
         }
     }
 }

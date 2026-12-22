@@ -1,9 +1,16 @@
 # Little Herd — handoff
 
-**Native macOS disclosures.** Work Placement and Settings use AppKit
-disclosure triangles for inline details. The agent groups, storage volumes,
-and folder rows use the same native control. Row labels still open the same
-content and the folder scans remain on demand.
+**Native macOS disclosures.** Inline details use Finder-style filled triangles
+on the leading edge and native Mac buttons with accessible expanded and
+collapsed states. Work Placement, Settings, agent groups, and the storage
+browser use the same pattern. Folder scans start on demand.
+
+**Next · CI progress in Checks.** Pilot read-only GitHub Actions progress
+alongside the matching project's local checks, identified by repository and
+exact revision. Show the active or failed job and open its GitHub page for
+details. Use a small red sidebar dot for confirmed running work in Checks
+and VM Lab, including while another page is selected. Clear it on completion
+or loss of fresh status.
 
 **VM Lab in Work Placement.** Live, Checks and VM Lab are adjacent pages
 in the Work Placement sidebar. Window → VM Lab selects the same page.
