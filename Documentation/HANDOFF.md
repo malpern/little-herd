@@ -1,5 +1,21 @@
 # Little Herd — handoff
 
+**Dec 21 · VM Lab timing rollout.** VM Lab is at `28e2696` on the Mini.
+Little Herd 0.1.93 build 97 shipped through Sparkle at `42d6be7` and was
+verified on both Macs after all 958 release tests passed. The deployed feed
+recorded 519 seconds for one fresh KeyPath preparation and 23 seconds for a
+passed virtual remap check. The first remap attempt failed at the Parallels
+guest connection before input. The verified SDK transport passed on the same
+lease, with the failed event retained in the rollout capture. The installed
+Mini view showed the confirmed reopening milestone. The disposable lease
+was destroyed and cleanup verified.
+
+Little Herd iPhone 0.1.0 build 6 comes from PR #53 at `5f06e16` with a
+build-number stamp. Apple processed it and it was assigned only to the
+Little Herd Internal group. The Mini watcher refused an unsigned lab read.
+The physical phone check still needs iPhone Mirroring to be unlocked or
+the pilot opened on the phone.
+
 **VM Lab timing and iPhone relay.** Mac guest cards keep setup and remap
 elapsed times separate from lease expiry. Typical ranges describe total
 duration for their own recipe. In the separate iPhone companion, VM Lab
@@ -13,7 +29,7 @@ lease inspector show the KeyPath virtual remap check when its harness reports
 one. The newest confirmed milestone follows the harness’s signed app,
 baseline, remap, and reopen checks. The CLI includes the same optional
 `check` field. The VM Lab window can still read snapshots from earlier
-controllers. An ordinary lab run and the Air’s rollout remain live checks.
+controllers. The rollout verification is recorded above.
 
 **Dec 21 · VM Lab Mini CPU.** The installed 0.1.91 window read all three live
 lanes on the Mini but omitted its CPU meter. The local machine entry has
