@@ -41,6 +41,11 @@ side by side, including at the largest accessibility size. The selected
 Mini and Memory lens stay open when rotating back to the full inner
 display. Physical iPhone Duo verification is pending.
 
+**iPhone Activity watcher.** A paired iPhone can read Live placement through
+the signed, read-only `/work-activity` route. It uses the same feed as Mac
+Live and keeps receipt timing distinct from worker-confirmed execution.
+The matching phone build is managed on the iPhone pilot branch.
+
 **Dec 21 · Little Herd 0.1.95.** Sparkle build 99 shipped from
 `48ed1d1` after #56. The signed app, automatic updates, bundled commands,
 and GitHub Actions and idle VM Lab feeds were verified on the Air and
