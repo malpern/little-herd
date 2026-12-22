@@ -259,6 +259,18 @@ final class HerdClient {
         return reading
     }
 
+    func readActivity() async throws -> WorkActivitySnapshot {
+        let data: Data
+        if fixture != nil, let url = Bundle.main.url(forResource: "fixture-activity", withExtension: "json") {
+            data = try Data(contentsOf: url)
+        } else {
+            data = try await signedRequest(method: "GET", path: WorkActivitySnapshot.path, body: Data())
+        }
+        let reading = try HerdWire.decoder().decode(WorkActivitySnapshot.self, from: data)
+        guard reading.version == WorkActivitySnapshot.currentVersion else { throw CocoaError(.coderInvalidValue) }
+        return reading
+    }
+
     // MARK: - Writes
 
     /// Whether the current watcher takes moves at all. An older watcher, or

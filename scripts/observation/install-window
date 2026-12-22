@@ -11,7 +11,7 @@ fi
 temp=$(mktemp -d "$HOME/Applications/.work.XXXXXXXX")
 bundle="$temp/Little Herd Work.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-"$HOME/.local/bin/build-slot" xcrun swiftc -parse-as-library -D HERD_WORK -swift-version 6 ../../LittleHerd/WorkPlacementView.swift -o "$bundle/Contents/MacOS/Little Herd Work"
+"$HOME/.local/bin/build-slot" xcrun swiftc -parse-as-library -D HERD_WORK -swift-version 6 ../../LittleHerd/WorkPlacementView.swift ../../LittleHerd/LiveWork.swift -o "$bundle/Contents/MacOS/Little Herd Work"
 cat >"$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

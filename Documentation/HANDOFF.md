@@ -1,5 +1,27 @@
 # Little Herd — handoff
 
+**iPhone Activity candidate.** The dashboard opens Activity next to VM Lab.
+It groups current checks and agent sessions by Air, Mini, and Linux. Recent
+results are tucked away, and a check’s details show any recorded suggestion,
+placement reason, confirmed execution host, and verified result or receipts.
+An agent report or timing match cannot animate a route. The animation plays
+for a newly confirmed remote start observed across consecutive refreshes.
+
+Activity reads the same `herd live` evidence through the paired watcher's
+signed, read-only `/work-activity` endpoint. The response excludes workspace
+paths and branch names. A temporary interruption keeps the last good reading
+visible with a stale indicator. Older watchers show an update message.
+The phone and watcher must both include the Activity change for live use.
+
+PR #58 targets the iPhone pilot. Xcode 27.3 passed 15 iPhone tests and 14
+focused Mac watcher and projection tests. On the Duo simulator, verified a
+cover sheet and an unfolded inspector. The selected fixture check stayed
+open through Air queued, Mini running, and five verified results. Replayed
+genuine KeyPath records from `herd live`, including five profile tests on
+the Mini and 525 portable simulations on Linux. An interrupted refresh
+left the selected result visible and marked it last recorded. Rollout and a
+new linked recommendation-to-result check on a paired phone are pending.
+
 **Little Herd iPhone 0.1.0 build 7.** The iPhone app uses the native metric
 toolbar, portrait and landscape orientations, and a machine grid that
 uses the window width and keeps controls on either side of an active
