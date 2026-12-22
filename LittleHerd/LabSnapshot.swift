@@ -108,6 +108,7 @@ nonisolated struct LabSnapshot: Codable, Hashable, Sendable {
             case "account": "Setting up the guest account"
             case "desktop": "Checking the desktop"
             case "install": "Preparing KeyPath installation"
+            case "observer": "Preparing the keyboard check"
             case "calibrate": "Calibrating the keyboard"
             case "onboarding": "Setting up KeyPath"
             case "consent": "Verifying KeyPath permissions"
