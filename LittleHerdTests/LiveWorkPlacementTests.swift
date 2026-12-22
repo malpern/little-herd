@@ -167,6 +167,37 @@ struct LiveWorkPlacementTests {
         #expect(LiveWorkHost(configuration: mini) == .mini)
     }
 
+    @Test(arguments: [false, true])
+    func labShowsOnlyKnownMilestonesInReadyGuests(suppliesCheck: Bool) throws {
+        var guest: [String: Any] = [
+            "id": "cbx_0123456789ab", "provider": "parallels", "state": "ready",
+            "tenant": "keypath", "countsTowardCapacity": true, "cleanupFailed": false,
+        ]
+        if suppliesCheck {
+            guest["check"] = [
+                "kind": "keypath-virtual-remap", "status": "running",
+                "milestone": "baseline-verified", "confirmedAt": 42,
+            ]
+        }
+        func decode() throws -> LabSnapshot.Guest {
+            try JSONDecoder().decode(LabSnapshot.Guest.self, from: JSONSerialization.data(withJSONObject: guest))
+        }
+        let ready = try decode()
+        if suppliesCheck {
+            let check = try #require(ready.reportedCheck)
+            #expect(check.phase == .running)
+            #expect(check.confirmation == "Baseline verified")
+            #expect(check.confirmedAt == 42)
+        } else {
+            #expect(ready.reportedCheck == nil)
+        }
+        guest["state"] = "settling"
+        #expect(try decode().reportedCheck == nil)
+        guest["state"] = "ready"
+        guest["check"] = ["kind": "future-check", "status": "running"]
+        #expect(try decode().reportedCheck == nil)
+    }
+
     private func event(
         id: String = "check",
         state: String?,

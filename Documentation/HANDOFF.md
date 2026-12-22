@@ -1,5 +1,12 @@
 # Little Herd — handoff
 
+**Dec 21 · KeyPath check milestones in VM Lab.** The ready guest card and
+lease inspector show the KeyPath virtual remap check when its harness reports
+one. The newest confirmed milestone follows the harness’s signed app,
+baseline, remap, and reopen checks. The CLI includes the same optional
+`check` field. The VM Lab window can still read snapshots from earlier
+controllers. An ordinary lab run and the Air’s rollout remain live checks.
+
 **Dec 21 · VM Lab Mini CPU.** The installed 0.1.91 window read all three live
 lanes on the Mini but omitted its CPU meter. The local machine entry has
 hostname `localhost`. VM Lab and Live now share the configured machine
