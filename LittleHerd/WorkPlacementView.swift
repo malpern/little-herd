@@ -232,6 +232,9 @@ struct WorkPlacementView: View {
                     placement(snapshot)
                 } else { ProgressView() }
             }
+            #if !HERD_WORK
+                .disclosureGroupStyle(MacDisclosureGroupStyle())
+            #endif
             .navigationTitle("Work Placement")
             .toolbar {
                 Button { revision += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }

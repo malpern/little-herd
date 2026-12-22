@@ -397,6 +397,7 @@ struct MachineStoragePane: View {
                         }
                     }
                 }
+                .disclosureGroupStyle(MacDisclosureGroupStyle())
             }
 
             // Physical drives, below the volumes they add up to. Only a NAS

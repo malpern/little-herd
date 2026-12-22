@@ -116,7 +116,6 @@ struct LittleHerdApp: App {
                 machineStore: machineStore,
                 onConfigurationsChanged: model.applyConfigurations
             )
-                .disclosureGroupStyle(MacDisclosureGroupStyle())
                 .toolbar(removing: .title)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
@@ -141,7 +140,6 @@ struct LittleHerdApp: App {
 
         Window("Work Placement", id: LittleHerdWindowID.placement) {
             WorkPlacementView(monitor: model, selection: $placementSelection)
-                .disclosureGroupStyle(MacDisclosureGroupStyle())
         }
         .handlesExternalEvents(matching: ["live", "handoff", "updates"])
         .defaultSize(width: 920, height: 650)
@@ -180,7 +178,6 @@ struct LittleHerdApp: App {
                 herdWatcher: herdWatcher,
                 onConfigurationsChanged: model.applyConfigurations
             )
-            .disclosureGroupStyle(MacDisclosureGroupStyle())
         }
     }
 }
@@ -904,6 +901,7 @@ private struct LittleHerdSettingsView: View {
                              : "Paired: " + herdWatcher.pairedDeviceNames.joined(separator: ", "))
                             .foregroundStyle(.secondary)
                     }
+                    .disclosureGroupStyle(MacDisclosureGroupStyle())
                     DisclosureGroup("Push delivery") {
                         TextField("APNs key path", text: $pushKeyPath, prompt: Text("Path to .p8 file"))
                         TextField("APNs key ID", text: $pushKeyID)
@@ -912,6 +910,7 @@ private struct LittleHerdSettingsView: View {
                              : "Add an Apple Push Notification service key to deliver alerts while a paired iPhone is asleep.")
                             .foregroundStyle(.secondary)
                     }
+                    .disclosureGroupStyle(MacDisclosureGroupStyle())
                 }
             }
 
@@ -922,6 +921,7 @@ private struct LittleHerdSettingsView: View {
                         Text("Little Herd passes the notification title and message as arguments.")
                             .foregroundStyle(.secondary)
                     }
+                    .disclosureGroupStyle(MacDisclosureGroupStyle())
                 }
             }
         }
