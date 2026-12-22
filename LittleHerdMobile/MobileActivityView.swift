@@ -17,12 +17,14 @@ struct MobileActivityView: View {
     private typealias Check = WorkActivitySnapshot.Check
 
     var body: some View {
+        let selection = selected
+        let detail = selection.map(current)
         Group {
             if let reading {
                 HerdResponsiveDetail {
-                    board(reading, compact: false)
+                    board(reading, compact: false, selection: selection?.id)
                 } secondary: {
-                    if let selected { inspector(current(selected)) }
+                    if let detail { inspector(detail) }
                     else {
                         ContentUnavailableView("Select activity", systemImage: "list.bullet.rectangle")
                     }
@@ -90,7 +92,7 @@ struct MobileActivityView: View {
         }
     }
 
-    private func board(_ reading: WorkActivitySnapshot, compact: Bool) -> some View {
+    private func board(_ reading: WorkActivitySnapshot, compact: Bool, selection: String? = nil) -> some View {
         List {
             if let message {
                 Section {
@@ -109,16 +111,16 @@ struct MobileActivityView: View {
                         Text(emptyLabel(for: machine)).foregroundStyle(.secondary)
                     }
                     ForEach(work) { check in
-                        row(.check(check), compact: compact)
+                        row(.check(check), compact: compact, selection: selection)
                     }
                     ForEach(agents) { session in
-                        row(.agent(host, session), compact: compact)
+                        row(.agent(host, session), compact: compact, selection: selection)
                     }
                 } header: {
                     HStack(spacing: 8) {
-                        Image(host.avatar).resizable().scaledToFit().frame(width: 27, height: 27)
+                        Image(host.avatar).resizable().scaledToFit().frame(width: 32, height: 32)
                             .accessibilityHidden(true)
-                        Text(host.title).font(.headline).foregroundStyle(.primary)
+                        Text(host.title).font(.title3.bold()).foregroundStyle(.primary)
                     }
                     .textCase(nil)
                 }
@@ -128,16 +130,17 @@ struct MobileActivityView: View {
             if !recent.isEmpty {
                 Section {
                     DisclosureGroup("Recent checks", isExpanded: $recentExpanded) {
-                        ForEach(recent) { row(.check($0), compact: compact) }
+                        ForEach(recent) { row(.check($0), compact: compact, selection: selection) }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(16)
         .refreshable { await refresh() }
     }
 
-    private func row(_ item: Item, compact: Bool) -> some View {
+    private func row(_ item: Item, compact: Bool, selection: String?) -> some View {
         Button {
             selected = item
             if compact { sheet = item }
@@ -164,9 +167,9 @@ struct MobileActivityView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowBackground(!compact && selected?.id == item.id ? HerdTheme.forest.opacity(0.12) : nil)
+        .listRowBackground(selection == item.id ? HerdTheme.forest.opacity(0.12) : nil)
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(!compact && selected?.id == item.id ? .isSelected : [])
+        .accessibilityAddTraits(selection == item.id ? .isSelected : [])
     }
 
     private func route(_ check: Check, destination: Host) -> some View {
@@ -179,6 +182,7 @@ struct MobileActivityView: View {
         }
         .font(.caption.weight(.medium))
         .foregroundStyle(.secondary)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Started on \(destination.title) from \(check.source.title)")
     }
 

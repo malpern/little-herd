@@ -76,7 +76,7 @@ nonisolated struct LiveWork: Decodable, Sendable {
 }
 
 extension LiveWork.Event {
-    var boardCheckTitle: String {
+    nonisolated var boardCheckTitle: String {
         if let checkTitle { return checkTitle }
         if let operation = operation ?? builds?.last?.operation {
             switch operation {

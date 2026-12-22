@@ -1,7 +1,7 @@
 import Foundation
 
 extension WorkActivitySnapshot {
-    init(feed: LiveWork) {
+    nonisolated init(feed: LiveWork) {
         version = Self.currentVersion
         at = feed.at
         unavailable = feed.missing
@@ -10,7 +10,7 @@ extension WorkActivitySnapshot {
         checks = Array(visible.lazy.filter { !$0.status.isFinished }.prefix(32)) + Array(recent.prefix(8))
     }
 
-    private static func check(_ event: LiveWork.Event, at now: Double) -> Check? {
+    nonisolated private static func check(_ event: LiveWork.Event, at now: Double) -> Check? {
         guard let source = Host(rawValue: event.source), event.at.isFinite,
               event.project != "capacity", event.choice != "detected", event.choice != "handoff"
         else { return nil }
@@ -46,7 +46,7 @@ extension WorkActivitySnapshot {
         )
     }
 
-    private static func status(of event: LiveWork.Event, attempts: [Attempt], started: Bool) -> Status {
+    nonisolated private static func status(of event: LiveWork.Event, attempts: [Attempt], started: Bool) -> Status {
         switch event.state {
         case "planned": .planned
         case "queued", "reserved": .queued
@@ -65,7 +65,7 @@ extension WorkActivitySnapshot {
         }
     }
 
-    private static func evidence(for event: LiveWork.Event, started: Host?, hasReceipts: Bool) -> String? {
+    nonisolated private static func evidence(for event: LiveWork.Event, started: Host?, hasReceipts: Bool) -> String? {
         if started != nil { return "Herd worker confirmed the start" }
         switch event.observation {
         case "corroborated": return "Build receipt matched by timing"
