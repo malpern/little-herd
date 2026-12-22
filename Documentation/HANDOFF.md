@@ -19,6 +19,23 @@ side by side, including at the largest accessibility size. The selected
 Mini and Memory lens stay open when rotating back to the full inner
 display. Physical iPhone Duo verification is pending.
 
+**Dec 21 · Little Herd 0.1.95.** Sparkle build 99 shipped from
+`48ed1d1` after #56. The signed app, automatic updates, bundled commands,
+and GitHub Actions and idle VM Lab feeds were verified on the Air and
+Mini. The exact PR Air suite and Mini release suite each passed 957 tests
+with five skips and zero failures. The seven Mac CLI suites and all three
+hosted checks passed.
+
+KeyPath PR #1806 at `d4e1d1429` exercised the usual GitHub queue, running
+and successful outcomes for a documentation-only change. The same exact
+signed revision passed a 21-second virtual remap in a fresh Mini guest.
+The feed showed preparation after guest readiness, idle readiness,
+remap milestones through reopen, and three open lanes after independently
+verified cleanup. These captured transitions verified the actual SwiftUI
+indicators rendered in light and dark mode. Desktop access to the QA app
+was unavailable. The optional standalone Work Placement pilot build has
+a pre-existing reference to a method outside its single-file target.
+
 **Dec 21 · Little Herd 0.1.94.** Sparkle build 98 shipped from
 `5c0040d` after #54 and #55. The Xcode release suite recorded 953 passes,
 five skips, and zero failures. Verified the notarized bundle, bundled CLI
