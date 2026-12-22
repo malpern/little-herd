@@ -132,7 +132,7 @@ struct LabBoard: View {
                     .contentTransition(.numericText())
             }
             ForEach(starting) { item in
-                request(item, stage: "Admitting", icon: "hourglass")
+                request(item, stage: "Admitting", icon: "hourglass", at: snapshot.at)
             }
             ForEach(guests) { guest in
                 guestButton(guest, at: snapshot.at)
@@ -225,17 +225,18 @@ struct LabBoard: View {
             }
             ForEach(reading.waiting) { item in
                 request(item, stage: "Waiting for \(item.provider == "tart" ? "Tart" : "Parallels")",
-                        icon: "clock")
+                        icon: "clock", at: reading.at)
             }
         }
     }
 
-    private func request(_ item: LabSnapshot.Request, stage: String, icon: String) -> some View {
+    private func request(_ item: LabSnapshot.Request, stage: String, icon: String, at sample: Double) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title(item.tenant, macOS: item.macOS)).font(.callout.weight(.semibold))
                 Text(stage).font(.caption).foregroundStyle(.secondary)
+                LabTimingCaption(startedAt: item.since, at: sample)
             }
             Spacer()
             requesterIcon(item.requester)
