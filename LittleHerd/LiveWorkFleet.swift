@@ -19,6 +19,14 @@ nonisolated enum LiveWorkHost: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    init?(configuration: MachineConfiguration) {
+        guard !configuration.isStorage,
+              let host = [configuration.hostname, configuration.id.rawValue, configuration.name]
+                  .lazy.compactMap(Self.init(machineName:)).first
+        else { return nil }
+        self = host
+    }
+
     var name: String { self == .linux ? "Linux" : rawValue.capitalized }
 
     var avatar: HerdwareAvatar {
@@ -160,7 +168,7 @@ struct LiveWorkFleet: View {
                     && lastSample.timeIntervalSince($0.updatedAt) < 1_200)
             }.map {
                 MachineAgentSession(machine: machine.machine, session: $0,
-                                    machineName: role(for: machine)?.name ?? machine.shortName,
+                                    machineName: LiveWorkHost(configuration: machine.configuration)?.name ?? machine.shortName,
                                     machineSymbolName: machine.symbolName)
             }
         }.sorted {
@@ -204,7 +212,9 @@ struct LiveWorkFleet: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: count),
                           alignment: .leading, spacing: spacing) {
                     ForEach(LiveWorkHost.allCases) { host in
-                        let machines = machines.filter { role(for: $0) == host }
+                        let machines = machines.filter {
+                            LiveWorkHost(configuration: $0.configuration) == host
+                        }
                         let machineIDs = Set(machines.map(\.id))
                         lane(host, machines: machines, sessions: sessions.filter { machineIDs.contains($0.machine) },
                              suggestions: suggestions)
@@ -240,12 +250,6 @@ struct LiveWorkFleet: View {
             previewID = id
         }
 
-    }
-
-    private func role(for machine: MachineMonitorModel) -> LiveWorkHost? {
-        guard !machine.isStorage else { return nil }
-        return [machine.hostname, machine.machine.rawValue, machine.name]
-            .lazy.compactMap(LiveWorkHost.init(machineName:)).first
     }
 
     private func lane(
@@ -434,7 +438,9 @@ struct LiveWorkFleet: View {
                 || (current.job != nil && unavailableSources.contains("checks"))
             return (.check(current), nil, recent != nil && !feedPaused && !unavailable)
         case .machine(let host):
-            let accounts = machines.filter { role(for: $0) == host }
+            let accounts = machines.filter {
+                LiveWorkHost(configuration: $0.configuration) == host
+            }
             let machine = accounts.first { $0.state == .live } ?? accounts.first
             return (item, machine, machine?.state == .live)
         }

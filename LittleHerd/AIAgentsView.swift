@@ -377,12 +377,8 @@ private struct AgentSectionHeader: View {
     let hiddenCount: Int
     @Binding var isExpanded: Bool
 
-    @State private var isHovered = false
-
     var body: some View {
-        Button {
-            isExpanded.toggle()
-        } label: {
+        MacDisclosureLabel(isExpanded: $isExpanded) {
             HStack(spacing: 5) {
                 Image(systemName: section.symbolName)
                     .font(.caption2.weight(.semibold))
@@ -401,28 +397,16 @@ private struct AgentSectionHeader: View {
                 }
 
                 Spacer(minLength: 4)
-
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .rotationEffect(.degrees(isExpanded ? 0 : -90))
-                    .opacity(isHovered ? 1 : 0)
             }
             .foregroundStyle(.secondary)
-            .padding(.leading, AgentRowMetrics.titleInset)
-            .padding(.top, 12)
-            .padding(.bottom, 4)
-            .contentShape(Rectangle())
+            .accessibilityLabel(
+                label.map { Text("\(String(localized: section.accessibleName)), \($0)") }
+                    ?? Text(section.accessibleName)
+            )
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .animation(.easeOut(duration: 0.16), value: isHovered)
-        .animation(.easeInOut(duration: 0.2), value: isExpanded)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            label.map { Text("\(String(localized: section.accessibleName)), \($0)") }
-                ?? Text(section.accessibleName)
-        )
-        .accessibilityHint(isExpanded ? "Collapse" : "Expand")
+        .padding(.leading, AgentRowMetrics.titleInset)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
     }
 }
 

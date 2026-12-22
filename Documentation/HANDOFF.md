@@ -1,16 +1,85 @@
 # Little Herd — handoff
 
+**Dec 21 · Little Herd 0.1.94.** Sparkle build 98 shipped from
+`5c0040d` after #54 and #55. The Xcode release suite recorded 953 passes,
+five skips, and zero failures. Verified the notarized bundle, bundled CLI
+and three open VM Lab lanes on both Macs. Automatic updates are enabled
+on both. The Mini's installed app opened VM Lab in Work Placement, and
+the dark-mode QA build expanded and collapsed a Live group with the
+filled disclosure triangles. The Air's desktop was not inspected directly.
+
+**Native macOS disclosures.** Inline details use Finder-style filled triangles
+on the leading edge and native Mac buttons with accessible expanded and
+collapsed states. Work Placement, Settings, agent groups, and the storage
+browser use the same pattern. Folder scans start on demand.
+
+**Checks and VM Lab activity.** Work Placement keeps both status feeds
+fresh while Live or another page is selected. A red dot marks confirmed
+execution. GitHub Actions is read-only and initially covers KeyPath and
+Little Herd using the Mac's existing GitHub CLI login. Checks opens the
+recent workflow list and links to the running or failed job when available.
+A local check's inspector looks up the exact repository and commit.
+Use `herd ci --project keypath --sha <full-commit> --json` to inspect the
+same data from the CLI. VM Lab stays active through KeyPath setup after the
+guest reaches Ready. A queued request or an idle Ready guest has no dot.
+
+**VM Lab in Work Placement.** Live, Checks and VM Lab are adjacent pages
+in the Work Placement sidebar. Window → VM Lab selects the same page.
+The toolbar refreshes the lab when it is selected, and the lease inspector
+opens from its guest card.
+
+**Dec 21 · VM Lab timing rollout.** VM Lab is at `28e2696` on the Mini.
+Little Herd 0.1.93 build 97 shipped through Sparkle at `42d6be7` and was
+verified on both Macs after all 958 release tests passed. The deployed feed
+recorded 519 seconds for one fresh KeyPath preparation and 23 seconds for a
+passed virtual remap check. The first remap attempt failed at the Parallels
+guest connection before input. The verified SDK transport passed on the same
+lease, with the failed event retained in the rollout capture. The installed
+Mini view showed the confirmed reopening milestone. The disposable lease
+was destroyed and cleanup verified.
+
+Little Herd iPhone 0.1.0 build 6 comes from PR #53 at `5f06e16` with a
+build-number stamp. Apple processed it and it was assigned only to the
+Little Herd Internal group. The Mini watcher refused an unsigned lab read.
+The physical phone check still needs iPhone Mirroring to be unlocked or
+the pilot opened on the phone.
+
+**VM Lab timing and iPhone relay.** Mac guest cards keep setup and remap
+elapsed times separate from lease expiry. Typical ranges describe total
+duration for their own recipe. In the separate iPhone companion, VM Lab
+uses the paired watcher's signed, read-only `GET /vm-lab`; it never sends
+control requests to the lab. The watcher probes only when asked by a paired
+phone and shares briefly cached readings. Older watchers can still serve
+the original machine dashboard.
+
+**Dec 21 · KeyPath check milestones in VM Lab.** The ready guest card and
+lease inspector show the KeyPath virtual remap check when its harness reports
+one. The newest confirmed milestone follows the harness’s signed app,
+baseline, remap, and reopen checks. The CLI includes the same optional
+`check` field. The VM Lab window can still read snapshots from earlier
+controllers. The rollout verification is recorded above.
+
+**Dec 21 · VM Lab Mini CPU.** The installed 0.1.91 window read all three live
+lanes on the Mini but omitted its CPU meter. The local machine entry has
+hostname `localhost`. VM Lab and Live now share the configured machine
+matcher, which can identify the local Mini by name and remote Minis by
+their hostname.
+
 **Dec 21 · VM Lab board.** Work Placement → VM Lab and `herd lab --json` read
 VM Lab’s versioned snapshot through the Mini console account. The view shows
 real Parallels and Tart capacity, leases, visible admission waiters and the
 clone volume and console checks. A request with a stable ID moves from waiting
 through admission into its slot as the controller records the change. Reduce
-Motion disables the move. Work Placement → VM Lab opens the separate
-400-point window with stacked provider cards. Click a guest to open its lease
-details in a sheet.
+Motion disables the move. Work Placement → VM Lab shows stacked provider
+cards. Click a guest to open its lease details in a sheet.
 Older leases can lack a requester label. The lab returns capacity-busy rather
 than retaining calls in a durable job queue. Run the richer VM Lab doctor when
-investigating health.
+investigating health. VM Lab PR #57 is installed on the Mini console account
+at `96330ba`. Its first production snapshot agreed with preflight and the
+lease inventory: two Parallels lanes, one Tart lane, all open, 100 GiB reserved
+and a live Parallels console. Little Herd PR #49 passed the full macOS suite
+and observation checks on macOS and Ubuntu before merging. The next ordinary
+lab run will verify transitions with real admission and setup events.
 
 **Dec 21 · Live emphasizes current machine load.** The Machines cards show
 sampled CPU on the dashboard’s vertical meter and call out memory pressure.
