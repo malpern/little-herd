@@ -11,34 +11,23 @@ struct MobileLabView: View {
     var body: some View {
         Group {
             if let reading {
-                List {
-                    if message != nil {
-                        Label("Last known lab state", systemImage: "clock")
-                            .foregroundStyle(.orange)
+                HerdResponsiveDetail {
+                    List {
+                        labOverview(reading)
+                        labLanes(reading)
                     }
-                    Section { overview(reading) }
-                    ForEach(reading.lanes) { lane in
-                        laneSection(lane, reading: reading)
+                    .listStyle(.insetGrouped)
+                } secondary: {
+                    List { labStatus(reading) }
+                        .listStyle(.insetGrouped)
+                } compact: {
+                    List {
+                        labOverview(reading)
+                        labLanes(reading)
+                        labStatus(reading)
                     }
-                    Section("Admission queue") {
-                        if reading.waiting.isEmpty {
-                            Text("No requests waiting").foregroundStyle(.secondary)
-                        }
-                        ForEach(reading.waiting) { request in
-                            requestRow(request, status: "Waiting for \(providerName(request.provider))", at: reading.at)
-                        }
-                    }
-                    Section {
-                        DisclosureGroup {
-                            healthDetails(reading.health)
-                        } label: {
-                            Label("Lab health", systemImage: reading.health.needsAttention
-                                  ? "exclamationmark.circle" : "checkmark.circle")
-                                .foregroundStyle(reading.health.needsAttention ? Color.orange : Color.primary)
-                        }
-                    }
+                    .listStyle(.insetGrouped)
                 }
-                .listStyle(.insetGrouped)
             } else if let message {
                 ContentUnavailableView("VM Lab unavailable", systemImage: "macwindow.on.rectangle",
                                        description: Text(message))
@@ -53,6 +42,42 @@ struct MobileLabView: View {
             while !Task.isCancelled {
                 await refresh()
                 try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func labOverview(_ reading: LabSnapshot) -> some View {
+        if message != nil {
+            Label("Last known lab state", systemImage: "clock").foregroundStyle(.orange)
+        }
+        Section { overview(reading) }
+    }
+
+    @ViewBuilder
+    private func labLanes(_ reading: LabSnapshot) -> some View {
+        ForEach(reading.lanes) { lane in
+            laneSection(lane, reading: reading)
+        }
+    }
+
+    @ViewBuilder
+    private func labStatus(_ reading: LabSnapshot) -> some View {
+        Section("Admission queue") {
+            if reading.waiting.isEmpty {
+                Text("No requests waiting").foregroundStyle(.secondary)
+            }
+            ForEach(reading.waiting) { request in
+                requestRow(request, status: "Waiting for \(providerName(request.provider))", at: reading.at)
+            }
+        }
+        Section {
+            DisclosureGroup {
+                healthDetails(reading.health)
+            } label: {
+                Label("Lab health", systemImage: reading.health.needsAttention
+                      ? "exclamationmark.circle" : "checkmark.circle")
+                    .foregroundStyle(reading.health.needsAttention ? Color.orange : Color.primary)
             }
         }
     }

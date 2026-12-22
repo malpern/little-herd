@@ -10,6 +10,7 @@ import SwiftUI
 struct WatcherPicker: View {
     let client: HerdClient
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var draft = ""
     @State private var codeDraft = ""
 
@@ -72,10 +73,13 @@ struct WatcherPicker: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onSubmit(useTyped)
-                    HStack {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                        : AnyLayout(HStackLayout())
+                    layout {
                         Button("Use this address", action: useTyped)
                             .disabled(WatcherEndpoint.typed(from: draft) == nil)
-                        Spacer()
+                        if !typeSize.isAccessibilitySize { Spacer() }
                         if !client.typedAddress.isEmpty {
                             Button("Clear", role: .destructive) {
                                 client.typedAddress = ""
