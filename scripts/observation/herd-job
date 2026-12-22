@@ -1,0 +1,2343 @@
+#!/usr/bin/python3 -IB
+"""Reviewed checks. The Mini owns the queue. Each destination owns start and completion."""
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import re
+import runpy
+import sqlite3
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+from typing import NamedTuple
+import uuid
+
+HOME = Path.home()
+ROOT = HOME / ".local/state/little-herd-jobs"
+CONF = HOME / ".config/little-herd-observe"
+HERE = Path(__file__).resolve()
+ORIGIN = "https://github.com/malpern-labs/KeyPath.git"
+KANATA = "https://github.com/malpern/kanata.git"
+REVIEWED_MAIN = "refs/remotes/origin/herd-main"
+PORTABLE_REVISION_POLICY = 1
+BRANCH_REF = "refs/remotes/origin/herd-request"
+INBOX_LIMIT = 24
+INBOX_FINAL = {"passed", "failed", "refused", "cancelled"}
+FILTER = "KarabinerProfileSelectionTests"
+ACTIVE = {"reserved", "starting", "running", "unknown"}
+FINAL = {"passed", "failed", "refused", "cancelled"}
+ENV = dict(
+    HOME=str(HOME),
+    PATH=f"{HOME}/.local/bin:{HOME}/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    RUSTUP_AUTO_INSTALL="0",
+    GIT_TERMINAL_PROMPT="0",
+    LANG="en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
+)
+LEASE = 90
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def identity(policy):
+    return digest(json.dumps(policy, sort_keys=True).encode())
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def atomic(path, obj):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+        json.dump(obj, f, allow_nan=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def transaction(root, name):
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = root / (name + ".json")
+    with (root / (name + ".lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        obj = json.loads(path.read_text()) if path.exists() else {}
+        original = dict(obj) if not obj else json.loads(json.dumps(obj))
+        yield obj
+        if obj != original:
+            atomic(path, obj)
+
+
+def output(*args, cwd=None, timeout=10):
+    return sp.check_output(
+        args, cwd=cwd, env=ENV, stderr=sp.DEVNULL, timeout=timeout, text=True
+    ).strip()
+
+
+def git(root, *args, timeout=180):
+    return output(
+        "git", "-c", "core.hooksPath=/dev/null", "-C", root, *args, timeout=timeout
+    )
+
+
+def policy():
+    p = json.loads((CONF / "keypath.json").read_text())
+    for key in (
+        "sha",
+        "kanata",
+        "modules",
+        "swiftLock",
+        "bridgeLock",
+        "kanataLock",
+        "mac",
+        "portable",
+    ):
+        require(re.fullmatch("[0-9a-f]{40}", p[key]), "invalid trust pin")
+    return p
+
+
+class PortableSourceBlock(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def fetch_review_refs(work, origin, main, read=git, timeout=180, branch=None):
+    # Keep both refs available for ancestry checks without checking either out.
+    read(work, "init", "-q")
+    read(work, "remote", "add", "origin", origin)
+    refs = ["refs/heads/" + main + ":" + REVIEWED_MAIN]
+    if branch:
+        refs.append("refs/heads/" + branch + ":" + BRANCH_REF)
+    read(
+        work, "fetch", "--filter=tree:0", "--no-tags", "--no-recurse-submodules",
+        "origin", *refs, timeout=timeout,
+    )
+    return read(work, "rev-parse", REVIEWED_MAIN)
+
+
+def keypath_main(work, read=git, timeout=180, branch=None):
+    return fetch_review_refs(work, ORIGIN, "master", read, timeout, branch)
+
+
+def portable_revision(pin, revision, implemented):
+    require(re.fullmatch("[a-f0-9]{40}", revision), "invalid revision")
+    require(type(implemented) is int and implemented > 0, "invalid commit time")
+    return dict(pin, sha=revision, implemented=implemented, baseline=pin["sha"],
+                baselinePolicy=identity(pin), revisionPolicy=PORTABLE_REVISION_POLICY)
+
+
+def changed_files(work, baseline, revision, read, timeout):
+    raw = read(
+        work, "diff-tree", "--no-commit-id", "-r", "--raw", "-z",
+        "--no-renames", "--no-ext-diff", baseline, revision, "--", timeout=timeout,
+    )
+    if not raw:
+        return
+    entries = raw.removesuffix("\0").split("\0")
+    require(raw.endswith("\0") and len(entries) % 2 == 0, "invalid source tree comparison")
+    for header, name in zip(entries[::2], entries[1::2]):
+        match = re.fullmatch(r":(\d{6}) (\d{6}) [a-f0-9]+ [a-f0-9]+ [AMD]", header)
+        yield name, bool(match and set(match.groups()) <= {"000000", "100644"})
+
+
+def portable_change_blocker(work, baseline, revision, read=git, timeout=180):
+    for name, regular in changed_files(work, baseline, revision, read, timeout):
+        if regular:
+            # The reviewed verifier may parse Swift or localized strings as data.
+            # Source outside these ordinary Mac-only files needs operator review.
+            if name.endswith(".swift") and name.startswith((
+                "Sources/KeyPathAppKit/", "Sources/KeyPathCore/", "Tests/KeyPathTests/",
+            )):
+                continue
+            if name.endswith(".xcstrings") and name.startswith("Sources/KeyPathAppKit/Resources/"):
+                continue
+            if name.endswith(".md") and (name in {"PRIVACY.md", "CHANGELOG.md", "README.md"}
+                                        or name.startswith(("docs/", "guides/", "release-notes/"))):
+                continue
+        if name.rsplit("/", 1)[-1] in {"rust-toolchain", "rust-toolchain.toml", "mise.toml"}:
+            return PortableSourceBlock("toolchain-changed", "KeyPath toolchain requirements changed")
+        if name.startswith(("External/", "Rust/")) or name in {".gitmodules", "Package.resolved"}:
+            return PortableSourceBlock("dependencies-changed", "KeyPath dependencies changed")
+        if name.startswith("Scripts/"):
+            return PortableSourceBlock("checks-changed", "KeyPath check scripts changed")
+        return PortableSourceBlock("inputs-changed", "KeyPath inputs need review")
+    return None
+
+
+def herd_change_blocker(work, baseline, revision, read=git, timeout=180):
+    for name, regular in changed_files(work, baseline, revision, read, timeout):
+        if regular and (
+            (name.startswith(("LittleHerd/", "LittleHerdTests/")) and name.endswith(".swift"))
+            or (name.startswith("Documentation/") and name.endswith(".md"))
+        ):
+            continue
+        if name == HERD_LOCK:
+            return PortableSourceBlock("dependencies-changed", "Little Herd package dependencies changed")
+        if name.startswith("scripts/") or name == "project.yml" or name.endswith(".pbxproj"):
+            return PortableSourceBlock("checks-changed", "Little Herd build or check inputs changed")
+        return PortableSourceBlock("inputs-changed", "Little Herd inputs need review")
+    return None
+
+
+def review_portable_source(work, reviewed, revision, main, read=git, timeout=180, branch=None,
+                           changes=portable_change_blocker, project="KeyPath"):
+    try:
+        read(work, "merge-base", "--is-ancestor", reviewed, main, timeout=timeout)
+        if branch:
+            read(work, "merge-base", "--is-ancestor", reviewed, revision, timeout=timeout)
+        read(work, "merge-base", "--is-ancestor", revision, BRANCH_REF if branch else main,
+             timeout=timeout)
+    except sp.CalledProcessError as exc:
+        if exc.returncode == 1:
+            raise PortableSourceBlock(
+                "unreviewed-history",
+                f"{project} revision is outside the reviewed branch" if branch
+                else f"{project} revision is outside reviewed main"
+            ) from None
+        raise
+    blocker = changes(work, reviewed, revision, read, timeout)
+    if blocker:
+        raise blocker
+
+
+def plan_portable_source():
+    try:
+        pin = policy()
+    except (OSError, ValueError, TypeError, KeyError):
+        return None, None, PortableSourceBlock("review-missing", "KeyPath portable review is missing")
+    revision = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="herd-keypath-revision-") as temp:
+            work = Path(temp)
+            revision = keypath_main(work, timeout=7)
+            implemented = int(git(work, "show", "-s", "--format=%ct", revision))
+            planned = portable_revision(pin, revision, implemented)
+            review_portable_source(work, pin["sha"], revision, revision, timeout=6)
+    except PortableSourceBlock as exc:
+        return None, revision, exc
+    except (OSError, ValueError, sp.SubprocessError):
+        return None, revision, PortableSourceBlock("source-unavailable", "Couldn’t verify KeyPath main")
+    return planned, revision, portable_worker_blocker(planned)
+
+
+def portable_worker_blocker(pin):
+    request = dict(id="0" * 32, lane="portable", host="linux")
+    try:
+        reply = rpc("linux-watchdog", "worker", dict(action="readiness", row=request), timeout=5)
+    except (OSError, ValueError, sp.SubprocessError):
+        return PortableSourceBlock("worker-unavailable", "Couldn’t check the Linux worker")
+    if not isinstance(reply, dict):
+        return PortableSourceBlock("worker-unavailable", "Couldn’t check the Linux worker")
+    if reply.get("revisionPolicy") != PORTABLE_REVISION_POLICY:
+        return PortableSourceBlock("worker-outdated", "Linux worker needs an update")
+    if reply.get("baselinePolicy") != pin["baselinePolicy"]:
+        return PortableSourceBlock("worker-review-mismatch", "The Macs and Linux need matching KeyPath reviews")
+    return None
+
+
+def source_remedy(code):
+    if code == "worker-outdated":
+        return "Update the Linux worker, then review again."
+    if code in {"worker-unavailable", "source-unavailable"}:
+        return "Check the connection, then review again."
+    if code == "review-changed":
+        return "Review again to approve a revision under the current policy."
+    return "Have an operator review the new inputs and update the KeyPath policy on the Mini and Linux."
+
+
+# Reviewed independently of the checkout. These jobs never accept build flags from a client.
+HERD_ORIGIN = "https://github.com/malpern/little-herd.git"
+HERD_LOCK = (
+    "LittleHerd.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+)
+HERD_PIN = dict(
+    sha="915e497804718ace87396e4454175ccc7ff41374",
+    implemented=1797800693,
+    lock="e91495ac90c022e8fbbaca405a5d879c70a7d455",
+    origin=HERD_ORIGIN,
+    xcode="27C47",
+    swift="6.4.4",
+    sdk="26C57",
+    verifier=1,
+)
+# A release archive carries its exact committed revision in the signed bundle.
+# Checkout workers and test fixtures retain the independently reviewed pin.
+if HERE.parent.parts[-3:]==("Contents","Resources","Placement"):
+    revision = HERE.with_name("revision")
+    if revision.is_file():
+        stamp=revision.read_text().strip()
+        if not re.fullmatch("[0-9a-f]{40}",stamp):
+            raise ValueError("Invalid release revision")
+        HERD_PIN["sha"] = stamp
+        HERD_PIN["implemented"] = int(HERE.with_name("revision-time").read_text().strip())
+SIM = {
+    "ios": ("iOS-27.3@24C64", "iphonesimulator", "24C60", "IOSSimulator"),
+    "tvos": ("tvOS-27.3@24K310", "appletvsimulator", "24K308", "TVOSSimulator"),
+}
+# Public types describe what an agent wants. Recipes select only reviewed
+# commands; the durable lane IDs keep existing queues and receipts readable.
+class CheckRecipe(NamedTuple):
+    project: str
+    kind: str
+    title: str
+    hosts: tuple
+    resource_class: str = ""
+    route: str = ""
+
+
+RECIPES = {
+    "mac": CheckRecipe(
+        "keypath", "mac-test", "Profile tests", ("mini",), "unsigned-swift",
+        "Unsigned Swift requires the approved Mini. The Air stays available for editing.",
+    ),
+    "portable": CheckRecipe(
+        "keypath", "portable", "Kanata simulator and script checks", ("linux",), "portable-rust",
+        "Kanata and the script checks use the approved Linux Rust toolchain.",
+    ),
+    "workload": CheckRecipe("little-herd", "mac-test", "Workload tests", ("air", "mini")),
+    "suite": CheckRecipe("little-herd", "mac-suite", "Full Mac test suite", ("air", "mini")),
+    "ios": CheckRecipe("little-herd", "simulator", "iOS shared Swift build", ("air", "mini")),
+    "tvos": CheckRecipe("little-herd", "simulator", "tvOS shared Swift build", ("air", "mini")),
+    "warm": CheckRecipe("little-herd", "prepare-source", "Prepare source cache", ("air", "mini")),
+    "herd-portable": CheckRecipe(
+        "little-herd", "portable", "Observation CLI tests", ("linux",), "portable-python",
+        "The observation CLI tests run on Linux with Python and jq.",
+    ),
+}
+HERD = {lane: recipe.title for lane, recipe in RECIPES.items() if recipe.project == "little-herd"}
+TARGET = {lane: recipe.hosts[0] for lane, recipe in RECIPES.items() if len(recipe.hosts) == 1}
+PORTABLE_SUITES = ("herd", "jobs", "handoff", "effectiveness", "live", "observe", "receipts")
+
+
+def catalog(project=None):
+    return [
+        dict(project=recipe.project, checkType=recipe.kind, title=recipe.title,
+             hosts=recipe.hosts, lane=lane, runtime=SIM[lane][0] if lane in SIM else None,
+             linuxSubmission=(recipe.project, recipe.kind) in BRANCH_RECIPES)
+        for lane, recipe in RECIPES.items()
+        if project is None or recipe.project == project
+    ]
+
+
+class BranchRecipe(NamedTuple):
+    origin: str
+    lane: str
+    main: str
+    title: str
+    changes: object
+
+
+# These checks reuse the project's existing command and verification.
+BRANCH_RECIPES = {
+    ("keypath", "mac-test"): BranchRecipe(ORIGIN, "mac", "master", "KeyPath", portable_change_blocker),
+    ("little-herd", "mac-test"): BranchRecipe(HERD_ORIGIN, "workload", "main", "Little Herd", herd_change_blocker),
+}
+REQUEST_FIELDS = {"id", "project", "checkType", "branch", "sha", "agent"}
+
+
+def branch_recipe(request):
+    recipe = BRANCH_RECIPES.get((request["project"], request["checkType"]))
+    require(recipe is not None, "this check does not accept Linux branch submissions")
+    return recipe
+
+
+def branch_name(value):
+    return isinstance(value, str) and len(value) <= 120 and all(
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", part)
+        and ".." not in part and not part.endswith((".", ".lock"))
+        for part in value.split("/")
+    )
+
+
+def validate_submission(item):
+    require(isinstance(item, dict) and set(item) == REQUEST_FIELDS, "invalid Linux request fields")
+    require(all(isinstance(value, str) for value in item.values()), "invalid Linux request values")
+    valid_id(item["id"])
+    require(branch_name(item["branch"]), "expected a pushed branch name")
+    require(re.fullmatch("[a-f0-9]{40}", item["sha"]), "invalid submitted revision")
+    require(item["agent"] in ("manual", "codex", "claude"), "unknown requester")
+    branch_recipe(item)
+    return item
+
+
+def branch_policy(project):
+    path = CONF / "linux-requests.json"
+    if not path.exists():
+        return []
+    config = json.loads(path.read_text())
+    require(isinstance(config, dict), "invalid Linux request policy")
+    prefixes = config.get(project, [])
+    require(isinstance(prefixes, list) and all(
+        isinstance(prefix, str) and prefix.endswith("/") and branch_name(prefix[:-1])
+        for prefix in prefixes
+    ), "invalid Linux request policy")
+    return prefixes
+
+
+def branch_manifest(pin, sha, implemented, submission):
+    branch = submission["branch"]
+    prefixes = branch_policy(submission["project"])
+    require(any(branch.startswith(prefix) for prefix in prefixes),
+            "branch is outside the approved Linux request namespaces")
+    return dict(portable_revision(pin, sha, implemented), branch=branch)
+
+
+def review_branch_source(work, recipe, baseline, branch, sha, read=git, timeout=180, at_tip=False):
+    main = fetch_review_refs(work, recipe.origin, recipe.main, read, timeout, branch)
+    if at_tip:
+        require(read(work, "rev-parse", BRANCH_REF) == sha, "Pushed branch changed. Submit again.")
+    review_portable_source(work, baseline, sha, main, read, timeout, branch,
+                           recipe.changes, recipe.title)
+    return int(read(work, "show", "-s", "--format=%ct", sha))
+
+
+def plan_branch_source(request):
+    recipe = branch_recipe(request)
+    try:
+        pin = manifest(recipe.lane)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None, PortableSourceBlock("review-missing", f"{recipe.title} review is missing on the Mini")
+    try:
+        with tempfile.TemporaryDirectory(prefix="herd-linux-request-") as temp:
+            work = Path(temp)
+            branch, sha = request["branch"], request["sha"]
+            prefixes = branch_policy(request["project"])
+            if not any(branch.startswith(prefix) for prefix in prefixes):
+                raise PortableSourceBlock("branch-unapproved", "Branch is outside the approved namespaces")
+            implemented = review_branch_source(work, recipe, pin["sha"], branch, sha,
+                                               timeout=7, at_tip=True)
+            return branch_manifest(pin, sha, implemented, request), None
+    except PortableSourceBlock as exc:
+        return None, exc
+    except ValueError as exc:
+        return None, PortableSourceBlock("branch-unavailable", str(exc))
+    except (OSError, sp.SubprocessError):
+        return None, PortableSourceBlock("source-unavailable", "Couldn’t verify the pushed branch")
+
+
+def submit_branch(project, check, agent, directory=None):
+    work = directory or Path.cwd()
+    request = dict(id=uuid.uuid4().hex, project=project, checkType=check, agent=agent)
+    recipe = branch_recipe(request)
+    require(git(work, "remote", "get-url", "origin") == recipe.origin, "checkout has the wrong origin")
+    require(not git(work, "status", "--porcelain", "--ignore-submodules=none"),
+            "Commit and push clean inputs before submitting.")
+    request.update(branch=git(work, "branch", "--show-current"), sha=git(work, "rev-parse", "HEAD"))
+    validate_submission(request)
+    ref = "refs/heads/" + request["branch"]
+    remote = git(work, "ls-remote", recipe.origin, ref, timeout=8).split()
+    require(remote == [request["sha"], ref], "Push this exact branch revision before submitting.")
+    with transaction(ROOT, "inbox") as rows:
+        for entry in rows.values():
+            if inbox_pending(entry) and all(entry["request"][k] == request[k]
+                                            for k in REQUEST_FIELDS - {"id"}):
+                return entry["result"]
+        require(sum(inbox_pending(entry) for entry in rows.values()) < INBOX_LIMIT,
+                "Linux inbox is full. Wait for the Mini to review existing requests.")
+        result = dict(request, source="linux", state="submitted", reason="Waiting for the Mini")
+        rows[request["id"]] = dict(request=request, result=result)
+        return result
+
+
+def inbox_pending(entry):
+    return entry["result"]["state"] not in INBOX_FINAL and not entry["result"].get("sourceBlocker")
+
+
+def branch_inbox(message):
+    require(isinstance(message, dict) and message.get("action") in ("pull", "update"),
+            "invalid Linux inbox action")
+    with transaction(ROOT, "inbox") as rows:
+        if message["action"] == "pull":
+            return [entry["request"] for entry in rows.values() if inbox_pending(entry)][:INBOX_LIMIT]
+        updates = message["results"]
+        require(isinstance(updates, list) and len(updates) <= INBOX_LIMIT, "invalid Linux inbox results")
+        accepted = 0
+        for result in updates:
+            if not isinstance(result, dict) or not isinstance(result.get("id"), str):
+                continue
+            entry = rows.get(result["id"])
+            if not entry or not inbox_pending(entry):
+                continue
+            request = entry["request"]
+            if result.get("sha") != request["sha"] or result.get("branch") != request["branch"]:
+                continue
+            keys = ("state", "host", "reason", "sourceBlocker", "remedy", "phase", "count", "finished")
+            if result.get("state") not in (
+                "planned", "blocked", "queued", "reserved", "starting", "running", "unknown",
+                "passed", "failed", "refused", "cancelled", "shared",
+            ):
+                continue
+            entry["result"] = dict(request, source="linux", **{k: result[k] for k in keys if k in result})
+            accepted += 1
+        return dict(accepted=accepted)
+
+
+def review_linux_capacity(row):
+    try:
+        reason, at, evidence = readiness(row["lane"])
+    except (KeyError, OSError, ValueError):
+        reason, at, evidence = "Waiting for a fresh Mini reading", None, {}
+    row.update(state="blocked" if reason else "planned", sample=at, evidence=evidence,
+               reason=reason or "Ready for revision approval",
+               readiness="blocked" if reason else "safely preparable",
+               remedy="Herd will check the Mini again." if reason else "Review the exact revision before approving.")
+
+
+def collect_requests():
+    if not (CONF / "linux-requests.json").exists():
+        return dict(enabled=False, imported=0)
+    # Two collectors may overlap. The queue transaction alone cannot lock the whole
+    # pull/reply exchange without making approvals wait for network and Git I/O.
+    with transaction(ROOT, "request-collection"):
+        incoming = rpc("linux-watchdog", "inbox", dict(action="pull"), timeout=5)
+        require(isinstance(incoming, list) and len(incoming) <= INBOX_LIMIT, "invalid Linux inbox")
+        imported, results = 0, []
+        for item in incoming:
+            try:
+                request = validate_submission(item)
+            except (ValueError, TypeError, KeyError):
+                continue
+            rid = request["id"]
+            with transaction(ROOT, "queue") as rows:
+                existing = rows.get(rid)
+                if existing is not None and existing.get("submission") != request:
+                    continue
+            if existing is None:
+                if imported:
+                    continue  # Bound remote source inspection to one new request per poll.
+                lane = branch_recipe(request).lane
+                pin, blocker = plan_branch_source(request)
+                with transaction(ROOT, "queue") as rows:
+                    row = plan_check(lane, pin, rows, "linux", request["agent"], False, None,
+                                     request["sha"], blocker, branch_request=True)
+                    row.update(id=rid, branch=request["branch"], submission=request,
+                               route="Run the reviewed Linux revision on the Mini.")
+                    if not blocker:
+                        review_linux_capacity(row)
+                    else:
+                        row["remedy"] = "Review the policy or push a new revision, then submit again from Linux."
+                    rows[rid] = row
+                imported += 1
+            else:
+                if existing["state"] in ("starting", "running", "unknown"):
+                    sync(ROOT, rid, "status")
+                with transaction(ROOT, "queue") as rows:
+                    expire(rows, time.time())
+                    row = rows[rid]
+                    if row["state"] in ("planned", "blocked") and not row.get("sourceBlocker"):
+                        review_linux_capacity(row)
+                    row = outcome(row, rows)
+            result = {key: row[key] for key in (
+                "id", "sha", "branch", "host", "state", "reason", "sourceBlocker", "remedy",
+                "phase", "count", "finished",
+            ) if key in row}
+            if row.get("sharedState"):
+                result.update(row.get("sharedResult", {}), state=row["sharedState"])
+            results.append(result)
+        if results:
+            rpc("linux-watchdog", "inbox", dict(action="update", results=results), timeout=5)
+        return dict(enabled=True, imported=imported, reported=len(results))
+
+
+def resolve_check(project, check, runtime):
+    # Keep the pilot's documented CLI aliases.
+    check = {"mac": "mac-test", "suite": "mac-suite", "warm": "prepare-source"}.get(check, check)
+    for recipe in catalog(project):
+        if recipe["checkType"] == check and recipe["runtime"] == (
+            runtime if check == "simulator" else None
+        ):
+            return recipe["lane"]
+    raise ValueError("check type or simulator runtime unavailable for this project")
+
+
+def portable_herd_pin():
+    # The Linux worker has no signed app bundle. Both sides independently read
+    # this operator-reviewed source pin; an RPC cannot choose a revision.
+    data = json.loads((CONF / "little-herd-portable.json").read_text())
+    require(isinstance(data.get("sha"), str)
+            and re.fullmatch("[0-9a-f]{40}", data["sha"]), "invalid Little Herd portable pin")
+    require(type(data.get("implemented")) == int and data["implemented"] > 0,
+            "invalid Little Herd portable revision time")
+    return dict(sha=data["sha"], implemented=data["implemented"], origin=HERD_ORIGIN,
+                lane="herd-portable", verifier=1)
+
+
+TEST_NAMES = set(
+    """aSaturatedMachineCarryingTheSessionsIsSaidOnce theSentenceObservesRatherThanRecommends
+aMachineWithNoSustainedAverageIsNotCalledIdle anUnmeasuredMachineDoesNotCrowdOutARealIdleOne
+anOfflineMachineIsNeverTheIdleOne loadWithNoAgentSessionBehindItSaysNothingHere
+aUniformlyBusyHerdSaysNothing aHerdOfOneSaysNothing theBusyMachineIsJudgedOnWorkThatIsActuallyRunning
+oneSessionIsNotPluralised""".split()
+)
+
+
+def manifest(lane):
+    if lane == "herd-portable":
+        return portable_herd_pin()
+    return (
+        dict(
+            HERD_PIN,
+            lane=lane,
+            runtime=SIM.get(lane),
+            signing=False,
+            verifier=2 if lane == "suite" else HERD_PIN["verifier"],
+        )
+        if lane in HERD
+        else policy()
+    )
+
+
+def request_manifest(row):
+    pin = manifest(row["lane"])
+    if "revisionPolicy" in row:
+        require(row["revisionPolicy"] == PORTABLE_REVISION_POLICY, "unknown revision approval policy")
+        if row.get("branch"):
+            request = validate_submission(row["submission"])
+            recipe = branch_recipe(request)
+            require(row["host"] == "mini" and row["lane"] == recipe.lane
+                    and row["sha"] == request["sha"] and row["branch"] == request["branch"],
+                    "branch request changed")
+            return branch_manifest(pin, row["sha"], row["implemented"], request)
+        require(row["lane"] == "portable", "unknown revision approval lane")
+        return portable_revision(pin, row["sha"], row["implemented"])
+    return pin
+
+
+def cache_dir():
+    return ROOT / ("source-" + identity(HERD_PIN))
+
+
+def herd_inputs(work, p):
+    require(
+        git(work, "remote", "get-url", "origin") == HERD_ORIGIN
+        and git(work, "rev-parse", "HEAD") == p["sha"],
+        "source mismatch",
+    )
+    require(
+        (p["lane"] == "herd-portable" or git(work, "hash-object", HERD_LOCK) == p["lock"])
+        and not git(work, "status", "--porcelain", "--untracked-files=no"),
+        "changed package lock or source",
+    )
+
+
+def herd_stage(work, p, read=git, location=cache_dir, validate=herd_inputs):
+    work.mkdir(mode=0o700, parents=True, exist_ok=False)
+    if p.get("branch"):
+        recipe = BRANCH_RECIPES["little-herd", "mac-test"]
+        implemented = review_branch_source(work, recipe, p["baseline"], p["branch"], p["sha"], read)
+        require(implemented == p["implemented"], "approved Little Herd commit time changed")
+        read(work, "checkout", "--detach", p["sha"])
+        validate(work, p)
+        return False
+    read(work, "init", "-q")
+    read(work, "remote", "add", "origin", HERD_ORIGIN)
+    refs = read(work, "ls-remote", "origin", "refs/heads/main").split()
+    require(len(refs) == 2, "main unavailable")
+    remote = refs[0]
+    require(remote == p["sha"], "main moved since approval")
+    cache = location()
+    require(not cache.exists() or p["lane"] != "warm", "source already prepared")
+    warm = p["lane"] != "herd-portable" and cache.exists()
+    if warm:
+        require(read(cache, "rev-parse", "HEAD") == remote, "cache identity mismatch")
+        read(work, "fetch", "--no-tags", "--update-shallow", cache.as_uri(), "HEAD")
+    else:
+        read(work, "fetch", "--no-tags", "--depth=1", "origin", "refs/heads/main")
+    require(read(work, "rev-parse", "FETCH_HEAD") == remote, "unexpected revision")
+    read(work, "checkout", "--detach", remote)
+    validate(work, p)
+    return warm
+
+
+def herd_tools(lane, work):
+    if lane == "herd-portable":
+        require(platform.system() == "Linux", "requires Linux")
+        python = output("/usr/bin/python3", "--version", cwd=work)
+        version = re.fullmatch(r"Python (\d+)\.(\d+)\.\d+", python)
+        require(version and tuple(map(int, version.groups())) >= (3, 9), "requires Python 3.9 or newer")
+        require(os.access("/usr/bin/jq", os.X_OK), "requires jq")
+        return f"linux-{platform.machine()}-{python}"
+    require(
+        platform.system() == "Darwin" and platform.machine() == "arm64",
+        "requires Apple silicon",
+    )
+    require(
+        output("/usr/bin/xcodebuild", "-version").split()[-1] == HERD_PIN["xcode"]
+        and "Swift version 6.4.4 " in output("/usr/bin/swift", "--version", cwd=work)
+        and output("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-build-version")
+        == HERD_PIN["sdk"],
+        "Xcode, SDK or Swift changed",
+    )
+    env = "macOS-arm64-27C47-26C57-swift6.4.4"
+    if lane in SIM:
+        rt, sdk, build, _ = SIM[lane]
+        require(
+            output("/usr/bin/xcrun", "--sdk", sdk, "--show-sdk-build-version") == build,
+            "simulator SDK mismatch",
+        )
+        devices = work / ".herd-devices"
+        devices.mkdir(mode=0o700, exist_ok=True)
+        runtimes = json.loads(
+            output(
+                "/usr/bin/xcrun",
+                "simctl",
+                "--set",
+                devices,
+                "list",
+                "runtimes",
+                "-j",
+                timeout=20,
+            )
+        )["runtimes"]
+        require(
+            any(
+                r.get("isAvailable")
+                and r["name"].split()[0] + "-" + r["version"] + "@" + r["buildversion"]
+                == rt
+                for r in runtimes
+            ),
+            "missing " + rt,
+        )
+        env += "-" + rt + "-" + build
+    return env
+
+
+# These five opt-in harnesses touch real accounts, machines or transcripts.
+# A skip is expected only for these exact cases and never counts as a pass.
+LIVE_HARNESSES = {
+    "LiveTransferHarness/moveASessionFromThisMacToTheMini()",
+    "LiveRemoteSwapHarness/theMiniReportsSwapTotalAndUsed()",
+    "LiveRedactionHarness/measureAgainstARealTranscript()",
+    "LiveAuthProbeHarness/theProbeAgainstTheMiniReturns()",
+    "LiveCodexCloudHarness/therealCommandStillParses()",
+}
+REQUIRED_SUITE_CASES = {
+    "TransferClearingTests/aFailureWaitsToBeRead()",
+    "TransferClearingTests/aSuccessClearsItself()",
+    "TransferRehearsalTests/aRehearsalReportsProgress()",
+    "DesignatedWatcherTests/watcherDeliversAnAlertAndRecoveryAfterTheDashboardCloses()",
+}
+
+
+def test_count(tree, suite=False):
+    def cases(node):
+        if node.get("nodeType") == "Test Case":
+            if (
+                suite
+                and node["result"] == "Skipped"
+                and node["nodeIdentifier"] in LIVE_HARNESSES
+            ):
+                return
+            require(node["result"] == "Passed", "test failed or unexpected skip")
+            yield node["nodeIdentifier"]
+        for child in node.get("children", []):
+            yield from cases(child)
+
+    names = [n for root in tree["testNodes"] for n in cases(root)]
+    if suite:
+        required = REQUIRED_SUITE_CASES | {
+            "HerdWorkloadTests/" + n + "()" for n in TEST_NAMES
+        }
+        require(
+            len(set(names)) >= 600 and required.issubset(names),
+            "Full suite missing expected tests",
+        )
+        return len(set(names))
+    require(
+        sorted(names) == sorted("HerdWorkloadTests/" + n + "()" for n in TEST_NAMES),
+        "expected ten named workload tests",
+    )
+    return len(names)
+
+
+def herd_command(lane, work):
+    if lane in ("workload", "suite"):
+        return [
+            "/usr/bin/xcodebuild",
+            "test",
+            "-scheme",
+            "LittleHerd",
+            "-destination",
+            "platform=macOS",
+            "-derivedDataPath",
+            work / ".herd-derived",
+            "-resultBundlePath",
+            work / "Tests.xcresult",
+            "-onlyUsePackageVersionsFromResolvedFile",
+            "-parallel-testing-enabled",
+            "YES",
+            "-maximum-parallel-testing-workers",
+            "2",
+            *(
+                ["-only-testing:LittleHerdTests/HerdWorkloadTests"]
+                if lane == "workload"
+                else []
+            ),
+            "CODE_SIGNING_ALLOWED=NO",
+        ]
+    _, sdk, _, _ = SIM[lane]
+    return [
+        "/usr/bin/xcrun",
+        "--sdk",
+        sdk,
+        "swiftc",
+        "-sdk",
+        output("/usr/bin/xcrun", "--sdk", sdk, "--show-sdk-path"),
+        "-target",
+        f"arm64-apple-{lane}27.3-simulator",
+        "-swift-version",
+        "6",
+        "-module-cache-path",
+        work / ".herd-modules",
+        "-emit-library",
+        "-o",
+        work / "Shared.dylib",
+        "LittleHerd/HerdByteCount.swift",
+        "LittleHerd/SSHHostName.swift",
+    ]
+
+
+def portable_suite(work, log, run=sp.call):
+    completed = []
+    for suite in PORTABLE_SUITES:
+        script = f"scripts/observation/test_{suite}.py"
+        code = run(
+            ["/usr/bin/python3", "-IB", script], cwd=work, env=ENV,
+            stdin=sp.DEVNULL, stdout=log, stderr=sp.STDOUT, timeout=120,
+        )
+        if code:
+            return code
+        completed.append(suite)
+    log.write(("\n" + json.dumps({"portableSuites": completed}) + "\n").encode())
+    return 0
+
+
+def verify_portable_suite(raw):
+    result = json.loads(raw.strip().splitlines()[-1]) if raw.strip() else {}
+    require(result.get("portableSuites") == list(PORTABLE_SUITES),
+            "missing Little Herd portable suite evidence")
+    return len(PORTABLE_SUITES)
+
+
+def herd_verify(lane, work, read=output, location=cache_dir):
+    if lane in ("workload", "suite"):
+        raw = read(
+            "/usr/bin/xcrun",
+            "xcresulttool",
+            "get",
+            "test-results",
+            "tests",
+            "--path",
+            work / "Tests.xcresult",
+            timeout=30,
+        )
+        return test_count(json.loads(raw), lane == "suite"), digest(raw.encode())
+    if lane == "warm":
+        size = int(read("/usr/bin/du", "-sk", work).split()[0])
+        require(size < 512 * 1024, "cache exceeds 512 MiB budget")
+        require(not location().exists(), "already prepared")
+        work.rename(location())
+        return 1, HERD_PIN["sha"]
+    artifact = work / "Shared.dylib"
+    target = read("/usr/bin/xcrun", "vtool", "-show-build", artifact)
+    require(
+        SIM[lane][3].lower() in target.lower()
+        and re.search(r"(?m)^\s*sdk\s+27\.3\s*$", target)
+        and read("/usr/bin/lipo", "-archs", artifact) == "arm64",
+        "unexpected simulator artifact",
+    )
+    return 1, digest(artifact.read_bytes())
+
+
+def toolchain(lane, root, read=output):
+    mac = lane == "mac"
+    require(
+        (platform.system(), platform.machine())
+        == (("Darwin", "arm64") if mac else ("Linux", "x86_64")),
+        "wrong OS or architecture",
+    )
+    expected = "1.96.0" if mac else "1.100.1"
+    for directory in (
+        root,
+        root / "External/kanata",
+        root / "Rust/KeyPathKanataHostBridge",
+    ):
+        for name in ("rustc", "cargo"):
+            require(
+                read(name, "--version", cwd=directory).split()[1] == expected,
+                "Rust or Cargo mismatch",
+            )
+    if mac:
+        require(
+            read("/usr/bin/xcodebuild", "-version").split()[-1] == "27C47",
+            "Xcode mismatch",
+        )
+        require(
+            read("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-build-version")
+            == "26C57",
+            "SDK mismatch",
+        )
+        require(
+            "Swift version 6.4.4 " in read("/usr/bin/swift", "--version", cwd=root),
+            "Swift mismatch",
+        )
+        require(
+            os.access(HOME / ".local/bin/build-slot", os.X_OK), "missing build-slot"
+        )
+    return (
+        ("macOS-arm64-27C47-26C57-swift6.4.4-" if mac else "linux-x86_64-")
+        + "rust"
+        + expected
+    )
+
+
+def source(work, p, read=git):
+    sub = work / "External/kanata"
+    for base, origin, sha in [(work, ORIGIN, p["sha"]), (sub, KANATA, p["kanata"])]:
+        require(
+            read(base, "remote", "get-url", "origin") == origin
+            and read(base, "rev-parse", "HEAD") == sha,
+            "source identity mismatch",
+        )
+        require(
+            not read(
+                base,
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+                "--ignore-submodules=none",
+            ),
+            "tracked inputs changed",
+        )
+    require(
+        read(work, "rev-parse", "HEAD:External/kanata") == p["kanata"],
+        "stale submodule",
+    )
+    for base, path, key in [
+        (work, ".gitmodules", "modules"),
+        (work, "Package.resolved", "swiftLock"),
+        (work, "Rust/KeyPathKanataHostBridge/Cargo.lock", "bridgeLock"),
+        (sub, "Cargo.lock", "kanataLock"),
+        (work, "Scripts/run-tests-safe.sh", "mac"),
+        (work, "Scripts/fleet/portable.py", "portable"),
+    ]:
+        require(read(base, "hash-object", path) == p[key], "lock or verifier mismatch")
+
+
+def stage(work, p):
+    work.mkdir(mode=0o700, parents=True, exist_ok=False)
+    if "revisionPolicy" in p:
+        branch = p.get("branch")
+        main = keypath_main(work, branch=branch)
+        review_portable_source(work, p["baseline"], p["sha"], main, branch=branch)
+        require(int(git(work, "show", "-s", "--format=%ct", p["sha"])) == p["implemented"],
+                "approved KeyPath commit time changed")
+    else:
+        git(work, "init", "-q")
+        git(work, "remote", "add", "origin", ORIGIN)
+        git(
+            work, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules",
+            "origin", "refs/heads/master",
+        )
+        require(
+            git(work, "rev-parse", "FETCH_HEAD") == p["sha"], "master moved since approval"
+        )
+    git(work, "checkout", "--detach", p["sha"])
+    require(
+        git(work, "hash-object", ".gitmodules") == p["modules"]
+        and git(work, "rev-parse", "HEAD:External/kanata") == p["kanata"],
+        "unapproved submodule",
+    )
+    require(
+        git(
+            work,
+            "config",
+            "-f",
+            ".gitmodules",
+            "--get",
+            "submodule.External/kanata.url",
+        )
+        == KANATA,
+        "unapproved origin",
+    )
+    git(
+        work,
+        "-c",
+        "protocol.file.allow=never",
+        "submodule",
+        "update",
+        "--init",
+        "--depth=1",
+        "--",
+        "External/kanata",
+    )
+    source(work, p)
+
+
+def limits(row, role, now, inside=False):
+    if "error" in row or not 0 <= now - row["at"] <= 90:
+        return "unknown or stale reading"
+    if row["pressure"] != 1 or row["load"] >= 1.5:
+        return "memory pressure" if row["pressure"] != 1 else "high system load"
+    if row["freeGiB"] < (80 if role == "mini" else 30):
+        return "disk reserve"
+    if role in ("mini", "air"):
+        if row["runners"] or row["guests"] >= 2:
+            return "CI or VM reserve"
+        if (
+            not row["slots"]
+            or row["busy"] is None
+            or row["busy"] - int(inside) >= row["slots"] - 1
+        ):
+            return "slot reserve"
+    return ""
+
+
+def ci_slots():
+    # Read only flock occupancy over the existing CI link. No command labels cross accounts.
+    script = r"""
+import fcntl,os
+from pathlib import Path
+home=Path.home()
+config=home/".config/build-slot/slots"
+n=int(config.read_text()) if config.is_file() else max(1,(os.cpu_count() or 1)//3)
+assert 0<n<=128
+busy=0
+for i in range(1,n+1):
+    try:
+        with (home/".local/state/build-slot"/("slot-%d"%i)).open("rb") as f:
+            fcntl.flock(f,fcntl.LOCK_SH|fcntl.LOCK_NB)
+    except FileNotFoundError:
+        pass
+    except BlockingIOError:
+        busy+=1
+print(busy)
+"""
+    return int(
+        sp.check_output(
+            [
+                "/usr/bin/ssh",
+                "-T",
+                "-oBatchMode=yes",
+                "-oStrictHostKeyChecking=yes",
+                "-oConnectTimeout=3",
+                "-oControlPath=none",
+                "-oForwardAgent=no",
+                "-oClearAllForwardings=yes",
+                "mini",
+                "/usr/bin/python3 -IB -",
+            ],
+            input=script,
+            text=True,
+            timeout=6,
+            stderr=sp.DEVNULL,
+        )
+    )
+
+
+def capacity(role, inside=False, lane=None):
+    require(not (ROOT / "paused").exists(), "admission paused")
+    h = runpy.run_path(str(HERE.with_name("herd")))
+    old = h["decode"]((h["ROOT"] / "latest.json").read_text())["hosts"][role]
+    now = time.time()
+    reason = limits(old, role, now, inside)
+    require(not reason, reason)
+    require(
+        old["idlePct"] is not None
+        and old["idlePct"] >= 15
+        and old["swapMiB"] is not None
+        and old["swapMiB"] < 128,
+        "idle or swap reserve",
+    )
+    fresh = h["sample"](role)
+    reason = limits(fresh, role, time.time(), inside)
+    require(not reason, reason)
+    if lane in RECIPES:
+        require(not disabled(lane).exists(), "check paused")
+    if lane in SIM:
+        require(not fresh["simulators"], "simulator in use")
+    if lane == "warm":
+        require(
+            old["idlePct"] >= 75
+            and not fresh["busy"]
+            and not fresh["guests"]
+            and fresh["freeGiB"] >= 100,
+            "wait for idle capacity",
+        )
+    if role == "mini":
+        # Includes processes from the CI account. Never inspect their arguments.
+        names = output("/bin/ps", "-A", "-o", "ucomm=").splitlines()
+        require(not any("Runner.Worker" in n for n in names), "CI busy")
+        require(ci_slots() == 0, "CI account has an occupied build slot")
+
+
+MAC_TESTS = {
+    "preservesExplicitChoiceForUnchangedInput",
+    "replacementWithOneProfileRequiresReviewOnce",
+    "sameSizeReplacementInvalidatesChoice",
+    "changedMappingWithSameProfileNeedsReview",
+    "invalidReplacementClearsPicker",
+}
+
+
+def verify(lane, log, p):
+    if lane == "mac":
+        match = re.search(r"^✅ All tests passed \(([1-9][0-9]*) passed\)$", log, re.M)
+        require(
+            match
+            and int(match[1]) == 5
+            and FILTER in log
+            and sorted(re.findall(r"Test (\w+)\(\) passed after", log))
+            == sorted(MAC_TESTS),
+            "missing five positive Swift results",
+        )
+        return 5
+    data = json.loads(log.strip().splitlines()[-1])
+    require(
+        data["phase"] == "passed"
+        and data["kanata"] == p["kanata"]
+        and data["simulations"] > 0
+        and re.fullmatch("[0-9a-f]{64}", data["timelineSHA256"]),
+        "invalid simulation evidence",
+    )
+    return data["simulations"]
+
+
+def worker_record(root, rid, **fields):
+    with transaction(root, "worker") as records:
+        row = records[rid]
+        if row["state"] not in FINAL:
+            row.update(fields, heartbeat=time.time())
+        return dict(row)
+
+
+def heartbeat(done, rid):
+    while not done.wait(10):
+        worker_record(ROOT, rid)
+
+
+def in_slot(rid):
+    with transaction(ROOT, "worker") as records:
+        row = records[rid]
+        require(
+            row["state"] == "running"
+            and RECIPES[row["lane"]].hosts != ("linux",)
+            and row["phase"] == "slot",
+            "invalid slot",
+        )
+        require(row["policy"] == identity(request_manifest(row)), "policy changed")
+        row.update(phase="admitting", slotAcquired=time.time())
+    lane = row["lane"]
+    capacity(row.get("host", "mini"), True, lane)
+    require(Path.cwd() == workdir(rid, lane), "wrong worktree")
+    if lane in HERD:
+        herd_inputs(Path.cwd(), request_manifest(row))
+        require(
+            herd_tools(lane, Path.cwd()) == row["environment"], "environment changed"
+        )
+        cmd = herd_command(lane, Path.cwd())
+        worker_record(ROOT, rid, phase="executing", executionStart=time.time())
+        os.execve(cmd[0], cmd, ENV)
+    toolchain("mac", Path.cwd())
+    source(Path.cwd(), request_manifest(row))
+    worker_record(ROOT, rid, phase="executing", executionStart=time.time())
+    env = dict(
+        ENV,
+        KEYPATH_TEST_FILTER=FILTER,
+        KEYPATH_SWIFT_BUILD_JOBS="4",
+        SWIFT_TEST_ARGS="--parallel --num-workers 4",
+        TIMEOUT_SECONDS="1200",
+        KEYPATH_TEST_LOG=str(ROOT / (rid + ".test")),
+    )
+    os.execve("./Scripts/run-tests-safe.sh", ["./Scripts/run-tests-safe.sh"], env)
+
+
+def workdir(rid, lane="mac"):
+    if lane in HERD:
+        return HOME / "local-code/little-herd-worktrees" / ("herd-" + rid)
+    return HOME / "local-code/keypath-worktrees" / ("herd-" + rid)
+
+
+def execute(rid):
+    with transaction(ROOT, "worker") as records:
+        row = records[rid]
+        require(row["state"] == "starting", "already started")
+        row.update(
+            state="running", phase="staging", heartbeat=time.time(), started=time.time()
+        )
+    done = threading.Event()
+    threading.Thread(target=heartbeat, args=(done, rid), daemon=True).start()
+    result = {"state": "refused", "reason": "preflight failed"}
+    lane = row["lane"]
+    work = workdir(rid, lane)
+    log = ROOT / (rid + ".log")
+    try:
+        p = request_manifest(row)
+        require(row["policy"] == identity(p), "policy changed")
+        host = row.get("host") or TARGET[lane]
+        capacity(host, lane=lane)
+        if lane in HERD:
+            warm = herd_stage(work, p)
+            envID = herd_tools(lane, work)
+            worker_record(ROOT, rid, warm=warm)
+        else:
+            stage(work, p)
+            envID = toolchain(lane, work)
+        capacity(host, lane=lane)
+        now = time.time()
+        direct = lane in ("portable", "herd-portable", "warm")
+        worker_record(
+            ROOT,
+            rid,
+            phase="executing" if direct else "slot",
+            prepared=now,
+            environment=envID,
+            cache=identity([envID, row["policy"] if "revisionPolicy" in row else p, lane]),
+            **({"executionStart": now} if direct else {}),
+        )
+        command = (
+            [HOME / ".local/bin/build-slot", "--", HERE, "slot", rid]
+            if lane != "portable"
+            else ["/usr/bin/python3", "-B", "Scripts/fleet/portable.py"]
+        )
+        if lane == "warm":
+            command = ["/usr/bin/git", "-C", work, "fsck", "--no-dangling"]
+        result.update(state="failed", reason="execution interrupted")
+        with log.open("xb") as f:
+            if lane == "herd-portable":
+                code = portable_suite(work, f)
+            else:
+                code = sp.call(
+                    command,
+                    cwd=work,
+                    stdout=f,
+                    stderr=sp.STDOUT,
+                    env=dict(ENV, XDG_CACHE_HOME=str(work / ".herd-cache")),
+                )
+        result.update(state="failed", reason="verification failed", exit=code)
+        worker_record(ROOT, rid, phase="verifying", executionEnd=time.time())
+        raw = log.read_bytes()
+        result["resultHash"] = digest(raw)
+        if lane in HERD:
+            herd_inputs(work, p)
+            require(herd_tools(lane, work) == envID, "environment changed")
+            require(code == 0, "check returned nonzero")
+            if lane == "herd-portable":
+                count = verify_portable_suite(raw)
+                result["artifact"] = digest(raw)
+            else:
+                count, result["artifact"] = herd_verify(lane, work)
+        else:
+            source(work, p)
+            require(toolchain(lane, work) == envID, "environment changed")
+            require(code == 0, "verifier returned nonzero")
+            count = verify(lane, raw.decode(errors="replace"), p)
+        result.update(state="passed", reason="verified", count=count)
+    except Exception as exc:
+        result["reason"] = (
+            str(exc)
+            if isinstance(exc, ValueError) and len(str(exc)) < 80
+            else type(exc).__name__
+        )
+    finally:
+        done.set()
+        worker_record(ROOT, rid, phase="complete", finished=time.time(), **result)
+
+
+def valid_id(rid):
+    require(
+        isinstance(rid, str) and re.fullmatch("[0-9a-f]{32}", rid), "invalid request ID"
+    )
+
+
+def boot():
+    if sys.platform == "darwin":
+        return output("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid")
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def worker(action, request, role, root=ROOT, boot_id=boot):
+    rid = request["id"]
+    valid_id(rid)
+    lane = request["lane"]
+    require(lane in RECIPES and role in RECIPES[lane].hosts
+            and request.get("host") == role, "wrong worker")
+    if action == "readiness":
+        require(lane == "portable", "wrong readiness check")
+        try:
+            baseline_policy = identity(policy())
+        except (OSError, ValueError, TypeError, KeyError):
+            baseline_policy = None
+        return dict(revisionPolicy=PORTABLE_REVISION_POLICY, baselinePolicy=baseline_policy)
+    with transaction(root, "worker") as records:
+        if rid in records:
+            row = records[rid]
+            if (
+                action == "reconcile"
+                and row["state"] in ACTIVE
+                and row.get("boot")
+                and row["boot"] != boot_id()
+            ):
+                row.update(
+                    state="failed",
+                    phase="complete",
+                    reason="worker rebooted before completion",
+                    finished=time.time(),
+                    heartbeat=time.time(),
+                )
+            return {k: v for k, v in row.items() if k != "boot"}
+        if action == "reconcile":
+            # Fence an undelivered start. A late SSH process sees this tombstone.
+            records[rid] = dict(
+                id=rid,
+                state="refused",
+                reason="no start recorded, fenced",
+                finished=time.time(),
+            )
+        elif action == "start":
+            require(request["policy"] == identity(request_manifest(request)), "policy changed")
+            if "revisionPolicy" in request:
+                require(request.get("approvedBy") in {"mini", "air"} and request["state"] == "starting",
+                        "Revision has not been approved")
+            require(0 <= request["expires"] - time.time() <= LEASE + 5, "lease expired")
+            require(
+                not any(r["state"] in ACTIVE for r in records.values()), "worker busy"
+            )
+            records[rid] = dict(
+                id=rid,
+                lane=request["lane"],
+                policy=request["policy"],
+                generation=request["generation"],
+                host=role,
+                boot=boot_id(),
+                state="starting",
+                heartbeat=time.time(),
+                phase="starting",
+            )
+            if "revisionPolicy" in request:
+                records[rid].update(
+                    sha=request["sha"], implemented=request["implemented"],
+                    revisionPolicy=request["revisionPolicy"],
+                )
+                if request.get("branch"):
+                    records[rid].update(branch=request["branch"], submission=request["submission"])
+            sp.Popen(
+                [HERE, "execute", rid],
+                env=ENV,
+                stdin=sp.DEVNULL,
+                stdout=sp.DEVNULL,
+                stderr=sp.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+                cwd=HOME,
+            )
+        else:
+            return dict(id=rid, state="unknown", reason="start unconfirmed")
+        return {k: v for k, v in records[rid].items() if k != "boot"}
+
+
+def rpc(host, endpoint, data, timeout=25):
+    require(
+        host in ("linux-watchdog", "malpern@mini", "air")
+        and endpoint in ("worker", "client", "inbox"),
+        "unknown endpoint",
+    )
+    result = sp.run(
+        [
+            "/usr/bin/ssh",
+            "-T",
+            "-oBatchMode=yes",
+            "-oConnectTimeout=4",
+            "-oControlPath=none",
+            "-oForwardAgent=no",
+            "-oClearAllForwardings=yes",
+            "-oStrictHostKeyChecking=yes",
+            host,
+            "~/.local/bin/herd-job " + endpoint,
+        ],
+        input=json.dumps(data),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=timeout,
+    )
+    return json.loads(result.stdout)
+
+
+def contact(action, row):
+    if row["host"] == "mini":
+        return worker(action, row, "mini")
+    return rpc(
+        "air" if row["host"] == "air" else "linux-watchdog",
+        "worker",
+        dict(action=action, row=row),
+    )
+
+
+def expire(records, now):
+    for item in records.values():
+        if item["state"] == "queued" and now - item["queued"] > 600:
+            item.update(
+                state="refused", finished=now, reason="Queue expired. Review again."
+            )
+    for row in records.values():
+        if row["state"] == "reserved" and now > row["expires"]:
+            row.update(
+                state="refused",
+                reason="reservation expired before launch",
+                finished=now,
+            )
+            grade(row)
+        elif row["state"] in ("starting", "running") and now > row["expires"]:
+            row.update(
+                state="unknown", reason="lease expired, reconcile before releasing"
+            )
+
+
+def same_pool(a, b):
+    # Keep the existing Mac admission budget. Linux has a separate worker and
+    # an uncertain Linux start holds that worker without stopping Mac checks.
+    return (a.get("host") == "linux") == (b.get("host") == "linux")
+
+
+def reserve(records, row, now):
+    require(row["state"] in ("planned", "queued"), "request is not pending")
+    require(
+        not any(r["state"] in ACTIVE and same_pool(r, row) for r in records.values()),
+        "another request owns this worker pool",
+    )
+    row.update(
+        state="reserved",
+        generation=max((r.get("generation", 0) for r in records.values()), default=0)
+        + 1,
+        expires=now + LEASE,
+        reserved=now,
+        reason="approved, awaiting launch",
+    )
+
+
+def grade(row):
+    if row["state"] not in FINAL or row["state"] == "cancelled":
+        return
+    row.update(resourceGrade="N/A", issueGrade="D")
+    if "executionStart" not in row:
+        return
+    total = row["finished"] - row["requested"]
+    acquired = row.get("slotAcquired", row["executionStart"])
+    slot = acquired - row["prepared"]
+    if "slotAcquired" in row:
+        row["preflight"] = round(row["executionStart"] - acquired, 3)
+    # Human review and a held reservation are not scheduler overhead.
+    row["review"] = round(row.get("reserved", row["requested"]) - row["requested"], 3)
+    row["hold"] = round(row["sent"] - row.get("reserved", row["sent"]), 3)
+    queue = slot + (row["sent"] - row["requested"] if "reserved" not in row else 0)
+    if row.get("implemented") and row["finished"] >= row["implemented"]:
+        row["commitToVerified"] = round(row["finished"] - row["implemented"], 3)
+    if total <= 0 or not 0 <= queue <= total:
+        if row["state"] == "passed":
+            row["issueGrade"] = "B"
+        return
+    share = queue / max(0.001, row["finished"] - row["sent"])
+    row.update(
+        resourceGrade="ABCDF"[sum(share > v for v in (0.05, 0.15, 0.30, 0.50))],
+        queue=round(queue, 3),
+        total=round(total, 3),
+        setup=round(row["prepared"] - row["started"], 3),
+        transfer=round(row["started"] - row["sent"], 3),
+    )
+    if "executionEnd" in row:
+        row.update(
+            execution=round(row["executionEnd"] - row["executionStart"], 3),
+            verification=round(row["finished"] - row["executionEnd"], 3),
+        )
+    if row["state"] == "passed" and row.get("estimate"):
+        row["estimateError"] = round(row["finished"] - row["sent"] - row["estimate"], 3)
+    if row["state"] == "passed":
+        row["issueGrade"] = (
+            "B" if share > 0.15 or row.get("interrupted") or row.get("retryOf") else "A"
+        )
+
+
+def sync(root, rid, operation, call=contact, pinned=policy):
+    with transaction(root, "queue") as rows:
+        request = dict(rows[rid])
+        if request["state"] not in ("starting", "running", "unknown"):
+            return request
+    try:
+        receipt = call(operation, request)
+        require(
+            receipt["id"] == rid
+            and receipt["state"]
+            in {"starting", "running", "unknown", "refused", "failed", "passed"},
+            "unexpected receipt",
+        )
+        if receipt["state"] in ("running", "starting", "passed", "failed"):
+            require(
+                receipt.get("generation") == request["generation"]
+                and receipt.get("policy") == request["policy"]
+                and receipt.get("lane") == request["lane"]
+                and ("revisionPolicy" not in request or receipt.get("sha") == request["sha"]),
+                "unmatched worker identity",
+            )
+        if receipt["state"] == "passed":
+            require(
+                receipt["policy"] == request["policy"]
+                and receipt["generation"] == request["generation"]
+                and receipt["exit"] == 0
+                and (
+                    receipt["count"] == 5
+                    if request["lane"] == "mac"
+                    else (
+                        receipt["count"] > 0
+                        if request["lane"] == "portable"
+                        else (
+                            receipt["count"] >= 600
+                            if request["lane"] == "suite"
+                            else receipt["count"] == {
+                                "workload": 10,
+                                "herd-portable": len(PORTABLE_SUITES),
+                            }.get(request["lane"], 1)
+                        )
+                        and (
+                            receipt["artifact"] == request["sha"]
+                            if request["lane"] == "warm"
+                            else re.fullmatch("[0-9a-f]{64}", receipt["artifact"])
+                        )
+                    )
+                )
+                and receipt["cache"]
+                == identity(
+                    [
+                        receipt["environment"],
+                        (
+                            request["policy"] if "revisionPolicy" in request
+                            else manifest(request["lane"]) if request["lane"] in HERD
+                            else pinned()
+                        ),
+                        request["lane"],
+                    ]
+                )
+                and re.fullmatch("[a-f0-9]{64}", receipt["resultHash"]),
+                "invalid result",
+            )
+    except (ValueError, OSError, KeyError, sp.SubprocessError, TypeError):
+        receipt = dict(
+            state="unknown",
+            reason="connection interrupted, reconcile",
+            interrupted=True,
+        )
+    with transaction(root, "queue") as rows:
+        row = rows[rid]
+        if row["state"] not in FINAL and receipt.get(
+            "heartbeat", float("inf")
+        ) >= row.get("heartbeat", 0):
+            if receipt["state"] == "unknown":
+                row["interrupted"] = True
+                row.setdefault("interruptedAt", time.time())
+            elif row["state"] == "unknown":
+                row["reconciledAt"] = time.time()
+            row.update(receipt)
+            if row["state"] in ("starting", "running"):
+                row.update(
+                    expires=row["heartbeat"] + LEASE, reason="worker acknowledged"
+                )
+            expire(rows, time.time())
+            if row["state"] == "passed":
+                row["readiness"] = "ready"
+            grade(row)
+        return dict(row)
+
+
+def readiness(lane):
+    role = "mini" if lane == "workload" else TARGET[lane]
+    h = runpy.run_path(str(HERE.with_name("herd")))
+    row = h["decode"]((h["ROOT"] / "latest.json").read_text())["hosts"][role]
+    reason = limits(row, role, time.time())
+    if not reason:
+        spec = (
+            dict(h["profiles"]()[RECIPES[lane].project], id=RECIPES[lane].project)
+            if role == "mini" else None
+        )
+        reasons = h["exclusions"](
+            role,
+            row,
+            "full" if spec else "portable",
+            int(time.time()),
+            {"rust": "1.100.1"} if lane == "portable" else {},
+            spec, portable_rust=lane != "herd-portable",
+        )
+        reason = ", ".join(reasons)
+    if (ROOT / "paused").exists() or disabled(lane).exists():
+        reason = "admission paused"
+    evidence = {
+        k: row[k]
+        for k in (
+            "at",
+            "pressure",
+            "freeGiB",
+            "idlePct",
+            "swapMiB",
+            "busy",
+            "slots",
+            "guests",
+            "runners",
+        )
+        if k in row
+    }
+    return reason, row.get("at"), evidence
+
+
+def events(rows):
+    # KeyPath's independent evaluator consumes events. Plans have no execution grade.
+    for row in reversed(rows):
+        if "sent" not in row or row["lane"] in HERD:
+            continue
+        base = dict(
+            run=row["id"],
+            job="focused" if row["lane"] == "mac" else "portable",
+            sha=row["sha"],
+        )
+        yield dict(
+            base,
+            stage="requested",
+            at=row["sent"],
+            implemented=row.get("implemented"),
+            filter=FILTER if row["lane"] == "mac" else "",
+        )
+        yield dict(base, stage="dispatch", at=row["sent"], elapsed=0, host=row["host"])
+        if row["state"] in FINAL:
+            yield dict(
+                base,
+                stage="finished",
+                at=row["finished"],
+                elapsed=round(row["finished"] - row["sent"], 3),
+                slotWait=row.get("queue"),
+                exit=(
+                    0
+                    if row["state"] == "passed"
+                    else 75 if row["state"] == "refused" else 1
+                ),
+                resamples=int(bool(row.get("interrupted") or row.get("retryOf"))),
+            )
+
+
+def report(rows):
+    result = {}
+    for lane in RECIPES:
+        items = [r for r in rows if r["lane"] == lane and r["state"] in FINAL]
+        passed = [r for r in items if r["state"] == "passed"]
+        first = {}
+        for r in sorted(passed, key=lambda x: x["finished"]):
+            first.setdefault(r["sha"], r)
+        starts = {
+            sha: min(r["requested"] for r in items if r["sha"] == sha and "sent" in r)
+            for sha in first
+        }
+        for sha, r in first.items():
+            r["firstVerified"] = round(r["finished"] - starts[sha], 3)
+        stats = dict(
+            attempts=len(items),
+            passed=len(passed),
+            failed=sum(r["state"] == "failed" for r in items),
+            refused=sum(r["state"] == "refused" for r in items),
+            interrupted=sum(bool(r.get("interrupted")) for r in items),
+            retries=sum(bool(r.get("retryOf")) for r in items),
+            duplicates=sum(r["lane"] == lane and "sharedWith" in r for r in rows),
+            stale=sum(
+                r["lane"] == lane and "stale" in r.get("reason", "") for r in rows
+            ),
+        )
+        for r in passed:
+            if r.get("estimate") and "sent" in r:
+                r["estimateError"] = round(r["finished"] - r["sent"] - r["estimate"], 3)
+        for field in (
+            "total",
+            "firstVerified",
+            "commitToVerified",
+            "review",
+            "queue",
+            "setup",
+            "execution",
+            "verification",
+            "preflight",
+            "estimateError",
+            "transfer",
+        ):
+            subset = (
+                first.values()
+                if field in ("firstVerified", "commitToVerified")
+                else passed
+            )
+            values = sorted(r[field] for r in subset if field in r)
+            if values:
+                stats[field] = dict(
+                    n=len(values),
+                    median=round(
+                        (values[(len(values) - 1) // 2] + values[len(values) // 2]) / 2,
+                        3,
+                    ),
+                    p95=values[math.ceil(len(values) * 0.95) - 1],
+                )
+        result[lane] = stats
+    return result
+
+
+def disabled(lane):
+    return ROOT / ("paused-" + lane)
+
+
+def destination_cost(lane, host, sample, previous, rows, now, owner, local, pin):
+    import statistics
+
+    reason = limits(sample, host, now)
+    if not reason:
+        t = sample.get("tools", {})
+        project = t.get("projects", {}).get("little-herd", {})
+        if not 0 <= now - t.get("at", 0) <= 1800:
+            reason = "Refresh tool versions"
+        elif (
+            not t.get("wrapper")
+            or project.get("xcode") != pin["xcode"]
+            or project.get("swift") != pin["swift"]
+        ):
+            reason = "Check Xcode and Swift"
+        elif lane in SIM and SIM[lane][0] not in t.get("runtimes", []):
+            reason = "Missing " + SIM[lane][0]
+        elif lane in SIM and sample["simulators"]:
+            reason = "Simulator in use"
+        elif sample["busy"] >= sample["slots"] - 1:
+            reason = "Keep a free build slot"
+        elif (
+            sample.get("idlePct") is None
+            or sample["idlePct"] < 15
+            or sample.get("swapMiB") is None
+            or sample["swapMiB"] >= 128
+        ):
+            reason = "Low idle time or swapping"
+        elif lane == "warm" and (
+            sample["busy"]
+            or sample["guests"]
+            or sample["idlePct"] < 75
+            or sample["freeGiB"] < 100
+        ):
+            reason = "Prepare when idle with 100 GiB free"
+        elif (
+            not previous
+            or limits(previous, host, now)
+            or previous.get("idlePct", 0) is None
+            or previous["idlePct"] < 15
+            or previous.get("swapMiB") is None
+            or previous["swapMiB"] >= 128
+        ):
+            reason = "Waiting for two healthy readings"
+    if local and host != owner:
+        reason = "This Mac only"
+    warm = any(
+        r["host"] == host
+        and r["lane"] == "warm"
+        and r["state"] == "passed"
+        and r.get("policy") == identity(manifest("warm"))
+        for r in rows
+    )
+    if lane == "warm" and warm:
+        reason = "Already prepared"
+    history = [
+        r
+        for r in rows
+        if r["state"] == "passed"
+        and r["host"] == host
+        and r.get("policy") == identity(pin)
+        and r.get("warm") == warm
+    ]
+
+    def cost(field, default):
+        subset = history
+        if field == "queue" and any("slotAcquired" in r for r in history):
+            subset = [r for r in history if "slotAcquired" in r]
+        return round(
+            statistics.median([r[field] for r in subset if field in r] or [default]), 2
+        )
+
+    active = next((r for r in rows if r["state"] in ACTIVE and r.get("host") != "linux"), None)
+    wait = max(1, (active.get("expectedFinish") or now + 30) - now) if active else 0
+    parts = dict(
+        queue=round(wait, 1) + cost("queue", 1) + 3 * (sample.get("busy") or 0),
+        preflight=cost("preflight", 0),
+        setup=cost("setup", 2 if warm else 8),
+        transfer=cost("transfer", 0.2 if host == owner else 1),
+        execution=cost(
+            "execution",
+            (
+                180
+                if lane == "suite"
+                else 60 if lane == "workload" else 1 if lane == "warm" else 12
+            ),
+        ),
+        verification=cost("verification", 1),
+        receipt=0.2 if host == owner else 1,
+    )
+    seconds = round(sum(parts.values()), 1)
+    return dict(
+        host=host,
+        reason=reason,
+        seconds=seconds,
+        parts=parts,
+        n=len(history),
+        warm=warm,
+        wait=(
+            30
+            if reason
+            in (
+                "Waiting for two healthy readings",
+                "slot reserve",
+                "Keep a free build slot",
+            )
+            else 0
+        ),
+        margin=round(seconds * (0.25 if len(history) < 3 else 0.1), 1),
+    )
+
+
+def placement(lane, owner, local, pin, rows):
+    try:
+        return observed_placement(lane, owner, local, pin, rows)
+    except (ValueError, OSError, sqlite3.Error, KeyError, TypeError):
+        return dict(
+            host=owner if local else "mini",
+            choices=[],
+            evidence={},
+            sample=None,
+            reason="Refresh machine availability.",
+            state="blocked",
+            readiness="unknown",
+            route="Waiting for recent readings.",
+        )
+
+
+def observed_placement(lane, owner, local, pin, rows):
+    now = time.time()
+    h = runpy.run_path(str(HERE.with_name("herd")))
+    latest = h["decode"]((h["ROOT"] / "latest.json").read_text())
+    with contextlib.closing(
+        sqlite3.connect(
+            (h["ROOT"] / "history.sqlite").as_uri() + "?mode=ro", uri=True, timeout=1
+        )
+    ) as db:
+        prev = db.execute(
+            "SELECT body FROM observations WHERE at < ? ORDER BY at DESC LIMIT 1",
+            (latest["at"],),
+        ).fetchone()
+    previous = json.loads(prev[0])["hosts"] if prev else {}
+    choices = [
+        destination_cost(
+            lane, k, latest["hosts"][k], previous.get(k), rows, now, owner, local, pin
+        )
+        for k in ("mini", "air")
+    ]
+    best, why = choose(choices, owner, local)
+    host = best["host"]
+    if (ROOT / "paused").exists() or disabled(lane).exists():
+        why = "Paused"
+    evidence = latest["hosts"][host]
+    return dict(
+        host=host,
+        choices=choices,
+        evidence={
+            k: evidence[k]
+            for k in (
+                "at",
+                "pressure",
+                "freeGiB",
+                "slots",
+                "busy",
+                "idlePct",
+                "guests",
+                "runners",
+            )
+            if k in evidence
+        },
+        sample=evidence.get("at"),
+        estimatedSetup=best["parts"]["setup"],
+        estimate=best["seconds"],
+        expectedFinish=now + best["seconds"] if not why else None,
+        reason=why or "Ready to run",
+        state="blocked" if why else "planned",
+        readiness="blocked" if why else "safely preparable",
+        route=(
+            "Waiting for capacity."
+            if why
+            else (
+                "This Mac only."
+                if local
+                else (
+                    "Keeping the Air free for editing."
+                    if host == "mini"
+                    else "The Air can finish sooner or is the only available Mac."
+                )
+            )
+        ),
+    )
+
+
+def choose(choices, owner, local):
+    choices.sort(
+        key=lambda c: (
+            bool(c["reason"]),
+            c["seconds"] + (15 if c["host"] == "air" and not local else 0),
+        )
+    )
+    best = choices[0]
+    if local:
+        best = next(c for c in choices if c["host"] == owner)
+    why = best["reason"]
+    if why and not local:
+        why = " · ".join(c["host"].capitalize() + " — " + c["reason"] for c in choices)
+    here = next(c for c in choices if c["host"] == owner)
+    if not local and not why and best is not here:
+        premium = 15 if owner == "air" else 0
+        if (
+            here["wait"]
+            and here["n"]
+            and here["seconds"] + premium + here["wait"] + here["margin"]
+            < best["seconds"]
+        ):
+            return here, "Check again in 30 seconds. Waiting here may finish sooner."
+        if not here["reason"] and here["seconds"] + premium <= best["seconds"] + min(
+            10, best["margin"]
+        ):
+            return here, ""
+    return best, why
+
+
+def outcome(row, rows):
+    item = dict(row)
+    if "sharedWith" in item:
+        original = rows[item["sharedWith"]]
+        item["sharedState"] = original["state"]
+        item["sharedResult"] = {
+            k: original[k]
+            for k in (
+                "reason",
+                "resultHash",
+                "artifact",
+                "count",
+                "finished",
+                "environment",
+            )
+            if k in original
+        }
+    return item
+
+
+def equivalent(a, b):
+    return (
+        b["state"] in ("starting", "running")
+        and not b.get("interrupted")
+        and a["lane"] != "warm"
+        and all(
+            a.get(k) == b.get(k)
+            for k in ("lane", "policy", "sha", "host", "project", "runtime")
+        )
+    )
+
+
+def queue_turn(rows, row, now):
+    # Only approved contenders enter the line. Older requests have first refusal until expiry.
+    peers = [r for r in rows if same_pool(r, row)]
+    waiting = [r for r in peers if r["state"] == "queued"]
+    if any(r["state"] in ACTIVE for r in peers) or (
+        waiting and min(waiting, key=lambda r: r["queued"])["id"] != row["id"]
+    ):
+        row.setdefault("queued", now)
+        row.update(
+            state="queued",
+            reason="Waiting for another check. Reserve again when it finishes.",
+        )
+        return False
+    return True
+
+
+def plan_check(lane, pin, rows, owner, agent, local, group, revision=None, blocker=None, *, branch_request=False):
+    recipe = RECIPES[lane]
+    now = time.time()
+    row = dict(
+        id=uuid.uuid4().hex, project=recipe.project, lane=lane,
+        checkType=recipe.kind, checkTitle=recipe.title,
+        owner=owner, agent=agent, requested=now, local=local,
+        runtime=SIM[lane][0] if lane in SIM else None, job=recipe.title,
+        sha=pin["sha"] if pin else revision or "",
+        policy=identity(pin) if pin else None, implemented=pin.get("implemented") if pin else None,
+    )
+    if pin and "revisionPolicy" in pin:
+        row["revisionPolicy"] = pin["revisionPolicy"]
+    if group:
+        row["batch"] = group
+    if pin and "kanata" in pin:
+        row["kanata"] = pin["kanata"]
+    host = "mini" if branch_request else recipe.hosts[0]
+    if blocker:
+        row.update(host=host, state="blocked", reason=str(blocker),
+                   sourceBlocker=blocker.code, remedy=source_remedy(blocker.code),
+                   readiness="blocked", route=recipe.route)
+        return row
+    if len(recipe.hosts) > 1 and not branch_request:
+        row.update(placement(lane, owner, local, pin, list(rows.values())))
+        return row
+    try:
+        why, at, evidence = readiness(lane)
+    except (KeyError, ValueError, OSError):
+        why, at, evidence = "unknown or stale reading", None, {}
+    prior = [
+        r for r in rows.values()
+        if r["lane"] == lane and r["sha"] == pin["sha"]
+        and r["state"] in ("passed", "failed", "refused")
+    ]
+    history = [r for r in prior if r["state"] == "passed" and r["policy"] == row["policy"]]
+    costs = {
+        k: sorted(r[k] for r in history)[len(history) // 2]
+        for k in ("queue", "transfer", "setup", "execution", "verification")
+        if history and all(k in r for r in history)
+    }
+    durations = sorted(r["setup"] for r in prior if "setup" in r and r.get("policy") == row["policy"])
+    estimate = round(sum(costs.values()), 2) if costs else None
+    row.update(
+        estimate=estimate, expectedFinish=now + estimate if estimate and not why else None,
+        choices=[dict(host=host, reason=why, parts=costs, n=len(history), warm=False,
+                      seconds=estimate)] if estimate else [],
+        retryOf=prior[-1]["id"] if prior and prior[-1]["state"] == "refused" else None,
+        estimatedSetup=durations[len(durations) // 2] if durations else None,
+        resourceClass=recipe.resource_class,
+        remedy=("Refresh fleet readings and review capacity before planning again." if why
+                else "Approve the pinned inputs to stage an isolated checkout."),
+        host=host, evidence=evidence, route=recipe.route, sample=at,
+        state="blocked" if why else "planned",
+        reason=why or "capacity available, exact checkout required",
+        readiness=("unknown" if "unknown" in why else "blocked" if why else "safely preparable"),
+    )
+    return row
+
+
+def coordinator(
+    action, arg, owner, agent="manual", project="keypath", runtime=None, local=False
+):
+    require(agent in ("manual", "codex", "claude"), "unknown requester")
+    require(project in ("keypath", "little-herd"), "unknown project")
+    if action in ("disable", "enable"):
+        require(arg in RECIPES, "unknown check")
+        with transaction(ROOT, "queue") as rows:
+            if action == "disable":
+                for row in rows.values():
+                    if row["lane"] == arg and row["state"] in ("queued", "reserved"):
+                        row.update(
+                            state="refused", finished=time.time(), reason="Check paused"
+                        )
+                        grade(row)
+                disabled(arg).touch(mode=0o600)
+            else:
+                disabled(arg).unlink(missing_ok=True)
+        return dict(lane=arg, disabled=disabled(arg).exists())
+    if action == "types":
+        return catalog(project)
+    if action in ("plan", "plan-set"):
+        batch = action == "plan-set"
+        checks = (arg or "").split(",") if batch else [arg]
+        require(not batch or 2 <= len(checks) <= 4, "request two to four check types")
+        require(runtime is None or "simulator" in checks, "runtime applies only to a simulator")
+        lanes = [resolve_check(project, check, runtime) for check in checks]
+        require(len(set(lanes)) == len(lanes), "request each check only once")
+        require(not local or all(owner in RECIPES[lane].hosts for lane in lanes),
+                "a requested check is unavailable locally")
+        sources = [
+            plan_portable_source() if lane == "portable" else (manifest(lane), None, None)
+            for lane in lanes
+        ]
+        group = uuid.uuid4().hex if batch else None
+        with transaction(ROOT, "queue") as rows:
+            expire(rows, time.time())
+            plans = [
+                plan_check(lane, pin, rows, owner, agent, local, group, revision, blocker)
+                for lane, (pin, revision, blocker) in zip(lanes, sources)
+            ]
+            rows.update((plan["id"], plan) for plan in plans)
+        return dict(batch=group, checks=plans) if batch else plans[0]
+    if action in ("list", "report", "events", "activity"):
+        with transaction(ROOT, "queue") as rows:
+            expire(rows, time.time())
+            pending = [
+                r["id"]
+                for r in rows.values()
+                if r["state"] in ("starting", "running", "unknown")
+            ]
+        for rid in pending:
+            sync(ROOT, rid, "status")
+        with transaction(ROOT, "queue") as rows:
+            items = [outcome(r, rows) for r in reversed(rows.values())]
+            for row in items:
+                if row["lane"] in HERD:
+                    continue
+                try:
+                    pin = policy()
+                except (ValueError, OSError, TypeError, KeyError):
+                    continue
+                if row["policy"] == identity(pin) and pin.get("implemented"):
+                    row.setdefault("implemented", pin["implemented"])
+                    if (
+                        row["state"] == "passed"
+                        and row["finished"] >= pin["implemented"]
+                    ):
+                        row["commitToVerified"] = round(
+                            row["finished"] - pin["implemented"], 3
+                        )
+            if action == "activity":
+                return dict(
+                    jobs=items,
+                    metrics=report(items),
+                    disabled=[k for k in RECIPES if disabled(k).exists()],
+                    at=time.time(),
+                )
+            if action == "events":
+                return list(events(items))
+            return report(items) if action == "report" else items
+    valid_id(arg)
+    if action in ("status", "reconcile"):
+        with transaction(ROOT, "queue") as rows:
+            expire(rows, time.time())
+            original = rows[arg].get("sharedWith")
+        if original:
+            sync(ROOT, original, "status")
+            with transaction(ROOT, "queue") as rows:
+                return outcome(rows[arg], rows)
+        return sync(ROOT, arg, action)
+    with transaction(ROOT, "queue") as rows:
+        expire(rows, time.time())
+        row = rows[arg]
+        if action == "cancel":
+            require(
+                row["state"] in ("planned", "queued", "reserved"),
+                "only unstarted requests can be cancelled",
+            )
+            row.update(
+                state="cancelled",
+                finished=time.time(),
+                reason="cancelled before dispatch",
+            )
+            return row
+        require(action in ("reserve", "launch", "approve"), "invalid action")
+        if row["state"] == "blocked" and (row.get("sourceBlocker") or row.get("branch")):
+            return row
+        require(row["state"] in ("planned", "queued", "reserved"), "already launched")
+        if "revisionPolicy" in row:
+            try:
+                current = identity(request_manifest(row))
+            except (OSError, ValueError, TypeError, KeyError):
+                current = None
+            if row["policy"] != current:
+                row.update(state="refused", finished=time.time(), reason="Source review changed",
+                           sourceBlocker="review-changed", remedy=source_remedy("review-changed"))
+                grade(row)
+                return row
+        else:
+            require(row["policy"] == identity(request_manifest(row)), "policy changed")
+        lane = row["lane"]
+        if len(RECIPES[lane].hosts) > 1 and not row.get("branch"):
+            d = placement(
+                lane,
+                row["owner"],
+                row["local"],
+                manifest(lane),
+                [r for r in rows.values() if r["id"] != arg],
+            )
+            if not d["choices"]:
+                row.update(state="refused", reason=d["reason"], finished=time.time())
+                grade(row)
+                return row
+            picked = next(c for c in d["choices"] if c["host"] == row["host"])
+            why = (
+                "Paused"
+                if disabled(lane).exists() or (ROOT / "paused").exists()
+                else picked["reason"]
+            )
+            if not why and d["state"] == "blocked":
+                why = d["reason"]
+            if d["host"] != row["host"] and not why:
+                why = "Best Mac changed. Review again."
+            evidence = d["evidence"]
+            row.update(
+                choices=d["choices"],
+                expectedFinish=time.time() + picked["seconds"],
+                estimate=picked["seconds"],
+            )
+        else:
+            why, _, evidence = readiness(lane)
+            if row.get("estimate"):
+                row["expectedFinish"] = time.time() + row["estimate"]
+        if (
+            action in ("approve", "reserve")
+            and row["state"] != "reserved"
+            and not disabled(lane).exists()
+            and not (ROOT / "paused").exists()
+        ):
+            same = next((r for r in rows.values() if equivalent(row, r)), None)
+            if same:
+                row.update(
+                    state="shared",
+                    sharedWith=same["id"],
+                    reason="Following the identical check already running.",
+                )
+                return outcome(row, rows)
+            if not why and not queue_turn(list(rows.values()), row, time.time()):
+                return row
+        row["admission"] = evidence
+        if why:
+            row.update(state="refused", reason=why, finished=time.time())
+            grade(row)
+            return row
+        if action in ("reserve", "approve"):
+            reserve(rows, row, time.time())
+            row["approvedBy"] = owner
+        if action == "reserve":
+            return row
+        require(
+            row["state"] == "reserved" and row["expires"] >= time.time(),
+            "no valid reservation",
+        )
+        row.update(
+            state="starting",
+            sent=time.time(),
+            launchedBy=owner,
+            reason="awaiting acknowledgement",
+        )
+    return sync(ROOT, arg, "start")
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "action",
+        choices=[
+            "plan",
+            "plan-set",
+            "submit",
+            "collect-requests",
+            "inbox",
+            "types",
+            "disable",
+            "enable",
+            "approve",
+            "reserve",
+            "launch",
+            "cancel",
+            "list",
+            "status",
+            "reconcile",
+            "report",
+            "events",
+            "activity",
+            "worker",
+            "client",
+            "execute",
+            "slot",
+        ],
+    )
+    parser.add_argument(
+        "arg", nargs="?", help="check type, comma-separated types for plan-set, or exact job ID"
+    )
+    parser.add_argument(
+        "--agent", choices=("manual", "codex", "claude"), default="manual"
+    )
+    parser.add_argument(
+        "--project", choices=["keypath", "little-herd"]
+    )
+    parser.add_argument("--runtime")
+    parser.add_argument("--local", action="store_true")
+    args = parser.parse_args()
+    action, arg = args.action, args.arg
+    if action not in ("plan", "plan-set", "submit") and (
+        args.runtime or args.local or args.agent != "manual"
+        or (action != "types" and args.project not in (None, "keypath"))
+    ):
+        parser.error("placement options apply only to planning")
+    if action == "types":
+        # The catalog is static and works before an observer is configured.
+        print(json.dumps(catalog(args.project)))
+        return
+    role = json.loads((CONF / "config.json").read_text())["role"]
+    args.project = args.project or "keypath"
+    if action in ("execute", "slot"):
+        valid_id(arg)
+        return (execute if action == "execute" else in_slot)(arg)
+    if action == "submit":
+        require(role == "linux" and not args.local and not args.runtime,
+                "submit needs a Linux checkout and a reviewed check type")
+        result = submit_branch(args.project, arg, args.agent)
+    elif action == "inbox":
+        require(role == "linux", "wrong inbox machine")
+        result = branch_inbox(json.loads(sys.stdin.read(32768)))
+    elif action == "collect-requests":
+        require(role == "mini", "only the Mini collects requests")
+        result = collect_requests()
+    elif action == "status" and role == "linux":
+        valid_id(arg)
+        with transaction(ROOT, "inbox") as rows:
+            result = rows[arg]["result"]
+    elif action == "worker":
+        require(role in ("linux", "air"), "wrong worker")
+        data = json.loads(sys.stdin.read(8192))
+        result = worker(data["action"], data["row"], role)
+    elif action == "client":
+        require(role == "mini", "wrong coordinator")
+        data = json.loads(sys.stdin.read(4096))
+        result = coordinator(
+            data["action"],
+            data["arg"],
+            "air",
+            data.get("agent", "manual"),
+            data.get("project", "keypath"),
+            data.get("runtime"),
+            data.get("local", False),
+        )
+    elif role == "mini":
+        result = coordinator(
+            action, arg, role, args.agent, args.project, args.runtime, args.local
+        )
+    elif role == "air":
+        result = rpc("malpern@mini", "client", vars(args))
+    else:
+        raise ValueError("client not enabled")
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, sp.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        print(
+            json.dumps(
+                dict(
+                    error=(
+                        str(exc)
+                        if type(exc) is ValueError
+                        else "Unavailable. Check request status before retrying."
+                    )
+                )
+            )
+        )
+        sys.exit(2)

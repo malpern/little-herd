@@ -12,6 +12,7 @@ struct SuccessorLaunchTests {
         provider: AgentTaskProvider = .claude,
         agentPath: String = "/Users/malpern/.local/bin/claude",
         commit: String = String(repeating: "a", count: 40),
+        carried: String? = nil,
         briefText: String = "Add a test to AgentFanLayoutTests."
     ) -> Result<SuccessorLaunch.Plan, SuccessorLaunch.Refusal> {
         SuccessorLaunch.plan(
@@ -22,7 +23,8 @@ struct SuccessorLaunchTests {
             scratchRoot: "/Users/malpern/.little-herd/transfers",
             provider: provider,
             reportedAgentPath: agentPath,
-            expectedCommit: commit
+            expectedCommit: commit,
+            carriedSession: carried
         )
     }
 
@@ -59,6 +61,16 @@ struct SuccessorLaunchTests {
     func aBranchThatIsNotATransferIsRefused() {
         #expect(plan(branch: "main") == .failure(.notATransferBranch))
         #expect(plan(branch: "transfer/") == .failure(.notATransferBranch))
+    }
+
+    @Test
+    func freshAndForkedClaudeTasksHaveHerdNames() throws {
+        for carried in [nil, "source-id"] {
+            let args = try plan(carried: carried, briefText: "private").get().arguments
+            let index = try #require(args.firstIndex(of: "--name"))
+            #expect(args[index + 1] == "🐑 Little Herd transfer · aaaaaaaa")
+            #expect(args.contains("--fork-session") == (carried != nil))
+        }
     }
 
     /// **Never the permission the spike had to use to finish.** If this ever

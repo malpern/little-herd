@@ -3,8 +3,15 @@ import Observation
 
 nonisolated enum MonitorSurface: Hashable, Sendable {
     case dashboard
+    case workPlacement
+    case vmLab
     case menuBar
+    /// The install on alert duty: it keeps sampling with no window open.
     case watcher
+    /// The watcher serving a phone. Not a screen, but it reads the herd the
+    /// way a screen does, and needs readings whether or not alerts are on —
+    /// see `HerdWatcher`.
+    case phoneServer
 }
 
 /// The watcher's local sampling loop can also be exercised with controlled readings.
@@ -153,10 +160,11 @@ final class MonitorModel {
     }
     let taskTransfers = TaskTransferMonitorModel()
     let alerts: MachineAlertCenter
-    @ObservationIgnored private var phoneRelay: HerdPushRelay?
     /// What the herd has been doing, so the interface can say whether something
     /// is getting worse rather than only what it is now.
-    let history = MetricHistoryStore.makeDefault()
+    let history: MetricHistoryStore
+    private let localPause: @MainActor (Duration) async throws -> Void
+    private let monitorAgentActivity: Bool
     var selection: DashboardSelection = .overview
     var overviewMetric: OverviewMetric = .cpu
 
@@ -245,9 +253,15 @@ final class MonitorModel {
         networkStorageMonitoringEnabled: Bool = false,
         defaults: UserDefaults = .standard,
         alerts: MachineAlertCenter = MachineAlertCenter(),
+        history: MetricHistoryStore = .makeDefault(),
+        monitorAgentActivity: Bool = true,
+        localPause: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         makeLocalSampler: @escaping () -> any LocalMetricsSampling = { MetricsSampler() }
     ) {
         self.networkStorageMonitoringEnabled = networkStorageMonitoringEnabled
+        self.history = history
+        self.localPause = localPause
+        self.monitorAgentActivity = monitorAgentActivity
         self.defaults = defaults
         self.alerts = alerts
         self.makeLocalSampler = makeLocalSampler
@@ -389,24 +403,6 @@ final class MonitorModel {
             activate(.watcher)
         } else {
             deactivate(.watcher)
-        }
-        refreshPhoneRelay()
-    }
-
-    /// The relay lives with the samplers, even when there are no windows.
-    func enablePhoneRelay() {
-        guard phoneRelay == nil else { return }
-        let relay = HerdPushRelay(defaults: defaults)
-        phoneRelay = relay
-        alerts.relay = { [weak relay] title, body, machine, alert, recovery in
-            relay?.send(title: title, body: body, machine: machine, alert: alert, recovery: recovery)
-        }
-    }
-
-    private func refreshPhoneRelay() {
-        let enabled = defaults.bool(forKey: LittleHerdPreferences.watchesHerdKey) && alertsEnabled
-        phoneRelay?.reconcile(enabled: enabled) { [weak self] in
-            self?.wireSnapshot(watcherName: Host.current().localizedName ?? "Little Herd")
         }
     }
 
@@ -647,8 +643,10 @@ final class MonitorModel {
             )
         }
         startNetworkStorageMonitoringIfNeeded()
-        aiUsageLimits.start()
-        taskTransfers.start()
+        if monitorAgentActivity {
+            aiUsageLimits.start()
+            taskTransfers.start()
+        }
         startHistoryFlushing()
     }
 
@@ -712,7 +710,7 @@ final class MonitorModel {
             await sampler.prime()
 
             do {
-                try await Task.sleep(for: .milliseconds(450))
+                try await localPause(.milliseconds(450))
             } catch {
                 return
             }
@@ -727,7 +725,7 @@ final class MonitorModel {
                 alerts.evaluate(machine, isEnabled: alertsEnabled)
 
                 do {
-                    try await Task.sleep(for: .seconds(5))
+                    try await localPause(.seconds(5))
                 } catch {
                     return
                 }

@@ -1,5 +1,237 @@
 # Little Herd — handoff
 
+**Dec 21 · VM Lab timing rollout.** VM Lab is at `28e2696` on the Mini.
+Little Herd 0.1.93 build 97 shipped through Sparkle at `42d6be7` and was
+verified on both Macs after all 958 release tests passed. The deployed feed
+recorded 519 seconds for one fresh KeyPath preparation and 23 seconds for a
+passed virtual remap check. The first remap attempt failed at the Parallels
+guest connection before input. The verified SDK transport passed on the same
+lease, with the failed event retained in the rollout capture. The installed
+Mini view showed the confirmed reopening milestone. The disposable lease
+was destroyed and cleanup verified.
+
+Little Herd iPhone 0.1.0 build 6 comes from PR #53 at `5f06e16` with a
+build-number stamp. Apple processed it and it was assigned only to the
+Little Herd Internal group. The Mini watcher refused an unsigned lab read.
+The physical phone check still needs iPhone Mirroring to be unlocked or
+the pilot opened on the phone.
+
+**VM Lab timing and iPhone relay.** Mac guest cards keep setup and remap
+elapsed times separate from lease expiry. Typical ranges describe total
+duration for their own recipe. In the separate iPhone companion, VM Lab
+uses the paired watcher's signed, read-only `GET /vm-lab`; it never sends
+control requests to the lab. The watcher probes only when asked by a paired
+phone and shares briefly cached readings. Older watchers can still serve
+the original machine dashboard.
+
+**Dec 21 · KeyPath check milestones in VM Lab.** The ready guest card and
+lease inspector show the KeyPath virtual remap check when its harness reports
+one. The newest confirmed milestone follows the harness’s signed app,
+baseline, remap, and reopen checks. The CLI includes the same optional
+`check` field. The VM Lab window can still read snapshots from earlier
+controllers. The rollout verification is recorded above.
+
+**Dec 21 · VM Lab Mini CPU.** The installed 0.1.91 window read all three live
+lanes on the Mini but omitted its CPU meter. The local machine entry has
+hostname `localhost`. VM Lab and Live now share the configured machine
+matcher, which can identify the local Mini by name and remote Minis by
+their hostname.
+
+**Dec 21 · VM Lab board.** Work Placement → VM Lab and `herd lab --json` read
+VM Lab’s versioned snapshot through the Mini console account. The view shows
+real Parallels and Tart capacity, leases, visible admission waiters and the
+clone volume and console checks. A request with a stable ID moves from waiting
+through admission into its slot as the controller records the change. Reduce
+Motion disables the move. Work Placement → VM Lab opens the separate
+400-point window with stacked provider cards. Click a guest to open its lease
+details in a sheet.
+Older leases can lack a requester label. The lab returns capacity-busy rather
+than retaining calls in a durable job queue. Run the richer VM Lab doctor when
+investigating health. VM Lab PR #57 is installed on the Mini console account
+at `96330ba`. Its first production snapshot agreed with preflight and the
+lease inventory: two Parallels lanes, one Tart lane, all open, 100 GiB reserved
+and a live Parallels console. Little Herd PR #49 passed the full macOS suite
+and observation checks on macOS and Ubuntu before merging. The next ordinary
+lab run will verify transitions with real admission and setup events.
+
+**Dec 21 · Live emphasizes current machine load.** The Machines cards show
+sampled CPU on the dashboard’s vertical meter and call out memory pressure.
+Active agent rows describe the current task
+and, when sampled, show local process CPU in logical cores beside a four-core
+meter. Waiting and stopped
+sessions move into a disclosure. Completed checks stay in All activity and
+Checks. Recent plans and in-flight checks stay on the board, with its existing
+movement triggered by a worker-confirmed start.
+
+**Dec 21 · Little Herd is the second Linux-to-Mini recipe.** In a clean
+Little Herd checkout on Linux, submit a pushed branch with
+`herd job submit mac-test --project little-herd --agent codex` (or `claude`).
+The Mini must enable a dedicated Little Herd branch namespace in its
+Linux request policy. Live and `herd job list` surface the exact commit for
+approval. The worker uses the installed signed release as the reviewed
+baseline and runs the existing ten workload tests on the Mini. It checks
+Git ancestry, package lock, Xcode and SDK, and reports the verified count
+back to Linux. Use a branch based on the installed release. Changes outside
+ordinary Swift files and documentation need a project review. Standard Mac
+requests for Little Herd still use the usual Air or Mini placement.
+
+**Dec 21 · Linux requests a Mac check.** Candidate on
+`feature/linux-mac-check-requests`, stacked on PR #44. The isolated workflow
+submitted KeyPath d89dfad from Linux as request
+`b8af92871d5240dd8f6379847252f38c`. The Mini pulled the request through its
+existing worker SSH connection. A direct approval attempt on Linux was
+refused. The request waited for the lab reserve before the normal Mini
+approval. The pinned checkout passed all five profile tests, including the
+Linux-authored test, in 175.51 s from import, with 105.46 s execution, 0.165 s
+slot wait, and A/A grades. Linux read back the same request ID, SHA and
+verified count. The native QA inspector showed Linux as the source, the branch
+and commit, and confirmed execution on the Mini. Keep this job out of the
+ordinary-use timing baseline.
+
+The inbox, approval, queue and Live status are shared. The first reviewed
+recipe is the KeyPath focused Mac check. Other projects need an approved
+origin, check inputs and permitted runner, and can reuse the same transport.
+All seven CLI suites and nine focused native tests passed. A sandboxed Linux
+install upgraded the managed worker and refused an unrelated executable.
+Production opt-in requires matching helpers and a Mini namespace policy.
+
+**Dec 21 · Per-check KeyPath Linux revisions.** Candidate on
+`feature/keypath-portable-revisions`. The Mini resolves merged KeyPath master
+without checking it out. The private policy on the Mini and Linux records the
+reviewed baseline. Ordinary Mac source, test, translation and documentation
+changes can advance the check. Changed scripts, dependencies, toolchain
+requirements, links or other inputs block the request before approval. The
+worker verifies the policy, approved commit, branch ancestry and final inputs.
+Work Placement and the CLI show the same blocker. Existing KeyPath Mac and
+Little Herd check policies still apply to those lanes.
+
+An isolated Mini coordinator and Linux worker used the installed a4ffa48
+review and ran 8b6c321 from the real merged branch. Linux verified 525
+simulations plus the script checks in 42.98 s total (6.85 s setup, 35.58 s
+execution, zero queue, A/A). The next Mac-only tip c1b09c0 was ready for a
+separate approval. With the earlier reviewed 5794612 baseline, the real
+changed Kanata dependency at the same c1b09c0 tip blocked planning. An approval
+attempt preserved the blocked row and sent nothing to the worker. An isolated
+Git fixture advances master between plan and approval and confirms that
+staging still uses only the reviewed request revision. Reinstating the
+tip-only rule or ignoring a dependency change fails the new tests.
+
+The QA app showed the blocker and remedy in Live and the commit in the
+approval sheet. The full Mac suite passed 953 tests on the Air, and all seven
+CLI suites passed. Keep the pilot rows outside ordinary-work timing. Release
+the coordinator and Linux worker together before enabling this protocol in
+normal use. Restore the previous worker and matching coordinator after active
+jobs settle to roll back.
+
+**Dec 21 · Machine-first Live.** Machines opens with the Air, Mini and Linux.
+It uses the dashboard's active sessions, with provider icons, project icons,
+session titles and short activity. The machine name and avatar lead each card.
+Work rows share an icon column, with task and status underneath the machine.
+Hover opens a compact preview aligned to its row, using process CPU and memory when
+available. Click the same row for the native inspector, which stays selected
+as new readings arrive and labels a missing sample as last seen. Check retries
+keep the failure visible on the board. A linked Herd check moves across machines
+only when the feed advances from a known origin to confirmed worker execution.
+A completed receipt or an agent report can appear in details without replaying
+a remote start. The earlier All activity, Suggestions and Checks lists remain
+available. This is presentation work for the existing trial data. The Dec 26
+review still owns attribution for direct SSH checks and recording the decision
+reason at suggestion time.
+
+**Dec 21 · Settings and Live presentation (0.1.87, build 91).**
+Settings opens in General. Machines contains the saved fleet, Handoffs
+contains move settings, and Advanced contains the watcher, iPhone pairing,
+push delivery and custom commands. Existing preference keys, defaults,
+permissions and confirmations are preserved. Live puts the suggested action
+first and keeps the project, agent, origin, and execution evidence together.
+The same filters and data sources are used. Direct SSH attribution stays
+on the Dec 26 review agenda.
+
+For the Dec 21–25 trial, use the GitHub release publication time and each
+Mac's reported installation time when comparing activity before and after
+the UI update. A change in engagement can reflect the layout and labels.
+The release does not change hooks, routing, receipts, or decision rules.
+
+**Dec 20 · Build results in Work Placement (0.1.86, build 90).**
+Live → Checks and `herd live` include completed build-slot runs in
+`builds` with operation, host, completion time and passed/failed outcome.
+A unique timing match suggests an agent. Other completed runs appear once
+as Build with Agent unknown. Expand a group to see retries. A nonzero
+exit remains visible even after recovery. Never parse output or infer
+success from a provider callback. A missing completion stays unconfirmed.
+Only supported commands in configured projects have receipts.
+
+Effectiveness and `herd effectiveness` separate `localReceipts` (all
+recorded on this Mac by start time) from `buildOutcomes` (per provider
+for suggestions on this Mac, including matching receipts on the peer).
+These overlap. Do not add them to one another or to verified queue jobs.
+The December 21–25 trial uses the existing markers and hook trust. No config
+migration. For rollback, restore the prior app with its bundled helpers.
+
+**Dec 20 · Unified Mac update (0.1.85, build 89).** The Mac sources and
+tests from 52577cc are integrated, including the watcher, pairing,
+Claude Desktop archive and session transfers. The iPhone target stays
+on its branch. Both standalone Work pilots were backed up after checking parity.
+The first combined local run passed 945 tests with five opt-in skips.
+Keep a backup of each prior app and its three CLI files together.
+
+Work Placement → Live and Effectiveness distinguish reports, linked
+Herd checks and external commands. Only a single recent prompt suggestion
+can be attributed per session and turn. A direct local tool return gives
+local evidence. A unique completed slot receipt provides an inference,
+including over SSH. Without a post hook the start must be within two
+seconds. Ambiguity, unsupported scripts and missing evidence never imply
+a refusal. Generic pre-command guidance applies only to future checks.
+Record enabled hooks separately from verified provider delivery.
+Check actual coverage during the working week before expanding.
+
+Use Work Placement → Updates or `herd updates status` to compare both
+Macs. Link the three commands in ~/.local/bin to their matching files
+in /Applications/Little Herd.app/Contents/Resources/Placement. The
+signed pin and time come from the stamped release commit. If main
+advances, exact main checks stop until a new release. Do not silently
+re-pin. Use `herd observe codex|claude enable|disable` for completion
+hooks with trust approval. The opt-in marker is
+~/.config/little-herd-observe/receipts-enabled (build-slot 8606ae3).
+Rollback removes that marker, disables the added hooks, sets
+`herd updates manual`, and restores the saved app and helpers together.
+
+**Previous deployment, Dec 20, 2026.** Sparkle v0.1.72 build 76
+(f0ab32d) is live and running on the Air. The Mini had a private build
+87 with additional session-transfer features. It now runs a locally
+notarized Mac build 0.1.84 (88) from 52577cc with the same Live view.
+Keep that build private. Only supersede it with a feature-compatible
+release and a build number above 88. Prior apps are under
+`~/.local/state/little-herd-backups`. The Work pilot and both helpers
+were updated on both development Macs. No iPhone changes.
+
+After the first hosted compiler timed out in placement, edf7b8b split
+the view. Release CI passed. The public and private Mac test runs
+reported 864 and 945 tests respectively, each with five opt-in skips.
+Sparkle signing used the encrypted key via stdin and verified the
+archive against the pinned public key before and after publication.
+Both Macs saw 47 events including a new Mini build hint. Linked matches
+and mismatches were demonstrated with isolated fixtures only.
+
+**Dec 20 · Live activity.** Work → Live and `herd live` combine the
+development Macs' metadata over existing SSH. Suggestions opens first.
+Choose All for build guidance and handoffs or Checks for queue activity.
+Update both herd and herd-handoff together on each development Mac.
+A reported choice is distinct from linked execution. See the
+[decision command](../scripts/observation/README.md#live-activity).
+KeyPath fleet and direct local work still need a reported choice.
+Test the feed with test_live.py. Roll back both helpers and the prior
+app together. The added SQLite tables are additive. Keep trial data.
+
+**December 20, 2026 · Mac suite.** Reproduced four failures on 805732e1
+under parallel Swift Testing. The main actor could resume a test before
+the work it expected had even started. Rehearsals now wait at controlled
+phase boundaries in tests, and clearing tests inspect the scheduled action.
+The watcher test advances two samples with isolated history and alert delivery.
+Keep command argument and empty recovery body coverage in the transport test.
+Production delays stay the same. Xcode 27C47 on Mini reported 858 passed,
+zero failures and five opt-in live harnesses skipped after the change.
+
 **State, 14 November 2026.** `v0.1.71` (build 75) is the live Sparkle release.
 It brings the native iPhone relay and signed TestFlight pairing to the public
 Mac build, along with the DSM low-space alert that shows how full the volume
@@ -2021,6 +2253,19 @@ plist); and the name the target reaches the source by is not the name the
 command was invoked with, so running it with `--local` wrote a machine whose
 hostname was the literal string `--local`.
 
+- **Every copy of the app with the real bundle identifier competes for its
+  local network permission.** macOS keeps that permission by identifier plus
+  the binary's build UUID, and finds the UUID by asking LaunchServices for the
+  app with that identifier. On 2026-12-21 the mini had 90 copies registered as
+  `com.malpern.LittleHerd` (debug builds, archives, release exports, kept old
+  versions), and the installed app was asked "find devices on local networks?"
+  again and again while the setting stayed on. The log line is `Local network
+  allowed by preference ... but received prompt` from `nehelper`. Debug builds
+  are now `com.malpern.LittleHerd.dev`, so they have their own preferences and
+  their own prompt. `scripts/release` unregisters its archive and export on
+  exit. `scripts/unregister-stray-copies` clears a Mac that keeps asking; it
+  deletes nothing. Do not keep old versions as `.app` bundles: zip them.
+
 ## Method notes
 
 **Subagents in worktrees branch from what is pushed, not from what is in front
@@ -2151,6 +2396,186 @@ it; the files survived only because the directory had not been reaped yet.
 
 ## Next
 
+### Development work placement
+
+The goal is a verified result sooner while the interactive Mac stays responsive.
+Keep the conversation with its owner. Place individual expensive commands first.
+For a long edit/build loop on local changes, choose the destination before editing.
+The CLI and policy live in Little Herd and must keep working without a window,
+a model subscription or a running provider session.
+
+**Delivery rule for every phase.** Ship each capability through both the headless
+CLI and a native Mac control in Work Placement. Keep utilization in the existing
+dashboard. Use the same decisions, reasons, approval gates and operation IDs on
+both surfaces. A feature is incomplete until both paths work, including refusal,
+disconnection, accessibility, and independent rollback. Do not expose controls
+for unimplemented phases. Enabling a phase never opts a project into execution.
+
+#### Phase 1 — Observe
+
+**Implemented in the pilot.** The Little Herd maintainer owns the
+[headless CLI and operating instructions](../scripts/observation/README.md).
+The Mini collects aggregate machine readings, derives a hypothetical destination
+per job class and mirrors the evidence to the two peers. Only this collector
+writes the fleet history on the Mini. Each peer has a local copy of the
+readings it received. No agent hook, build wrapper or runner changes are
+required. The collector can be stopped without interrupting a build.
+
+December 20, 2026 verification covered a real scheduled collection, fresh local
+reads on all three machines, isolated tests on both platforms, a missing Rust
+version, and two different iOS runtime sets. Equal Xcode and SDK versions did
+not imply equal simulators. Standardize a shared simulator **build** for the
+tests intended to move. Keep other runtimes for coverage. Compare Rust inside
+each job and prefer a project pin over a global default. Linux needs the tools
+for approved portable checks only. Its CPU architecture and native artifacts
+remain distinct. Treat tool compatibility as a per-job property.
+
+**Work Placement, December 20.** The window reads the same local observer as
+the CLI. Sidebar counts call out tools to review across configured projects.
+The fleet comparison treats different coverage as normal. If only one host has
+a tool, consider only that host for jobs requiring it. Wait if it is busy.
+For a shared tool, enforce the job pin. If no pin resolves a disagreement, wait
+for a version decision. Extra simulator builds are fine when there is a common
+build of that release. Never recommend filling the laptop just for symmetry.
+
+The original Mac pilot ran the window under a separate app identity to preserve the
+installed monitor. The integrated build opens it from Work in the menu bar or
+from Window. The two Mac observers share project versions.
+Older Linux mirrors receive the original aggregate schema. See the CLI guide
+for private profiles, probe limits and rollback. Verified real project versions,
+one-host simulator selection, a conflicting Rust request and the window on Mac.
+The 41 isolated CLI checks passed on both Macs. Full parallel Xcode runs had
+four then three failures. Three transfer timing failures also occurred on the
+unchanged main branch. The watcher delivery failure occurred in both feature
+runs. All nine focused tests in these suites passed together. The December 20
+controlled-delay fix above resolved all four failures in both full runs.
+
+**Observation review.** Collect a representative work week including a CI
+peak and a lab session. Count fresh samples, long gaps, pressure with spare
+slots, low idle, swap activity, simulator overlap and how often each candidate
+was suggested. Inspect any peaks on both Macs. These are samples of conditions,
+not counts of work completed. A brief job can fall between samples. Compare the
+same window with local wrapper reports and the project evaluator. Do not join on
+timestamps alone to claim duplicate work or causation. Keep machine names, private
+inventories and histories out of the repository.
+
+**Exit gate.** Confirm the reports agree when the peers are connected, stale
+readings cannot select a machine, and probe cost and missed samples are acceptable
+during busy periods. Agree on disk, interactive, CI and VM reserves with the
+project and lab owners before allowing any remote starts. If collection is costly,
+stop the LaunchAgent and retain the evidence. No automatic phase transition.
+
+#### Phase 2 — Allocate one project at a time
+
+**Live opt-in pilot, December 20.** Little Herd owns admission, visualization
+and evidence. The KeyPath maintainer approved five explicit passes from
+KarabinerProfileSelectionTests and separate pilot reporting. They retain the
+product, CI, test semantics, shared workflow and independent evaluator.
+Coordinate before touching those entry points. For KeyPath the Air is a client only.
+The Mini serializes approvals and also runs the unsigned Mac check. Linux
+runs the portable check under its existing Rust toolchain. Both Macs have
+the separate Work pilot. The integrated window is on this branch.
+
+Use [the operator guide](../scripts/observation/README.md#opt-in-keypath-jobs)
+for trust pins, commands, recovery and rollback. In Checks, review a plan,
+reserve, run or cancel before dispatch, and reconcile the original ID after
+a disconnect. The route diagram distinguishes proposed from acknowledged
+work. Each row records decision evidence, timing and result. Existing local
+handoff events are independent of the job queue. Agent labels are voluntary.
+There is no automatic migration or interception of local agent commands.
+
+**First observations.** Both checks used pushed KeyPath master 57946122e
+and Kanata ace697ec. All times below are seconds. Each lane has one completed
+sample, so median and p95 coincide. Request time includes human review and
+reservation hold. The independent evaluator starts at launch.
+
+| Check | Request to verified | Commit to verified | Launch to verified | Slot | Setup | Execution | Result | Resource / worst issue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| Mini | 157.92 | 2150.62 | 146.64 | 0.70 | 6.30 | 138.86 | 5 explicit passes | A / A |
+| Linux | 218.04 | 2210.94 | 40.79 | 0 | 4.97 | 35.54 | 525 simulations | A / A |
+
+No retries, stale admission readings or failures in those two runs. A competing
+reservation was refused while the Mac ran. A separate Air request was observed
+on the Mini and cancelled before dispatch. Neither counts as another execution.
+The stricter named-test verifier was replayed against the original log.
+The observer saw pressure with free slots on 26 of 72 available Air samples
+(one missing) and no pressure in 73 Mini samples. This short mixed observation
+window cannot establish a speedup, duplicate work avoided or CI/lab impact.
+
+**Remaining exit gate.** Collect matched baseline and pilot timings across
+representative work, including pressure minutes per interactive hour and
+CI/lab performance. Compare setup estimates to actuals without speculative
+duplicate builds. Keep deployments opt-in. CI and VM demand remain advisory
+outside the pilot. Keep signing, lab and physical devices out. Test interrupted
+starts with fakes. Never retry a real failure for a green result. To roll back,
+pause Mini admission, reconcile outstanding IDs and use existing local workflows.
+
+#### Phase 3 — Generalize and tune
+
+**Installed on both Macs, December 20.** [Checks and CLI](../scripts/observation/README.md#run-a-check)
+share one opt-in queue. Little Herd owns policy, its ten unsigned workload
+tests, iOS and tvOS simulator library builds and bounded source preparation.
+The simulator targets cover two portable Swift types, with no app or boot.
+Keep KeyPath reporting separate. This branch does not update production.
+The worker pins the reviewed main revision. Review a changed main before
+updating the pin. Keep managed lab and physical devices out of this path.
+
+**Live evidence.** Seven Mini runs and one Air run of Little Herd 805732e passed.
+All times below are seconds from request, including approval. Each check
+covers one distinct revision, so first-success statistics have n = 1 per check.
+The field order for grades is resource use then worst issue.
+
+| Check | Runs | Median / p95 | Setup by run | Recorded wait by run | Grades in order |
+| --- | ---: | --- | --- | --- | --- |
+| Workload | 2 | 28.79 / 30.64 | 2.30, 2.40 | 0.68, 0.74 | A/B, A/A |
+| iOS | 2 | 5.41 / 5.47 | 2.32, 3.08 | 0.80, 0.76 | B/A, B/A |
+| tvOS Mini | 3 | 5.36 / 8.27 | 2.43, 2.46, 2.06 | 0.82, 4.27, 0.16 | C/B, F/B, A/A |
+| tvOS Air | 1 | 8.58 / 8.58 | 4.09 | 0.14 | A/A |
+
+Two early runs lost status and reconciled while the older client was still
+polling. No failed executions or retries. The Air's later request ran on
+the Mini in 26.4 seconds from launch versus 34.6 predicted. A second request
+reused the same artifact. Cross-Mac pause refused cache preparation.
+Cache publication, reuse and mismatch were tested with isolated fakes.
+The first six runs counted in-slot preflight as wait. Retain those grades.
+The final Mini tvOS run separated 0.16 seconds of build wait and 0.60 seconds of
+preflight. Once healthy, the Air ran a small tvOS library build via This Mac. Both
+platforms produced arm64 simulator libraries for SDK 27.3. See the Phase 2 KeyPath measurements.
+
+**Remaining exit gate.** Do not infer a speedup from repeated checks.
+Collect matched trials for both projects, measure pressure per interactive
+hour and CI/lab impact before wider defaults. The first 98 mixed observations
+included 28 pressure readings with slots free out of 97 available Air samples.
+Validate live warm cache reuse when an idle window permits. Roll back a check
+from its options menu or `herd job disable`. Preserve failures and reconcile
+active IDs before changing workers.
+
+#### Phase 4 — Integrate with people and agents
+
+**CLI and window.** Pair each provider command with Mac handoff review,
+destination readiness, confirmation, successor acknowledgement and recovery.
+Deep-link notifications to the same request. Verify no handoff can skip the safe
+boundary from either interface.
+
+**Owners.** Little Herd owns status, explanations and approved remedies.
+Provider adapters own session discovery and handoff. Show who is competing for
+capacity, why a job waits, expected finish, evidence age and safe fixes. Use
+cached hints in opt-in Codex and Claude hooks. No network fan-out in a tool hook.
+Expose the same CLI to terminal and CI users. Add an MCP adapter only if it
+improves discovery. Notifications can recommend placement but cannot allocate.
+
+Evaluate native Codex handoff with a clean test project and matching saved
+destinations. For Claude, verify cross-machine messaging and explicit successor
+acknowledgement. Keep moves user-confirmed at idle boundaries. Never silently
+interrupt a turn, copy a transcript or create two writers. Preserve the existing
+manual path until the replacement passes round-trip and failure tests.
+
+**Exit gate.** Verify from both providers, the desktop and a headless shell.
+Demonstrate recovery after a disconnected handoff and independent rollback of
+each hook. Widen defaults only after reviewing the measured outcome with the
+operator. Disable hooks and return to CLI-only use if integration is noisy.
+
+
 **Release verification.** Run a throwaway transfer with each provider on
 the current macOS release. Keep macOS 15 in the compatibility checks.
 
@@ -2161,6 +2586,247 @@ signals are visible from a separate process. Complete the
 `claude agents --json` is a candidate for active sessions. Verify coverage
 against real terminal, background and desktop sessions before replacing the probe.
 Keep process sampling for CPU and a fallback where the provider omits a signal.
+
+**Phase 4 pilot on the Mini and Air, December 19.** The development
+accounts run the same Work pilot and herd-handoff. See
+[scripts/observation/README.md](../scripts/observation/README.md) for the
+CLI, window, recovery and rollback. Little Herd only. The December 19 trial used 805732e1. The shared pin advanced to 915e497 on December 20.
+The Mini serializes requests for these trusted accounts. Both Macs check
+destination readiness and each pickup is exclusive. The source must exit
+cleanly before confirmation. The receiver acknowledges a fresh session
+while it is open. The optional note is excluded from status and hooks.
+No automatic pickup, live migration, provider history copy or MCP server.
+
+A separate initialized Codex app server reported zero loaded threads
+and twelve recent threads as notLoaded. This cannot establish idle status.
+The installed CLI and generated schema exposed no native handoff command.
+Claude agents --json showed four idle interactive sessions on the Mini.
+Desktop and background coverage remain unverified. Keep manual transfers
+and CPU sampling. Revisit native provider support before widening the pilot.
+
+Codex Mini to Air and Claude Code Air to Mini each reached finished once
+through Terminal at the pinned revision. Verified a refusal during a live
+source session, explicit receipt, Claude note delivery, and the Work window
+deep link and finished route. Preserved stopped attempts including a Codex
+flag incompatibility and declined Claude folder trust. SSH on the Air lacked
+Node for an existing startup hook. The launcher now appends missing user
+and Homebrew paths, verified with version checks. No model turns were sent.
+Trust was approved only in the two Claude test directories.
+
+Local evidence includes 12 parallel randomized handoff cases, 41 observation
+checks, 54 job checks and 33 focused Mac tests. Dropped responses and hook
+rollback were tested with fakes. Before wider use verify a live disconnect,
+notification clicks, newly enabled hooks in both providers, full desktop
+interaction, actual task continuity and macOS 15. Leave hints and notifications
+opt-in. Production app, CI account and Linux are unchanged.
+
+#### Phase 5 — Everyday agent adoption
+
+**Active cycle · adoption and measurement.** Little Herd owns the pilot,
+project owners keep their verification and approval rules. Hold wider routing
+and cloud experiments until the working-week review.
+
+1. Enable cached prompt suggestions in malpern on Mini, then Air. Check
+   Codex and Claude Code separately. Configuration and a successful fixture
+   do not prove delivery in a fresh trusted session. Never auto-approve trust.
+2. Shared dotfiles agent/ACCESS.md directs both agents to check placement,
+   keep local edits local, and record actual decisions once. Unknown stays
+   unknown. Hooks save no prompts, source, paths or command arguments.
+3. Bring two costly checks forward. On Air use KeyPath’s existing
+   `python3 -B Scripts/fleet/fleet.py verify` from a clean pushed worktree.
+   Keep its evaluator independent. For Little Herd use Checks → Full Mac suite
+   or `herd job plan suite --project little-herd --agent codex` (or claude).
+   Review host and pinned main revision before approval. Never substitute
+   this result for branch verification. This Mac / --local remains available.
+4. Observe ordinary work Mon–Fri Dec 21–25 2026 Pacific. No synthetic runs
+   for adoption. Read Work → Effectiveness and `herd effectiveness --week
+   2026-12-21` on both Macs. Count the shared queue once and local suggestions
+   separately. Review Dec 26. If holiday coverage is thin, repeat a normal
+   week before drawing conclusions.
+5. Compare with Dec 14–18 and same-week local work. Slot logs mix projects
+   and include worker builds. Only compare speed on matching task, revision,
+   environment and cache state. Report samples, median/p95, queue, setup,
+   failures, reuse, offload, pressure coverage and CI/lab impact where known.
+   Missing evidence cannot establish savings or reliability. Keep local
+   suggestion history for 14 days. Review with Micah before changing defaults.
+
+Rollback per Mac with `herd hook codex disable` or `herd hook claude disable`.
+Stop requesting suite plans, reconcile outstanding IDs, restore the previous
+Work pilot and helpers together, and revert only the placement guidance in
+dotfiles if needed. Leave CI, Linux and the production app alone.
+
+**December 20 checkpoint.** Both developer Macs have the Work pilot and
+the shared instructions (dotfiles e0bafb9). Codex showed UserPromptSubmit
+active after individual review. Live CLI checks in KeyPath on Mini and Little Herd on Air
+confirmed that both providers returned the exact decision ID recorded
+for their prompt. Claude on Air needed the signed-in desktop context.
+Six Sunday diagnostic suggestions (including two extra Air Claude starts
+from the temporary launch job, now removed) remain unanswered in rolling
+history. Use the dated Dec 21–25 window, which excludes all six.
+
+**Coverage update, Dec 20.** Before the change, 26 of 29 recently updated
+Codex threads were in Documents/Codex and none matched a registered project.
+The original prompt hook skipped those chats. The pilot now gives generic
+capacity advice when a fresh Air reading indicates contention. A separate
+Bash PreToolUse hook recognizes common build attempts even after a directory
+change. See the [session guide](../scripts/observation/README.md#starting-and-identifying-sessions).
+
+With approval, enabled the additional advisory hook for Codex and Claude Code
+in both Mac development accounts. Updated the Work pilot and CLI on both.
+Each of four fresh CLI sessions received prompt and build context using an
+inert stand-in for swift test. Air Codex matched Little Herd. The other three
+received generic advice. Sunday diagnostics remain
+in rolling counts. Both Dec 21–25 reports started with zero coverage events
+and zero decisions. Inspect each Mac separately on Tuesday and Saturday.
+Report missing callbacks, quiet prompts, project suggestions, capacity hints,
+build attempts and reported decisions separately. Never infer compliance
+from an attempt. Use the provider toggles to disable both hooks per provider
+on each Mac if noisy. No change to CI, Linux or automatic placement.
+
+**Session names, Dec 20.** Work Placement and CLI start and pickup now
+set a 🐑 task title with a short handoff ID. Codex uses thread/start,
+thread/name/set and resume. Claude uses --name. Only a newly created
+session gets a name. The separate main app's fresh and forked Claude
+transfer plans also set a name in source, pending a main app release.
+Verify visibility separately in each desktop sidebar. The title alone
+does not import a terminal session into the desktop app.
+
+**Desktop preflight, Dec 20.** Mini Codex and local Claude Code (the
+active desktop profile) returned build context from an inert executable.
+Codex on the Mini also used the paired Air desktop connection. The Air
+recorded prompt callbacks but missed two commands ending in a backslash.
+Reproduced a shlex failure on escaped newlines. Installed ccc282f on both
+Macs. The Air then detected two continued probes and the trailing escape
+replay. Mini Claude detected a continued probe. No real build ran.
+Quiet prompt callbacks are expected outside a recognized folder when the
+Air is healthy. Codex recorded more than one callback per submitted turn.
+Report callbacks as events only. Air-local Claude desktop confirmed a
+quiet prompt at 14:19:38 Pacific and generic build advice four seconds
+later. All four desktop combinations demonstrated build guidance.
+Project-specific desktop delivery remains unconfirmed.
+
+**Working week ready, Dec 20.** Both Macs reported fresh snapshots,
+both providers enabled and zero events, decisions and samples in the
+Dec 21–25 window. Installed guidance matched KeyPath and Little Herd
+for both providers, both hooks and repository and worktree paths on
+both Macs (32 checks using temporary ledgers, no commands executed by
+the hooks). The thread review is scheduled for 09:00 Pacific Dec 22
+and Dec 26. Flag generic-only activity by Mac and provider. The ledger
+cannot distinguish desktop from CLI. Leave the pilot advisory.
+
+**Linux as a client.** The Linux-to-Mac candidate makes Linux a submission
+client without a reverse connection or a new service. The Mini pulls exact
+pushed branch requests over the existing worker link and mirrors receipts to
+Linux. The first recipe is KeyPath’s focused Mac profile test. Approval stays
+on a Mac. Opt in through the Mini’s private project and branch policy after
+deploying matching helpers. See [Linux requests](../scripts/observation/README.md#request-a-mac-check-from-linux).
+The normal Mac trial does not use the isolated qualification jobs.
+
+The weekly CLI report
+includes shared lane timing and local slot statistics. Air also reports
+KeyPath fleet finishes independently. A nonzero exit includes unavailable
+attempts. Pressure counts are observations, not continuous minutes.
+
+The Air had no slot records Dec 14–18. As additional context only, Nov 30
+through Dec 4 had 169 Air runs, 29 nonzero, median 26 s and p95 294 s.
+Prioritize matching same-week local checks. If insufficient, report the gap.
+The normal queue, provider reports and slot logs overlap. Never sum them.
+
+Mini qualification on 805732e1 (d75f8ce4155d486a8bd453058755ddb0)
+returned exit 65, with 872 passing and four failing test case lines in
+DesignatedWatcherTests, TransferClearingTests and TransferRehearsalTests.
+Resource grade A, worst issue D. Preserve that original failed job.
+The separate fix/test-clocks branch and the integrated pilot each passed
+858 tests in Xcode’s result summary. Console lines include parameterized
+invocations and differ from that count. Suite verifier 2 requires the four
+regressions and the ten workload cases to pass. Only the five named opt-in
+live harnesses may skip. Replay rejected the original failure and accepted
+both passing bundles.
+
+**December 20 routed verification.** Main fast-forwarded to 915e497.
+Both developer Macs use the same worker from pilot commit 0382ec2.
+The first plan blocked on Mini load and Air pressure. After two healthy Air
+readings the Mini coordinator selected the Air for its own request. Job
+`ca8bb9358d454a418d428efa7660feb7` passed with 858 verified cases, zero
+failures and five expected live skips. Both clients and xcresult agreed.
+Total 75.559 s from this second request, including 0.134 s queue, 2.471 s
+setup, 63.722 s execution and 1.792 s verification. Grades A/A. One Air
+sample during execution reached pressure 2 with no measured swap out.
+The next sample showed pressure 1 and the slot free. Review pressure
+under normal work separately. This local placement establishes neither
+an Air-to-Mini speedup nor a working-week baseline. Keep this qualification
+outside the trial. No changes to KeyPath’s dispatcher or CI.
+
+#### Phase 6 — Cover everyday development work
+
+Reusable check types now have an opt-in KeyPath and Little Herd pilot. One plan
+can return separately approved Mac and Linux checks, with an independently
+reviewed recipe and source policy for each. Linux and Mac approval queues can
+make progress independently. Live shows the planned host, moves the row on a
+confirmed start, and retains the verified result. The Little Herd Linux lane runs
+the seven existing observation CLI suites. See [the portable worker setup](../scripts/observation/README.md#reusable-check-types).
+The first separate Linux qualification verified all seven Little Herd CLI
+suites at ae1e382 and 525 KeyPath simulations at 45a4a0e. The worker reported
+1.95 s setup and 0.86 s execution for Little Herd, and 5.92 s setup and 35.46 s
+execution for KeyPath. Both had zero slot wait and A/A grades. These are two
+individual runs with no matched baseline. Keep them outside the working-week
+trial. The installed 0.1.88 apps and their trust pins were left in place.
+
+Still planned. Extend the pilot to more Xcode builds and booted simulator tests.
+Record each
+task’s required tools, operating system, data access and verification steps
+without hardcoding a destination. Keep signing and devices on authorized
+hosts and guests under vm-lab. Design and review scoped local-only snapshots
+for uncommitted work separately. Until approved, edits stay on the source.
+Require reproducible inputs and verify results against the project workflow.
+
+#### Phase 7 — Tune scheduling and protect interactive work
+
+Planned. Calibrate queue, preparation, cache, transfer and execution estimates
+against real outcomes. Investigate simulator spikes. Coordinate both Mini
+accounts with CI and lab owners, reserve headroom, enforce fairness and
+avoid oscillation. Show why waiting or staying local wins. Require matched
+evidence of benefit without a CI or lab regression before changing defaults.
+
+#### Phase 8 — Verify continuity and integrate the Mac release
+
+Planned. Recheck native provider support and test actual coding tasks in
+both directions, including missing context, interrupted pickup, notification
+navigation and rollback. Keep manual transfer available. Resolve open suite
+failures and verify supported macOS versions before shipping Work in the
+production monitor. Keep the headless CLI usable independently.
+
+#### Phase 9 — Consider hosted Codex and Claude Code sessions
+
+Long-term, after the local rollout. Little Herd owns eligibility and comparison.
+Provider adapters own submission, status, cancellation and result retrieval.
+Recheck [Codex cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environment)
+and [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web)
+at implementation time. Verify the actual account, workspace policy, repository
+scope, supported interfaces, network, tool versions, concurrency, remaining
+usage and spending limits for each provider. Never assume a spare machine
+or unlimited subscription capacity. Keep local workflows independent.
+
+1. Start with estimates from existing local metadata only. Send nothing.
+   Consider independent reviews, documentation, portable tests and parallel
+   fixes on approved pushed revisions. Keep private network dependencies,
+   local edits, signing, devices, Xcode and Apple simulator verification on
+   approved local hosts. A cloud patch still needs the required Mac checks.
+2. Compare eligible options together, even when local slots are free.
+   Include queue, checkout, setup, execution, review, return of changes and
+   final verification. Prefer a clear time or responsiveness benefit within
+   the approved budget. Preserve interactive provider usage. Favor local
+   work on a tie. Unknown access, cost or result identity blocks automation.
+3. Pilot one explicitly approved repository and provider at a time. Show
+   the proposed destination, reason, data leaving the machine, usage estimate
+   and required follow-up in Work and the CLI. Require confirmation before
+   sending a minimal brief and approved revision. No credentials, transcripts,
+   automatic uploads of the working tree, automatic merge or paid overages.
+4. Track one operation ID through provider acknowledgement, review and
+   verification. Reconcile ambiguous submissions before retrying anywhere.
+   Compare matched local and hosted tasks including failures and quota impact.
+   Verify independent disablement and reconciliation of outstanding work.
+   Keep automatic routing off pending review of evidence and explicit approval.
 
 18. **A designated watcher, so alerts happen when nobody is looking — half built.**
     The app could already say a machine was in trouble: `MachineAlertCenter` fires on a

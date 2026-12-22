@@ -45,6 +45,14 @@ final class SoftwareUpdater {
         }
     }
 
+    var automatic: Bool {
+        get { controller.updater.automaticallyChecksForUpdates && controller.updater.automaticallyDownloadsUpdates }
+        set {
+            if newValue { controller.updater.automaticallyChecksForUpdates = true }
+            controller.updater.automaticallyDownloadsUpdates = newValue
+        }
+    }
+
     func checkForUpdates() {
         controller.checkForUpdates(nil)
     }

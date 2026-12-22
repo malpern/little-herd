@@ -16,27 +16,21 @@ struct DesignatedWatcherTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defaults.set(true, forKey: LittleHerdPreferences.alertsEnabledKey)
         defaults.set(true, forKey: LittleHerdPreferences.watchesHerdKey)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer {
-            defaults.removePersistentDomain(forName: suite)
-            try? FileManager.default.removeItem(at: directory)
-        }
-        let script = directory.appendingPathComponent("notify")
-        let output = directory.appendingPathComponent("alerts")
-        try """
-        #!/bin/sh
-        [ -n "$2" ] || exit 1
-        printf '%s\\n' "$1" >> \(RemoteShell.quoted(output.path))
-        """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        defer { defaults.removePersistentDomain(forName: suite) }
 
+        var delivered: [String] = []
+        var delays: [Duration] = []
         let sampler = WatcherTestSampler()
         let model = MonitorModel(
             configurations: [.local(computerName: "Watcher Test")],
             defaults: defaults,
-            alerts: MachineAlertCenter { title, body in
-                MachineAlertCenter.runAlertCommand(script.path, title: title, body: body)
+            alerts: MachineAlertCenter { title, _ in delivered.append(title) },
+            history: MetricHistoryStore(fileURL: nil),
+            monitorAgentActivity: false,
+            localPause: { delay in
+                delays.append(delay)
+                // Release exactly two readings, then end the sampling loop.
+                if delays.count > 2 { throw CancellationError() }
             },
             makeLocalSampler: { sampler }
         )
@@ -49,15 +43,8 @@ struct DesignatedWatcherTests {
         }
 
         let expected = ["Watcher Test is under memory pressure", "Watcher Test memory recovered"]
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(10))
-        var delivered: [String] = []
-        while clock.now < deadline {
-            delivered = (try? String(contentsOf: output, encoding: .utf8))?
-                .split(separator: "\n").map(String.init) ?? []
-            if delivered.count >= expected.count { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        try await awaitCondition { delays.count >= 3 }
+        #expect(delays == [.milliseconds(450), .seconds(5), .seconds(5)])
         #expect(delivered == expected)
 
         defaults.set(false, forKey: LittleHerdPreferences.alertsEnabledKey)
@@ -113,8 +100,8 @@ struct DesignatedWatcherTests {
 
     /// A command may carry one argument of its own — `notify-push --urgent`, say — and
     /// the title and body still arrive after it.
-    @Test
-    func acommandMayCarryItsOwnArgument() throws {
+    @Test(arguments: ["B", ""])
+    func acommandMayCarryItsOwnArgument(body: String) throws {
         let seen = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("watcher-flag-\(UUID().uuidString).txt")
         let script = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -129,14 +116,14 @@ struct DesignatedWatcherTests {
             try? FileManager.default.removeItem(atPath: seen.path + ".tmp")
         }
 
-        MachineAlertCenter.runAlertCommand("\(script.path) --urgent", title: "T", body: "B")
+        MachineAlertCenter.runAlertCommand("\(script.path) --urgent", title: "T", body: body)
         let deadline = Date().addingTimeInterval(5)
         while !FileManager.default.fileExists(atPath: seen.path), Date() < deadline {
             usleep(50_000)
         }
         let lines = try String(contentsOf: seen, encoding: .utf8)
             .split(separator: "\n").map(String.init)
-        #expect(lines == ["--urgent", "T", "B"])
+        #expect(lines == ["--urgent", "T", body.isEmpty ? "T" : body])
     }
 
     /// **The three switches are separate keys**, so being the watcher, being quiet, and

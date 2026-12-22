@@ -110,6 +110,35 @@ nonisolated final class TouchFlag: @unchecked Sendable {
     var isRaised: Bool { lock.lock(); defer { lock.unlock() }; return value }
 }
 
+/// The deadline only bounds a broken test. Each assertion observes a stable
+/// state that cannot advance until the test releases it.
+@MainActor
+func awaitCondition(_ ready: () -> Bool) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now + .seconds(30)
+    while !ready() && clock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(ready())
+}
+
+@MainActor
+private final class RehearsalClock {
+    private(set) var delay: Duration?
+    private var pending: CheckedContinuation<Void, Never>?
+
+    func pause(_ duration: Duration) async {
+        delay = duration
+        await withCheckedContinuation { pending = $0 }
+    }
+
+    func advance() {
+        delay = nil
+        pending?.resume()
+        pending = nil
+    }
+}
+
 @MainActor
 @Suite("Rehearsal")
 struct TransferRehearsalTests {
@@ -125,32 +154,42 @@ struct TransferRehearsalTests {
     /// given a runner that fails the test outright if it is ever called, so a
     /// rehearsal that quietly started doing something real would not pass.
     @Test
-    func aRehearsalRunsNothing() async {
+    func aRehearsalRunsNothing() async throws {
         let touched = TouchFlag()
-        let coordinator = TransferCoordinator { _ in
+        let clock = RehearsalClock()
+        let coordinator = TransferCoordinator(pause: clock.pause, scheduleDismissal: { _, _ in }) { _ in
             { _ in
                 touched.raise()
                 return .init(text: "", succeeded: true)
             }
         }
         coordinator.rehearse(transfer)
-        // Long enough to be well into the scripted phases.
-        try? await Task.sleep(for: .milliseconds(1500))
+        defer { coordinator.cancel(transfer); clock.advance() }
+        for _ in 0..<6 {
+            try await awaitCondition { clock.delay != nil }
+            #expect(coordinator.phase(for: transfer)?.isCancellable == true)
+            clock.advance()
+        }
+        try await awaitCondition { coordinator.phase(for: transfer)?.isCancellable == false }
         #expect(!touched.isRaised)
-        #expect(coordinator.phase(for: transfer)?.isCancellable == true)
-        coordinator.cancel(transfer)
     }
 
     /// It still reports phases, or there would be nothing to look at.
     @Test
-    func aRehearsalReportsProgress() async {
-        let coordinator = TransferCoordinator { _ in
+    func aRehearsalReportsProgress() async throws {
+        let clock = RehearsalClock()
+        let coordinator = TransferCoordinator(pause: clock.pause, scheduleDismissal: { _, _ in }) { _ in
             { _ in .init(text: "", succeeded: true) }
         }
         coordinator.rehearse(transfer)
-        try? await Task.sleep(for: .milliseconds(1400))
+        defer { coordinator.cancel(transfer); clock.advance() }
+        try await awaitCondition { clock.delay != nil }
+        #expect(clock.delay == .milliseconds(1100))
+        #expect(coordinator.phase(for: transfer) == .running(.worktree))
+        clock.advance()
+        try await awaitCondition { clock.delay != nil }
+        #expect(clock.delay == .milliseconds(600))
         #expect(coordinator.phase(for: transfer) == .running(.prompt))
-        coordinator.cancel(transfer)
     }
 }
 
@@ -166,9 +205,9 @@ struct TransferClearingTests {
     )
 
     private func coordinator(
-        _ succeed: Bool
+        _ succeed: Bool, schedule: @escaping TransferCoordinator.Schedule
     ) -> TransferCoordinator {
-        TransferCoordinator { _ in
+        TransferCoordinator(scheduleDismissal: schedule) { _ in
             { step in
                 .init(
                     text: "",
@@ -182,26 +221,38 @@ struct TransferClearingTests {
     /// said so — a tick, a chime, and the card standing on the machine it
     /// moved to — and a line of text repeating it only asks to be dismissed.
     @Test
-    func aSuccessClearsItself() async {
-        let one = coordinator(true)
+    func aSuccessClearsItself() async throws {
+        var dismiss: (@MainActor () -> Void)?
+        let one = coordinator(true) { delay, action in
+            #expect(delay == .milliseconds(1600))
+            dismiss = action
+        }
         one.begin(transfer, steps: [])
-        try? await Task.sleep(for: .milliseconds(1900))
+        try await awaitCondition { one.phase(for: transfer)?.isCancellable == false }
+        let clear = try #require(dismiss)
+        clear()
         #expect(one.phase(for: transfer) == nil)
     }
 
     /// **A failure stays.** The card coming home says it did not work; only
     /// the row says why, and that difference decides what you do next.
     @Test
-    func aFailureWaitsToBeRead() async {
-        let one = coordinator(false)
+    func aFailureWaitsToBeRead() async throws {
+        let one = coordinator(false) { _, _ in
+            Issue.record("A failed check scheduled automatic dismissal")
+        }
         one.begin(
             transfer,
             steps: [
                 .init(purpose: .verification, command: "x", isFatal: true)
             ]
         )
-        try? await Task.sleep(for: .milliseconds(1900))
-        #expect(one.phase(for: transfer) != nil)
+        try await awaitCondition { one.phase(for: transfer)?.isCancellable == false }
+        guard case .finished(let outcome) = one.phase(for: transfer) else {
+            Issue.record("Missing failed transfer")
+            return
+        }
+        #expect(outcome.result == .checkFailed)
         #expect(one.needingAttention == [transfer])
     }
 }

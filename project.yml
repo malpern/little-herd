@@ -30,6 +30,30 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: LittleHerd/Info.plist
+      configs:
+        # A debug build is a different app from the installed one. macOS keeps
+        # the local network permission by bundle identifier plus the binary's
+        # build UUID, which it finds through LaunchServices. While every debug
+        # build shared the installed app's identifier, each build replaced the
+        # remembered UUID and the installed app was asked for permission again.
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.malpern.LittleHerd.dev
+    postBuildScripts:
+      - name: Bundle the placement commands
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          out="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Placement"
+          mkdir -p "$out"
+          for command in herd herd-job herd-handoff; do
+            /usr/bin/install -m 755 "$SRCROOT/scripts/observation/$command" "$out/$command"
+          done
+          if [ -n "${HERD_RELEASE_REVISION:-}" ]; then
+            printf '%s\n' "$HERD_RELEASE_REVISION" > "$out/revision"
+            printf '%s\n' "$HERD_RELEASE_TIME" > "$out/revision-time"
+          elif [ -f "$out/revision" ]; then
+            unlink "$out/revision"
+          fi
     dependencies:
       - sdk: IOKit.framework
       - sdk: libsqlite3.tbd

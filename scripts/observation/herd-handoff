@@ -1,0 +1,1792 @@
+#!/usr/bin/python3 -IB
+"""Little Herd Mac handoffs. Only foreground sessions started here can move."""
+import argparse, math, statistics
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+import shlex
+import contextlib
+import sqlite3
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess as sp
+import sys
+import time
+import threading
+import uuid
+
+HERE = Path(__file__).resolve()
+J = runpy.run_path(str(HERE.with_name("herd-job")))
+H = runpy.run_path(str(HERE.with_name("herd")))
+ROOT = J["ROOT"] / "handoffs"
+PIN = J["manifest"]("workload")
+PROVIDERS = ("codex", "claude")
+TASKS = {
+    "review": "Review workload recommendations",
+    "tests": "Review test coverage",
+    "plan": "Plan the next change",
+}
+OTHER = {"air": "mini", "mini": "air"}
+require = J["require"]
+transaction = J["transaction"]
+
+
+def valid(rid):
+    require(
+        isinstance(rid, str) and re.fullmatch("[a-f0-9]{32}", rid), "Invalid handoff ID"
+    )
+
+
+def evidence(host, now):
+    try:
+        rows = H["decode"]((H["ROOT"] / "latest.json").read_text())["hosts"]
+        spec = dict(H["profiles"]()["little-herd"], id="little-herd")
+        reasons = H["plan"](rows, "focused", now, {}, spec)["reasons"][host]
+        row = rows[host]
+        return dict(
+            reason=", ".join(reasons),
+            age=now - row["at"],
+            agents=row["agents"],
+            builds=row["busy"] or 0,
+            runners=row["runners"],
+            guests=row["guests"],
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return dict(reason="Waiting for a fresh machine report")
+
+
+def transition(rows, data, role, now, check=evidence):
+    op, rid = data["action"], data["id"]
+    valid(rid)
+    if op in ("start", "accept"):
+        require(
+            re.fullmatch("[0-9a-f]{64}", data.get("seal", "")),
+            "Missing session identity",
+        )
+    if op == "start":
+        require(
+            rid not in rows and data["provider"] in PROVIDERS and data["task"] in TASKS,
+            "Invalid session",
+        )
+        row = dict(
+            id=rid,
+            source=role,
+            target=OTHER[role],
+            provider=data["provider"],
+            task=data["task"],
+            sha=PIN["sha"],
+            state="starting",
+            at=now,
+            seal=data["seal"],
+            history=[],
+        )
+        rows[rid] = row
+    else:
+        require(rid in rows, "Unknown handoff")
+        row = rows[rid]
+        state = row["state"]
+        source = role == row["source"]
+        if op in ("opened", "launched", "close", "failed", "finish", "ack"):
+            require(
+                J["digest"](data.get("proof", "").encode()) == row["seal"],
+                "Missing session receipt",
+            )
+        rules = {
+            "opened": (True, ["starting"], "working"),
+            "close": (True, ["working"], "review"),
+            "confirm": (True, ["review"], "offered"),
+            "cancel": (True, ["review", "offered"], "cancelled"),
+            "accept": (False, ["offered"], "preparing"),
+            "launched": (False, ["preparing"], "waiting"),
+            "ack": (False, ["waiting"], "accepted"),
+            "finish": (False, ["accepted"], "finished"),
+            "failed": (
+                source,
+                (
+                    ["starting", "working"]
+                    if source
+                    else ["preparing", "waiting", "accepted"]
+                ),
+                "stopped",
+            ),
+        }
+        require(op in rules, "Unknown action")
+        owner, allowed, new = rules[op]
+        if (
+            state == new
+            and source == owner
+            and op in ("close", "finish", "failed", "ack")
+        ):
+            return row
+        require(
+            source == owner and state in allowed,
+            "This session changed. Refresh before continuing.",
+        )
+        if op in ("accept", "confirm"):
+            require(
+                row["sha"] == PIN["sha"] and now - row["at"] in range(0, 86401),
+                "Review expired. Start a new session.",
+            )
+            reason = check(row["target"], now)["reason"]
+            require(not reason, reason)
+        if op == "accept":
+            row["seal"] = data["seal"]
+        row.update(state=new, at=now)
+    row["history"].append(dict(state=row["state"], at=now))
+    return row
+
+
+def public(row):
+    return {k: v for k, v in row.items() if k not in ("seal", "note")}
+
+
+def serve(root, role, data, now, check=evidence):
+    with transaction(root, "sessions") as rows:
+        if data["action"] == "list":
+            return dict(
+                rows=sorted(
+                    (public(r) for r in rows.values()),
+                    key=lambda r: r["at"],
+                    reverse=True,
+                ),
+                hosts={k: check(k, now) for k in OTHER},
+            )
+        row = transition(rows, data, role, now, check)
+        if data["action"] == "confirm":
+            note = data.get("note", "")
+            require(
+                isinstance(note, str)
+                and len(note) <= 500
+                and all(c.isprintable() for c in note),
+                "Use one line of at most 500 characters.",
+            )
+            if note:
+                row["note"] = note
+        if data["action"] == "cancel":
+            row.pop("note", None)
+        if data["action"] == "accept":
+            return dict(public(row), note=row.pop("note", ""))
+        return public(row)
+
+
+def request(role, action, rid="", **args):
+    data = dict(action=action, id=rid, **args)
+    if role == "mini":
+        return serve(ROOT, role, data, int(time.time()))
+    result = sp.run(
+        [
+            "/usr/bin/ssh",
+            "-T",
+            "-oBatchMode=yes",
+            "-oConnectTimeout=4",
+            "-oControlPath=none",
+            "-oForwardAgent=no",
+            "-oClearAllForwardings=yes",
+            "-oStrictHostKeyChecking=yes",
+            "malpern@mini",
+            "~/.local/bin/herd-handoff inbox",
+        ],
+        input=json.dumps(data),
+        text=True,
+        capture_output=True,
+        timeout=10,
+        check=True,
+    )
+    response = json.loads(result.stdout)
+    if "error" in response:
+        raise ValueError(response["error"])
+    return response
+
+
+def entry(provider):
+    return dict(
+        hooks=[
+            dict(
+                type="command",
+                command=f'"$HOME/.local/bin/herd" hook {provider} hint',
+                timeout=2,
+            )
+        ]
+    )
+
+
+def configure(path, root, provider, action, completion=False):
+    # Keep unrelated hooks, including other commands for the same event.
+    with transaction(root, "settings"):
+        require(not path.is_symlink(), "Edit linked settings manually")
+        prior = path.read_bytes() if path.exists() else None
+        config = json.loads(prior) if prior is not None else {}
+        hooks = config.setdefault("hooks", {})
+        items = {
+            "UserPromptSubmit": entry(provider),
+            "PreToolUse": dict(
+                matcher="Bash",
+                hooks=[
+                    dict(
+                        type="command",
+                        command=f'"$HOME/.local/bin/herd-handoff" hook {provider} hint',
+                        timeout=2,
+                    )
+                ],
+            ),
+        }
+        if completion:
+            post = dict(
+                matcher="Bash",
+                hooks=[
+                    dict(
+                        type="command",
+                        command=f'"$HOME/.local/bin/herd-handoff" hook {provider} hint',
+                        timeout=2,
+                    )
+                ],
+            )
+            items = {"PostToolUse": post}
+            if provider == "claude":
+                items["PostToolUseFailure"] = post
+        for name in items:
+            require(isinstance(hooks.get(name, []), list), "Unexpected hook settings")
+        present = [item in hooks.get(name, []) for name, item in items.items()]
+        if action == "status":
+            return all(present)
+        enable = action == "enable"
+        if all(v == enable for v in present):
+            return enable
+        for name, item in items.items():
+            events = hooks.setdefault(name, [])
+            if enable:
+                if item not in events:
+                    events.append(item)
+            else:
+                while item in events:
+                    events.remove(item)
+                if not events:
+                    del hooks[name]
+        if not hooks:
+            del config["hooks"]
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        require(
+            not path.is_symlink()
+            and (path.read_bytes() if path.exists() else None) == prior,
+            "Settings changed. Try again.",
+        )
+        J["atomic"](path, config)
+        return enable
+
+
+def hook_path(provider):
+    return Path.home() / (
+        ".codex/hooks.json" if provider == "codex" else ".claude/settings.json"
+    )
+
+
+WEEK = 7 * 86400
+CHOICES = ("followed", "declined", "bypassed")
+
+
+def suggestions(payload, profiles, rows, now, plan):
+    # Only use the event and directory. Never save the input or inspect prompt text.
+    if payload.get("hook_event_name") != "UserPromptSubmit":
+        return []
+    cwd = Path(payload.get("cwd", ""))
+    if not cwd.is_absolute():
+        return []
+    # Mac worktree aliases often differ only in capitalization. Advisory only.
+    cwd = Path(str(cwd).casefold())
+    picks = []
+    for key, spec in profiles.items():
+        root = Path(str(Path(spec["root"]).expanduser()).casefold())
+        if not (
+            cwd == root
+            or root in cwd.parents
+            or root.with_name(root.name + "-worktrees") in cwd.parents
+        ):
+            continue
+        lane = next(
+            k
+            for k in ("full", "focused", "simulator", "portable")
+            if k in spec["lanes"]
+        )
+        needs = (
+            {"runtime": spec["runtime"]}
+            if lane == "simulator" and spec.get("runtime")
+            else {}
+        )
+        pick = plan(rows, lane, now, needs, dict(spec, id=key))["inspectNext"]
+        picks.append((key, lane, pick))
+    return picks
+
+
+@contextlib.contextmanager
+def ledger(root, now):
+    root.mkdir(mode=0o700, exist_ok=True, parents=True)
+    with contextlib.closing(
+        sqlite3.connect(root / "suggestions.sqlite", timeout=0.15)
+    ) as db, db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS hints(id TEXT PRIMARY KEY, at INTEGER, provider TEXT, project TEXT, lane TEXT, target TEXT, choice TEXT)"
+        )
+        db.execute("DELETE FROM hints WHERE at < ?", (now - 2 * WEEK,))
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS coverage(at INTEGER,provider TEXT,kind TEXT,n INTEGER,PRIMARY KEY(at,provider,kind))"
+        )
+        db.execute("DELETE FROM coverage WHERE at < ?", (now - 2 * WEEK,))
+        links(db)
+        observation_schema(db, now)
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS advice(at INTEGER, provider TEXT, kind TEXT, project TEXT, target TEXT, n INTEGER, PRIMARY KEY(at,provider,kind,project,target))"
+        )
+        db.execute("DELETE FROM advice WHERE at < ?", (now - 2 * WEEK,))
+        yield db
+
+
+def record_hint(root, provider, project, lane, target, now):
+    token = uuid.uuid4().hex[:16]
+    with ledger(root, now) as db:
+        db.execute(
+            "INSERT INTO hints VALUES(?,?,?,?,?,?,'unknown')",
+            (token, now, provider, project, lane, target),
+        )
+    return token
+
+
+def links(db):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS links(hint TEXT PRIMARY KEY, job TEXT UNIQUE)"
+    )
+    db.execute("DELETE FROM links WHERE hint NOT IN (SELECT id FROM hints)")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS responses(hint TEXT PRIMARY KEY, answered INTEGER)"
+    )
+    db.execute("DELETE FROM responses WHERE hint NOT IN (SELECT id FROM hints)")
+
+
+def decide(root, token, choice, now, job=None, role=None):
+    require(choice in CHOICES, "Invalid response")
+    with ledger(root, now) as db:
+        if job is not None:
+            hint = db.execute(
+                "SELECT provider,project,at FROM hints WHERE id=?", (token,)
+            ).fetchone()
+            require(
+                hint
+                and job.get("owner") == role
+                and job.get("agent") == hint[0]
+                and hint[1] in ("capacity", job.get("project", "keypath"))
+                and hint[2] <= job["requested"] <= now + 5
+                and re.fullmatch("[a-f0-9]{32}", job["id"]),
+                "Job must follow this suggestion on the same Mac, provider and project.",
+            )
+            require(
+                db.execute(
+                    "INSERT OR IGNORE INTO links VALUES(?,?)", (token, job["id"])
+                ).rowcount
+                == 1,
+                "Job already linked.",
+            )
+        count = db.execute(
+            "UPDATE hints SET choice=? WHERE id=? AND choice='unknown' AND at >= ? AND at <= ?",
+            (choice, token, now - WEEK, now),
+        ).rowcount
+        require(
+            count == 1, "Suggestion expired, missing or already answered on this Mac."
+        )
+        db.execute("INSERT INTO responses VALUES(?,?)", (token, now))
+    return dict(recorded=choice)
+
+
+def summary(root, now, jobs, start=None, stop=None):
+    first = now - WEEK if start is None else start
+    last = now + 1 if stop is None else min(now + 1, stop)
+    with ledger(root, now) as db:
+        db.row_factory = sqlite3.Row
+        coverage = {}
+        for provider in PROVIDERS:
+            c = dict(
+                db.execute(
+                    "SELECT kind,SUM(n) FROM coverage WHERE provider=? AND at>=? AND at<? GROUP BY kind",
+                    (provider, first, last),
+                )
+            )
+            coverage[provider] = dict(
+                prompts=sum(c.get(k, 0) for k in ("quiet", "capacity", "matched")),
+                matched=c.get("matched", 0),
+                capacity=c.get("capacity", 0),
+                builds=c.get("projectBuilds", 0) + c.get("otherBuilds", 0),
+                projectBuilds=c.get("projectBuilds", 0),
+            )
+        hints = [
+            dict(row)
+            for row in db.execute(
+                "SELECT * FROM hints WHERE at >= ? AND at < ? ORDER BY at DESC, rowid DESC",
+                (first, last),
+            )
+        ]
+    actual = (
+        [
+            r
+            for r in jobs or []
+            if first <= r.get("finished", 0) < last
+            and not r.get("sharedWith")
+            and r["lane"] != "warm"
+        ]
+        if jobs
+        else []
+    )
+    passed = [r for r in actual if r["state"] == "passed"]
+    return dict(
+        decisions={
+            k: sum(r["choice"] == k for r in hints) for k in (*CHOICES, "unknown")
+        },
+        providers={k: sum(r["provider"] == k for r in hints) for k in PROVIDERS},
+        projects={
+            k: sum(r["project"] == k for r in hints)
+            for k in sorted({r["project"] for r in hints})
+        },
+        recent=hints[:10],
+        coverage=coverage,
+        passed=len(passed) if jobs is not None else None,
+        failed=(
+            sum(r["state"] == "failed" for r in actual) if jobs is not None else None
+        ),
+        offloaded=(
+            sum(r["owner"] == "air" and r["host"] in ("mini", "linux") for r in passed)
+            if jobs is not None
+            else None
+        ),
+        reused=(
+            sum(
+                bool(r.get("sharedWith"))
+                and r.get("sharedState") == "passed"
+                and first <= r.get("sharedResult", {}).get("finished", 0) < last
+                for r in jobs
+            )
+            if jobs is not None
+            else None
+        ),
+        savedSeconds=None,
+    )
+
+
+def timing(rows):
+    elapsed = sorted(x[0] for x in rows)
+    waits = [x[1] for x in rows if x[1] is not None]
+    return dict(
+        n=len(rows),
+        failed=sum(bool(x[2]) for x in rows),
+        median=statistics.median(elapsed) if elapsed else None,
+        p95=elapsed[math.ceil(len(rows) * 0.95) - 1] if elapsed else None,
+        waitMedian=statistics.median(waits) if waits else None,
+    )
+
+
+def slots(path, start, end):
+    rows = []
+    try:
+        with path.open("rb") as f:
+            for line in f:
+                try:
+                    fields = line.split(b"\t", 7)[:7]
+                    at, wait, run = map(int, fields[:3])
+                    if start <= at < end and min(wait, run) >= 0:
+                        rows.append((wait + run, wait, int(fields[6])))
+                except (IndexError, ValueError):
+                    continue
+    except OSError:
+        return None
+    return timing(rows)
+
+
+def fleet(path, start, end):
+    groups = {}
+    try:
+        with path.open("rb") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                    if (
+                        r["stage"] != "finished"
+                        or not start <= r["at"] < end
+                        or r["job"] not in ("full", "portable")
+                    ):
+                        continue
+                    host = (
+                        r["host"]
+                        if r["host"] in ("mini", "air", "linux")
+                        else "unplaced"
+                    )
+                    key = r["job"] + " / " + host
+                    duration = float(r["elapsed"])
+                    if math.isfinite(duration):
+                        groups.setdefault(key, []).append(
+                            (duration, None, int(r["exit"]))
+                        )
+                except (ValueError, TypeError, KeyError):
+                    continue
+    except OSError:
+        return None
+    return {k: timing(v) for k, v in groups.items()}
+
+
+def bounds(day):
+    zone = ZoneInfo("America/Los_Angeles")
+    return [
+        int(
+            datetime.combine(
+                day + timedelta(days=i), datetime.min.time(), zone
+            ).timestamp()
+        )
+        for i in (-7, -2, 0, 5)
+    ]
+
+
+def effectiveness(role, now, week=None):
+
+    try:
+        jobs = json.loads(
+            sp.check_output(
+                [str(HERE.with_name("herd-job")), "list"], timeout=12, stderr=sp.DEVNULL
+            )
+        )
+    except (OSError, ValueError, sp.SubprocessError):
+        jobs = None
+    state = Path.home() / ".local/state"
+    if week:
+        day = date.fromisoformat(week)
+        require(day.weekday() == 0, "Choose a Monday")
+        before, prior, start, end = bounds(day)
+    else:
+        start, end = now - WEEK, now + 1
+        before, prior = start - WEEK, start
+    data = summary(ROOT, now, jobs, start, end)
+    with ledger(ROOT, now) as db:
+        db.row_factory = sqlite3.Row
+        hints = [
+            dict(row, source=role)
+            for row in db.execute(
+                "SELECT hints.*,links.job FROM hints LEFT JOIN links ON links.hint=hints.id WHERE at>=? AND at<?",
+                (start, end),
+            )
+        ]
+        observed = observed_events(db, role, start, end)
+    try:
+        observed += [
+            r
+            for r in peer_events(OTHER[role])
+            if r["choice"] == "receipt" and start <= r["at"] < end
+        ]
+        data["peerAvailable"] = True
+    except (OSError, ValueError, sp.SubprocessError):
+        data["peerAvailable"] = False
+    attribute(hints + observed)
+    data["buildOutcomes"] = outcomes(hints)
+    data["localReceipts"] = receipt_counts(
+        r for r in observed if r["choice"] == "receipt" and r["source"] == role
+    )
+    data["observations"] = {
+        provider: {
+            kind: sum(
+                r["provider"] == provider and r.get("observation") == kind
+                for r in hints
+            )
+            for kind in ("attempt", "local", "corroborated", "mixed")
+        }
+        for provider in PROVIDERS
+    }
+    data["placement"] = {
+        provider: {
+            kind: sum(
+                r["provider"] == provider and r.get("consistent") is expected
+                for r in hints
+            )
+            for kind, expected in (("consistent", True), ("elsewhere", False))
+        }
+        for provider in PROVIDERS
+    }
+    data["completionHooks"] = {
+        p: configure(hook_path(p), ROOT, p, "status", True) for p in PROVIDERS
+    }
+    data.update(
+        start=start,
+        end=end,
+        complete=now >= end,
+        baseline=slots(state / "build-slot/usage.log", before, min(prior, now + 1)),
+        current=slots(state / "build-slot/usage.log", start, min(end, now + 1)),
+    )
+    if jobs is not None:
+        data["lanes"] = J["report"](
+            [r for r in jobs if start <= r.get("finished", 0) < min(end, now + 1)]
+        )
+    if role == "air":
+        for key, a, b in (("keypath", start, end), ("priorKeypath", before, prior)):
+            data[key] = fleet(state / "keypath-fleet/runs.jsonl", a, min(b, now + 1))
+    data.update(
+        role=role,
+        hooks={p: configure(hook_path(p), ROOT, p, "status") for p in PROVIDERS},
+    )
+    try:
+        report = H["report"](H["ROOT"], now, start, end)
+        air = report["hosts"]["air"]
+        data.update(
+            pressure=air["pressure"], samples=report["samples"] - air["missing"]
+        )
+    except (OSError, sqlite3.Error, ValueError, KeyError):
+        pass
+    return data
+
+
+def build_directory(payload):
+    # Recognize common direct invocations. No evaluation, filesystem probes,
+    # command logging, or inference about the contents of scripts.
+    if (
+        payload.get("hook_event_name") != "PreToolUse"
+        or payload.get("tool_name") != "Bash"
+    ):
+        return None
+    raw = payload.get("tool_input", {})
+    cmd = raw.get("command", "")
+    if not isinstance(cmd, str) or len(cmd) > 16384 or "<<" in cmd:
+        return None
+    cwd = Path(raw.get("workdir") or payload.get("cwd", ""))
+    if not cwd.is_absolute():
+        return None
+
+    def resolve(path):
+        if path.startswith("~/"):
+            path = str(Path.home() / path[2:])
+        elif path.startswith("$HOME/"):
+            path = str(Path.home() / path[6:])
+        return Path(os.path.normpath(cwd / path))
+
+    # Join shell continuations before splitting. An even number of backslashes
+    # ends in a literal backslash. Keep continued flags such as --help together.
+    cmd = re.sub(r"(?<!\\)((?:\\\\)*)\\\r?\n", r"\1", cmd)
+    for line in cmd.splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+        while tokens:
+            end = next(
+                (i for i, x in enumerate(tokens) if x in (";", "&&", "||", "|", "&")),
+                len(tokens),
+            )
+            args, tokens = tokens[:end], tokens[end + 1 :]
+            while args and (
+                Path(args[0]).name in ("env", "build-slot", "xcrun", "--")
+                or re.match(r"^[A-Za-z_]\w*=", args[0])
+            ):
+                args.pop(0)
+            if not args:
+                continue
+            name = Path(args[0]).name
+            if name == "cd" and len(args) == 2:
+                cwd = resolve(args[1])
+                continue
+            if set(args) & {
+                "--help",
+                "-help",
+                "--version",
+                "-version",
+                "-list",
+                "-showBuildSettings",
+                "-showdestinations",
+                "-showsdks",
+                "--list-tests",
+            }:
+                continue
+            if name == "xcodebuild" or (
+                name in ("swift", "cargo")
+                and args[1:2] in (["test"], ["build"], ["check"], ["clippy"], ["run"])
+            ):
+                if "--package-path" in args:
+                    i = args.index("--package-path")
+                    if i + 1 < len(args):
+                        return resolve(args[i + 1])
+                return cwd
+    return None
+
+
+def guidance(payload, now, provider, root, profiles, rows, plan):
+    event = payload.get("hook_event_name")
+    build = event == "PreToolUse"
+    if build:
+        cwd = build_directory(payload)
+        if cwd is None:
+            return {}
+    elif event == "UserPromptSubmit":
+        cwd = Path(payload.get("cwd", ""))
+        if not cwd.is_absolute():
+            return {}
+    else:
+        return {}
+
+    picks = suggestions(
+        dict(hook_event_name="UserPromptSubmit", cwd=str(cwd)),
+        profiles,
+        rows,
+        now,
+        plan,
+    )
+    matched = bool(picks)
+    air = rows.get("air", {})
+    busy = (
+        "error" not in air
+        and "at" in air
+        and 0 <= now - air["at"] <= H["TTL"]
+        and (
+            air.get("pressure", 1) != 1
+            or air.get("load", 0) >= 1.5
+            or (air.get("idlePct") is not None and air["idlePct"] < 15)
+            or (air.get("swapMiB") or 0) >= 128
+            or (air.get("slots") and (air.get("busy") or 0) >= air["slots"])
+        )
+    )
+    if not matched and (busy or build):
+        target = plan(rows, "full", now)["inspectNext"]
+        picks = [("capacity", "full", target)]
+    kind = (
+        ("projectBuilds" if matched else "otherBuilds")
+        if build
+        else ("matched" if matched else "capacity" if picks else "quiet")
+    )
+    try:
+        with ledger(root, now) as db:
+            db.execute(
+                "INSERT INTO coverage VALUES(?,?,?,1) ON CONFLICT(at,provider,kind) DO UPDATE SET n=n+1",
+                (now, provider, kind),
+            )
+            if build:
+                for project, _, target in picks:
+                    db.execute(
+                        "INSERT INTO advice VALUES(?,?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1",
+                        (now, provider, kind, project, target),
+                    )
+    except (OSError, sqlite3.Error):
+        pass
+
+    session, _ = call_keys(payload, provider)
+    if session and not build:
+        with ledger(root, now) as db:
+            db.execute("DELETE FROM contexts WHERE session=?", (session,))
+    messages = []
+    for project, lane, target in picks:
+        if matched:
+            msg = f"Little Herd suggests {target} for {project} {lane} checks. Recheck with herd plan {lane} --project {project}."
+        else:
+            why = "The Air is busy. " if busy else ""
+            advice = (
+                "Wait for capacity." if target == "wait" else f"Check {target} first."
+            )
+            msg = (
+                why
+                + f"Little Herd capacity only for heavy Mac work. {advice} Check herd status and project eligibility before placement."
+            )
+        if not build and J["catalog"](project):
+            msg += (
+                f" For independent Linux and Mac checks, use herd job plan-set portable,mac-test "
+                f"--project {project} --agent {provider}. Review each plan before approval."
+            )
+        if build:
+            msg = (
+                "Build command detected. For subsequent work only, do not repeat or move this invocation. "
+                + msg
+            )
+        else:
+            try:
+                key = record_hint(root, provider, project, lane, target, now)
+                if session and len(picks) == 1:
+                    with ledger(root, now) as db:
+                        db.execute(
+                            "INSERT OR REPLACE INTO contexts VALUES(?,?,?)",
+                            (session, key, now),
+                        )
+                msg += f" Only if making this placement decision, record once with herd decision {key} followed|declined|bypassed (choose one). If using a Herd check, append --job and its exact job ID to link execution."
+            except (OSError, sqlite3.Error):
+                pass
+        messages.append(
+            msg + " Advisory only. Keep build-slot, project rules and approval gates."
+        )
+    if not messages:
+        return {}
+    return dict(
+        hookSpecificOutput=dict(
+            hookEventName=event, additionalContext=" ".join(messages)
+        )
+    )
+
+
+def hint(payload, now, provider):
+    event = payload.get("hook_event_name")
+    if event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+        try:
+            observe(
+                ROOT,
+                provider,
+                payload,
+                json.loads(H["CONFIG"].read_text())["role"],
+                H["profiles"](),
+                now,
+            )
+        except Exception:
+            pass
+        if event != "PreToolUse":
+            return {}
+    if (
+        payload.get("hook_event_name") == "PreToolUse"
+        and build_directory(payload) is None
+    ):
+        return {}
+    rows = H["decode"]((H["ROOT"] / "latest.json").read_text())["hosts"]
+    return guidance(payload, now, provider, ROOT, H["profiles"](), rows, H["plan"])
+
+
+def status(role):
+    data = request(role, "list")
+    data.update(
+        role=role,
+        sha=PIN["sha"],
+        completion={
+            p: configure(hook_path(p), ROOT, p, "status", True) for p in PROVIDERS
+        },
+        hooks={p: configure(hook_path(p), ROOT, p, "status") for p in PROVIDERS},
+    )
+    return data
+
+
+def receipt(root, rid, action, send, proof=None):
+    # Write exit evidence before contacting the coordinator. Reconciliation never launches a process.
+    if action:
+        with transaction(root, rid) as local:
+            local.clear()
+            local.update(pending=action, proof=proof)
+    with transaction(root, rid) as local:
+        if not action:
+            require(
+                local.get("pending") in ("failed", "close", "finish"),
+                "No exit receipt. Check the original Terminal. Never restart an uncertain launch.",
+            )
+        try:
+            result = send(local["pending"], local["proof"])
+        except (OSError, sp.SubprocessError, ValueError):
+            return None
+        local.clear()
+        return result
+
+
+def acknowledge(root, rid, send, alive=os.kill):
+    with transaction(root, rid) as local:
+        require("pid" in local, "The successor is no longer open on this Mac.")
+        alive(local["pid"], 0)
+        result = send("ack", local["proof"])
+        local["acknowledged"] = True
+        return result
+
+
+def provider_environment(env, home):
+    # Preserve the developer's tool order, including per-project overrides.
+    paths = env.get("PATH", os.defpath).split(os.pathsep)
+    for path in (str(home / ".local/bin"), "/opt/homebrew/bin"):
+        if path not in paths:
+            paths.append(path)
+    return dict(env, PATH=os.pathsep.join(paths))
+
+
+def name_new_thread(rpc, work, title):
+    # No turn/start. Only the ID returned by this creation can be renamed.
+    result = rpc("thread/start", {"cwd": str(work)})
+    tid = result["thread"]["id"]
+    require(str(uuid.UUID(tid)) == tid, "Unexpected Codex thread ID.")
+    rpc("thread/name/set", {"threadId": tid, "name": title})
+    return tid
+
+
+def prepare_codex(tool, work, env, title):
+    # Private stdio connection. Never touch a running desktop server or its files.
+    with sp.Popen(
+        [str(tool), "app-server"],
+        cwd=work,
+        env=env,
+        stdin=sp.PIPE,
+        stdout=sp.PIPE,
+        stderr=sp.DEVNULL,
+        text=True,
+        encoding="utf-8",
+    ) as server:
+
+        def rpc(method, params):
+            key = uuid.uuid4().hex
+            message = dict(method=method, params=params, id=key)
+            server.stdin.write(json.dumps(message) + "\n")
+            server.stdin.flush()
+            for line in server.stdout:
+                reply = json.loads(line)
+                if reply.get("id") == key:
+                    require(
+                        "result" in reply, "Codex could not prepare a named session."
+                    )
+                    return reply["result"]
+            raise ValueError("Codex closed before the session was named.")
+
+        timer = threading.Timer(20, server.kill)
+        timer.start()
+        try:
+            rpc("initialize", {"clientInfo": {"name": "little_herd", "version": "1"}})
+            server.stdin.write('{"method":"initialized"}\n')
+            return name_new_thread(rpc, work, title)
+        finally:
+            try:
+                server.stdin.close()
+                server.wait(timeout=3)
+            except (OSError, sp.TimeoutExpired):
+                server.kill()
+            finally:
+                timer.cancel()
+
+
+def launch_args(tool, provider, task, rid, prompt, work, env, prepare=prepare_codex):
+    title = f"🐑 {TASKS[task]} · {rid[:6]}"
+    if provider == "claude":
+        return [str(tool), "--name", title, "--append-system-prompt", prompt]
+    tid = prepare(tool, work, env, title)
+    return [str(tool), "resume", "--no-alt-screen", tid]
+
+
+def session(role, rid, provider=None, task=None):
+    require(
+        sys.stdin.isatty() and sys.stdout.isatty(),
+        "Open a foreground Terminal for this action.",
+    )
+    valid(rid)
+
+    proof = uuid.uuid4().hex
+    seal = J["digest"](proof.encode())
+
+    def send(op, key=proof):
+        return request(role, op, rid, proof=key)
+
+    original = provider is not None
+    row = (
+        request(role, "start", rid, provider=provider, task=task, seal=seal)
+        if original
+        else request(role, "accept", rid, seal=seal)
+    )
+    print("Little Herd ·", rid, flush=True)
+    exit_action = "failed"
+    try:
+        require(
+            row["sha"] == PIN["sha"] and row["provider"] in PROVIDERS,
+            "Revision or provider changed",
+        )
+        tool = Path.home() / ".local/bin" / row["provider"]
+        require(os.access(tool, os.X_OK), "Install the provider on this Mac.")
+        work = J["workdir"]("session-" + rid, "workload")
+        J["herd_stage"](work, PIN)
+        J["herd_tools"]("workload", work)
+        if not original:
+            reason = evidence(role, int(time.time()))["reason"]
+            require(not reason, reason)
+        print(TASKS[row["task"]], "·", row["sha"][:8], "\n", work, flush=True)
+        if not original:
+            print(
+                "After the session opens, confirm receipt in Little Herd or another Terminal with\nherd handoff ack",
+                rid,
+                flush=True,
+            )
+        prompt = f'Little Herd · {TASKS[row["task"]]} at {row["sha"][:8]}. Wait for my instructions before taking action.'
+        if not original:
+            # Local data only. Never place a user's note in argv or send it as an instruction.
+            brief = work / ".git" / "little-herd-handoff.txt"
+            with brief.open("x") as f:
+                print(
+                    TASKS[row["task"]],
+                    row["sha"],
+                    row.get("note", ""),
+                    sep="\n",
+                    file=f,
+                )
+            print(
+                "Task details saved in .git/little-herd-handoff.txt. Ask your agent to read it.",
+                flush=True,
+            )
+            if row.get("note"):
+                print("Your note ·", row["note"], flush=True)
+        env = provider_environment(os.environ, Path.home())
+        args = launch_args(tool, row["provider"], row["task"], rid, prompt, work, env)
+        with sp.Popen(args, cwd=work, env=env) as proc:
+            with transaction(ROOT, rid) as local:
+                local["pid"] = proc.pid
+                if not original:
+                    local["proof"] = proof
+            try:
+                send("opened" if original else "launched")
+            except (OSError, sp.SubprocessError, ValueError):
+                print(
+                    "Connection lost. Exit this session before attempting recovery.",
+                    file=sys.stderr,
+                )
+            code = proc.wait()
+        if code == 0:
+            J["herd_inputs"](work, PIN)
+            require(
+                not J["git"](work, "status", "--porcelain", "--untracked-files=all"),
+                "Changes stay here. Handoff stopped.",
+            )
+            if original:
+                exit_action = "close"
+            else:
+                with transaction(ROOT, rid) as local:
+                    if local.get("acknowledged"):
+                        exit_action = "finish"
+    finally:
+        result = receipt(ROOT, rid, exit_action, send, proof)
+        if not result:
+            print("Reconnect and run herd handoff recover", rid, file=sys.stderr)
+        else:
+            print("Little Herd ·", result["state"])
+    require(
+        result is not None and result["state"] != "stopped",
+        "Session did not complete. Check Terminal and keep the local checkout.",
+    )
+    return result
+
+
+def observation_schema(db, now):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS contexts(session TEXT PRIMARY KEY,hint TEXT,at INTEGER)"
+    )
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS calls(call TEXT PRIMARY KEY,hint TEXT,provider TEXT,project TEXT,host TEXT,operation TEXT,slot INTEGER,at INTEGER,done INTEGER,result TEXT)"
+    )
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,project TEXT,operation TEXT,remote INTEGER,at INTEGER,done INTEGER,result TEXT)"
+    )
+    for table, age in (("contexts", 3600), ("calls", 2 * WEEK), ("receipts", 2 * WEEK)):
+        db.execute(f"DELETE FROM {table} WHERE at<?", (now - age,))
+
+
+def call_keys(payload, provider):
+    session = payload.get("session_id")
+    if not isinstance(session, str) or not session:
+        return None, None
+    key = J["digest"](
+        json.dumps(
+            [provider, session, payload.get("turn_id"), payload.get("agent_id")]
+        ).encode()
+    )
+    tool = payload.get("tool_use_id")
+    return key, J["digest"](json.dumps([key, tool]).encode()) if tool else None
+
+
+def project_for(path, profiles):
+    folder = Path(str(path).casefold())
+    for key, spec in profiles.items():
+        root = Path(str(Path(spec["root"]).expanduser()).casefold())
+        if (
+            folder == root
+            or root in folder.parents
+            or root.with_name(root.name + "-worktrees") in folder.parents
+        ):
+            return key
+    return None
+
+
+def invocation(payload, profiles, role):
+    # Deliberately reject pipelines, nested shells, arbitrary executables and scripts.
+    raw = payload.get("tool_input", {})
+    command = raw.get("command", "").strip().replace("\\\n", " ")
+    if not command or len(command) > 16384 or payload.get("tool_name") != "Bash":
+        return
+    cwd = Path(raw.get("workdir") or payload.get("cwd", ""))
+    try:
+        outer = shlex.split(command)
+        host = role
+        if outer and outer[0] in ("ssh", "/usr/bin/ssh"):
+            if len(outer) < 3 or outer[1] not in ("air", "malpern@mini"):
+                return
+            host = "air" if outer[1] == "air" else "mini"
+            if host == role:
+                return
+            command = " ".join(outer[2:])
+            cwd = Path("/")
+        command = command.strip()
+        if re.search(r"[;|<>\n`]|\$\(", command):
+            return
+        if command.startswith("cd ") and command.count("&&") == 1:
+            left, command = command.split("&&")
+            cd = shlex.split(left)
+            if len(cd) != 2:
+                return
+            cwd = cwd / Path(cd[1]).expanduser()
+        if "&" in command:
+            return
+        args = shlex.split(command)
+        if not args:
+            return
+        slot = args[0] in (
+            "build-slot",
+            "~/.local/bin/build-slot",
+            str(Path.home() / ".local/bin/build-slot"),
+        )
+        if slot:
+            args = args[1:]
+        if args[:1] == ["--"]:
+            args = args[1:]
+        if args[:1] in (["xcrun"], ["/usr/bin/xcrun"]):
+            args = args[1:]
+        if not args or set(args) & {
+            "--help",
+            "-help",
+            "--version",
+            "-version",
+            "-list",
+            "-showBuildSettings",
+            "-showdestinations",
+            "--list-tests",
+            "-showTestPlans",
+            "-dry-run",
+            "--dry-run",
+        }:
+            return
+        name = args[0].removeprefix("/usr/bin/")
+        if name in ("swift", "cargo") and args[1:2] in (
+            ["build"],
+            ["test"],
+            ["clippy"],
+            ["check"],
+            ["run"],
+        ):
+            op = name + "-" + args[1]
+        elif name == "xcodebuild":
+            op = "xcodebuild"
+        else:
+            return
+        if "--package-path" in args:
+            cwd = cwd / Path(args[args.index("--package-path") + 1]).expanduser()
+        if not cwd.is_absolute() or ".." in cwd.parts:
+            return
+        project = project_for(cwd, profiles)
+        if project:
+            return project, host, op, slot
+    except (ValueError, IndexError, RuntimeError):
+        return
+
+
+def observe(root, provider, payload, role, profiles, now):
+    session, call = call_keys(payload, provider)
+    if not call:
+        return
+    event = payload.get("hook_event_name")
+    if event == "PreToolUse":
+        match = invocation(payload, profiles, role)
+        if not match:
+            return
+        project, host, op, slot = match
+        with ledger(root, now) as db:
+            row = db.execute(
+                "SELECT h.id FROM contexts c JOIN hints h ON h.id=c.hint WHERE c.session=? AND h.provider=? AND h.project IN (?, 'capacity') AND h.at BETWEEN ? AND ?",
+                (session, provider, project, now - 1200, now),
+            ).fetchone()
+            if row:
+                db.execute(
+                    "INSERT OR IGNORE INTO calls VALUES(?,?,?,?,?,?,?,?,NULL,NULL)",
+                    (call, row[0], provider, project, host, op, slot, now),
+                )
+    elif event in ("PostToolUse", "PostToolUseFailure"):
+        response = payload.get("tool_response")
+        result = "failed" if event == "PostToolUseFailure" else "returned"
+        if isinstance(response, dict):
+            if (
+                response.get("backgroundTaskId")
+                or response.get("interrupted")
+                or response.get("session_id")
+            ):
+                return
+            code = response.get("exit_code", response.get("exitCode"))
+            if type(code) is int:
+                result = "finished" if code == 0 else "failed"
+        if payload.get("is_interrupt") or payload.get("tool_input", {}).get(
+            "run_in_background"
+        ):
+            return
+        with ledger(root, now) as db:
+            db.execute(
+                "UPDATE calls SET done=?,result=? WHERE call=? AND provider=? AND done IS NULL AND at BETWEEN ? AND ?",
+                (now, result, call, provider, now - 21600, now),
+            )
+
+
+def slot_receipt(root, profiles, data, now):
+    project = project_for(data["directory"], profiles)
+    if not project:
+        return {}
+    op = data["operation"]
+    require(
+        re.fullmatch(r"(swift|cargo)-(build|test|check|clippy|run)|xcodebuild", op),
+        "Unsupported operation",
+    )
+    require(re.fullmatch("[a-f0-9]{32}", data["id"]), "Invalid receipt")
+    with ledger(root, now) as db:
+        if data["phase"] == "start":
+            db.execute(
+                "INSERT OR IGNORE INTO receipts VALUES(?,?,?,?,?,NULL,NULL)",
+                (data["id"], project, op, bool(data["remote"]), now),
+            )
+        elif data["phase"] == "end":
+            require(type(data.get("ok")) is bool, "Missing build result")
+            db.execute(
+                "UPDATE receipts SET done=?,result=? WHERE id=? AND done IS NULL "
+                "AND project=? AND operation=? AND remote=? AND at<=?",
+                (now, "finished" if data["ok"] else "failed", data["id"],
+                 project, op, bool(data["remote"]), now),
+            )
+    return {}
+
+
+def observed_events(db, role, start, end):
+    events = []
+    for row in db.execute(
+        "SELECT rowid,hint,provider,project,host,operation,slot,at,done,result FROM calls WHERE at>=? AND at<?",
+        (start, end),
+    ):
+        rid, hint, provider, project, host, op, slot, at, done, result = row
+        events.append(
+            dict(
+                id=f"call-{role}-{rid}-{at}",
+                source=role,
+                choice="attempt",
+                provider=provider,
+                project=project,
+                host=host,
+                operation=op,
+                slot=bool(slot),
+                at=at,
+                done=done,
+                result=result,
+                hint=hint,
+            )
+        )
+    for rid, project, op, remote, at, done, result in db.execute(
+        "SELECT id,project,operation,remote,at,done,result FROM receipts WHERE at>=? AND at<?",
+        (start, end),
+    ):
+        events.append(
+            dict(
+                id="receipt-" + rid,
+                source=role,
+                project=project,
+                operation=op,
+                remote=bool(remote),
+                at=at,
+                done=done,
+                result=result,
+                choice="receipt",
+                provider="manual",
+            )
+        )
+    return events
+
+
+def build_result(receipt):
+    if not receipt.get("done") or receipt["done"] < receipt["at"]:
+        return None
+    return {"finished": "passed", "failed": "failed"}.get(receipt.get("result"))
+
+
+def build_record(receipt):
+    return dict(id=receipt["id"], host=receipt["source"], project=receipt["project"],
+                operation=receipt["operation"], at=receipt["done"],
+                outcome=build_result(receipt), evidence="build-slot")
+
+
+def receipt_counts(receipts):
+    results = [build_result(r) for r in receipts]
+    return dict(passed=results.count("passed"), failed=results.count("failed"),
+                unknown=results.count(None))
+
+
+def outcomes(hints):
+    counts = {p: dict(passed=0, failed=0) for p in PROVIDERS}
+    for row in hints:
+        for build in row.get("builds", []):
+            counts[row["provider"]][build["outcome"]] += 1
+    return counts
+
+
+def attribute(events):
+    # Timing alone is circumstantial. Do not treat SSH success as a remote execution.
+    hints = {r["id"]: r for r in events if r.get("target")}
+    calls = [r for r in events if r["choice"] == "attempt"]
+    receipts = [r for r in events if r["choice"] == "receipt"]
+    matched = set()
+    candidates = {}
+    uses = {}
+    for c in calls:
+        if not c["slot"]:
+            continue
+        fits = [
+            r
+            for r in receipts
+            if build_result(r)
+            and r["remote"] == (c["source"] != c["host"])
+            and (r["source"], r["project"], r["operation"])
+            == (c["host"], c["project"], c["operation"])
+            and c["at"] - 2 <= r["at"] <= r["done"]
+            and (
+                (c["done"] and -2 <= c["done"] - r["done"] <= 5)
+                or (not c["done"] and abs(c["at"] - r["at"]) <= 2)
+            )
+        ]
+        candidates[c["id"]] = fits
+        for r in fits:
+            uses[r["id"]] = uses.get(r["id"], 0) + 1
+    groups = {}
+    for c in calls:
+        hint = hints.get(c["hint"])
+        if (
+            not hint
+            or hint.get("job")
+            or hint["source"] != c["source"]
+            or hint["provider"] != c["provider"]
+        ):
+            continue
+        fits = candidates.get(c["id"], [])
+        evidence = "attempt"
+        if len(fits) == 1 and uses[fits[0]["id"]] == 1:
+            receipt = fits[0]
+            matched.add(receipt["id"])
+            hint.setdefault("builds", []).append(build_record(receipt))
+            evidence = "corroborated"
+            c = dict(c, done=c["done"] or fits[0]["done"])
+        elif (
+            c["done"]
+            and not c["slot"]
+            and c["host"] == c["source"]
+            and c["result"] != "failed"
+        ):
+            evidence = "local"
+        groups.setdefault(c["hint"], []).append((c, evidence))
+    for key, group in groups.items():
+        hint = hints[key]
+        if "builds" in hint:
+            hint["builds"].sort(key=lambda b: (b["at"], b["id"]))
+            hint["at"] = max(hint["at"], hint["builds"][-1]["at"])
+        seen = [pair for pair in group if pair[1] != "attempt"]
+        c, evidence = max(
+            seen or group, key=lambda pair: pair[0]["done"] or pair[0]["at"]
+        )
+        hint["at"] = max(hint["at"], c["done"] or c["at"])
+        hint["observation"] = evidence
+        hint["observedHost"] = c["host"]
+        hint["operation"] = c["operation"]
+        if len({item["host"] for item, _ in seen}) > 1:
+            hint["observation"] = "mixed"
+        elif seen and hint["target"] in ("air", "mini", "linux"):
+            hint["consistent"] = hint["target"] == c["host"]
+    visible = [r for r in events if r["choice"] not in ("attempt", "receipt")]
+    for r in receipts:
+        if r["id"] not in matched and build_result(r):
+            visible.append(dict(id=r["id"], choice="build", provider="unknown",
+                                project=r["project"], source=r["source"], at=r["done"],
+                                builds=[build_record(r)]))
+    return visible
+
+
+def local_events(root, role, now):
+    # Only send display metadata. No prompt, paths, commands or session identifiers.
+    with ledger(root, now) as db:
+        db.row_factory = sqlite3.Row
+        rows = [
+            dict(row, source=role)
+            for row in db.execute(
+                "SELECT id,coalesce(answered,at) AS at,provider,project,target,choice,job FROM hints "
+                "LEFT JOIN responses ON responses.hint=id "
+                "LEFT JOIN links ON links.hint=id WHERE hints.at>=? ORDER BY coalesce(answered,at) DESC LIMIT 100",
+                (now - WEEK,),
+            )
+        ]
+        rows.extend(observed_events(db, role, now - WEEK, now + 1))
+        for row in db.execute(
+            "SELECT at,provider,kind,coalesce(advice.n,coverage.n) AS n,project,target FROM coverage "
+            "LEFT JOIN advice USING(at,provider,kind) WHERE kind IN ('projectBuilds','otherBuilds') "
+            "AND at>=? ORDER BY at DESC LIMIT 50",
+            (now - WEEK,),
+        ):
+            rows.append(
+                dict(
+                    id=f"build-{role}-{row['provider']}-{row['kind']}-{row['at']}-{row['project']}-{row['target']}",
+                    source=role,
+                    at=row["at"],
+                    provider=row["provider"],
+                    project=row["project"]
+                    or ("known" if row["kind"] == "projectBuilds" else "capacity"),
+                    nextTarget=row["target"],
+                    choice="detected",
+                    count=row["n"],
+                )
+            )
+    if role == "mini":
+        path = root / "sessions.json"
+        if path.exists():
+            for move in json.loads(path.read_text()).values():
+                if move["at"] >= now - WEEK:
+                    rows.append(
+                        dict(
+                            id="move-" + move["id"],
+                            source=move["source"],
+                            provider=move["provider"],
+                            project="little-herd",
+                            choice="handoff",
+                            host=move["target"],
+                            state=move["state"],
+                            at=move["at"],
+                        )
+                    )
+    return rows
+
+
+def queue_events():
+    return json.loads(
+        sp.check_output(
+            [str(HERE.with_name("herd-job")), "list"], timeout=6, stderr=sp.DEVNULL
+        )
+    )
+
+
+def peer_events(peer):
+    host = "malpern@mini" if peer == "mini" else "air"
+    return json.loads(
+        sp.check_output(
+            [
+                "/usr/bin/ssh",
+                "-T",
+                "-oBatchMode=yes",
+                "-oConnectTimeout=3",
+                "-oForwardAgent=no",
+                "-oClearAllForwardings=yes",
+                "-oStrictHostKeyChecking=yes",
+                host,
+                "~/.local/bin/herd live --local",
+            ],
+            timeout=5,
+            stderr=sp.DEVNULL,
+            stdin=sp.DEVNULL,
+        )
+    )
+
+
+def timeline(events, jobs, now):
+    events = attribute(events)
+    by_id = {j["id"]: j for j in jobs}
+    linked = set()
+    for row in events:
+        job = by_id.get(row.get("job"))
+        if (
+            job
+            and row["source"] == job["owner"]
+            and row["provider"] == job.get("agent")
+        ):
+            linked.add(job["id"])
+            row.update(check_status(job))
+            row["at"] = max(
+                row["at"], job.get("finished") or job.get("started") or job["requested"]
+            )
+            if row["executed"] and row["target"] in ("mini", "air", "linux"):
+                row["matched"] = row["host"] == row["target"]
+    for job in jobs:
+        if job["id"] not in linked and job["requested"] >= now - WEEK:
+            events.append(
+                dict(
+                    id=job["id"],
+                    job=job["id"],
+                    source=job["owner"],
+                    provider=job.get("agent", "manual"),
+                    at=job.get("finished") or job.get("started") or job["requested"],
+                    project=job.get("project", "keypath"),
+                    choice="check",
+                    **check_status(job),
+                )
+            )
+    return sorted(
+        events,
+        key=lambda r: (
+            r.get("state")
+            in ("starting", "running", "queued", "reserved", "preparing", "planned"),
+            r["at"],
+            r["id"],
+        ),
+        reverse=True,
+    )
+
+
+def check_status(job):
+    status = dict(
+        host=job.get("host"),
+        state=job["state"],
+        lane=job["lane"],
+        executed=bool(job.get("executionStart")) and not job.get("sharedWith"),
+    )
+    if job.get("checkType"):
+        status.update(
+            checkType=job["checkType"],
+            checkTitle=job["checkTitle"],
+            phase=job.get("phase"),
+            route=job.get("route"),
+            routingReason=job.get("reason") if job["state"] == "blocked" or job.get("sourceBlocker") else None,
+            sourceBlocker=job.get("sourceBlocker"),
+            remedy=job.get("remedy") if job.get("sourceBlocker") else None,
+            revision=job.get("sha") if job.get("revisionPolicy") or job.get("sourceBlocker") else None,
+            branch=job.get("branch"),
+            verifiedCount=job.get("count") if job["state"] == "passed" else None,
+        )
+    return status
+
+
+def live(role, now, local, peer=peer_events, queue=queue_events, root=ROOT):
+    if local:
+        return local_events(root, role, now)
+    missing = []
+    with ThreadPoolExecutor(3) as pool:
+        tasks = {
+            role: pool.submit(local_events, root, role, now),
+            OTHER[role]: pool.submit(peer, OTHER[role]),
+            "checks": pool.submit(queue),
+        }
+        parts = {}
+        for key, task in tasks.items():
+            try:
+                parts[key] = task.result()
+            except (OSError, ValueError, sqlite3.Error, sp.SubprocessError):
+                missing.append(key)
+                parts[key] = []
+    return dict(
+        at=now,
+        missing=missing,
+        events=timeline(parts["air"] + parts["mini"], parts["checks"], now),
+    )
+
+
+def update_status(role, command, local=False):
+    import plistlib
+
+    app = Path("/Applications/Little Herd.app/Contents")
+    bundle = app / "Resources/Placement"
+    domain = "com.malpern.LittleHerd"
+    defaults = "/usr/bin/defaults"
+    info = plistlib.loads((app / "Info.plist").read_bytes())
+    require(info["CFBundleIdentifier"] == domain, "Unexpected app")
+    if command in ("enable", "manual"):
+        for key, value in (
+            ("SUEnableAutomaticChecks", True),
+            ("SUAutomaticallyUpdate", command == "enable"),
+        ):
+            sp.run(
+                [defaults, "write", domain, key, "-bool", str(value).lower()],
+                check=True,
+                timeout=3,
+            )
+
+    def setting(key):
+        try:
+            return (
+                sp.check_output(
+                    [defaults, "read", domain, key], timeout=2, stderr=sp.DEVNULL
+                ).strip()
+                == b"1"
+            )
+        except sp.CalledProcessError:
+            return None
+
+    files = ["herd", "herd-job", "herd-handoff"]
+    data = dict(
+        role=role,
+        version=info["CFBundleShortVersionString"],
+        build=info["CFBundleVersion"],
+        checks=setting("SUEnableAutomaticChecks"),
+        automatic=setting("SUAutomaticallyUpdate"),
+        bundled=all(
+            (bundle / f).is_file()
+            and os.access(bundle / f, os.X_OK)
+            and (Path.home() / ".local/bin" / f).resolve() == bundle / f
+            for f in files
+        ),
+        receipts=H["CONFIG"].with_name("receipts-enabled").is_file(),
+        completion={
+            p: configure(hook_path(p), ROOT, p, "status", True) for p in PROVIDERS
+        },
+        pin=PIN["sha"][:12],
+        protocol=1,
+    )
+    if local:
+        return data
+    peer = OTHER[role]
+    result = {"machines": {role: data}, "missing": []}
+    try:
+        result["machines"][peer] = json.loads(
+            sp.check_output(
+                [
+                    "/usr/bin/ssh",
+                    "-T",
+                    "-oBatchMode=yes",
+                    "-oConnectTimeout=3",
+                    "-oForwardAgent=no",
+                    "-oClearAllForwardings=yes",
+                    "-oStrictHostKeyChecking=yes",
+                    "air" if role == "mini" else "malpern@mini",
+                    "~/.local/bin/herd updates status --local",
+                ],
+                stdin=sp.DEVNULL,
+                stderr=sp.DEVNULL,
+                timeout=6,
+            )
+        )
+    except (OSError, sp.SubprocessError, ValueError):
+        result["missing"].append(peer)
+    result["aligned"] = (
+        None
+        if result["missing"]
+        else all(
+            data[k] == result["machines"][peer].get(k)
+            for k in ("build", "protocol", "pin")
+        )
+        and all(m.get("bundled") for m in result["machines"].values())
+    )
+    if command != "status":
+        result["note"] = "Restart Little Herd to apply the preference."
+    return result
+
+
+def main():
+    os.umask(0o077)
+    role = json.loads(H["CONFIG"].read_text())["role"]
+    require(role in OTHER, "Mac pilot only")
+    if sys.argv[1:] == ["inbox"]:
+        require(role == "mini", "Only the Mini coordinates sessions")
+        require(os.environ.get("SSH_CONNECTION"), "Remote inbox only")
+        return serve(ROOT, "air", json.load(sys.stdin), int(time.time()))
+    p = argparse.ArgumentParser(prog="herd " + sys.argv[1], description=__doc__)
+    if sys.argv[1] == "updates":
+        p.add_argument(
+            "action",
+            choices=["status", "enable", "manual"],
+            nargs="?",
+            default="status",
+        )
+        p.add_argument("--local", action="store_true")
+        a = p.parse_args(sys.argv[2:])
+        return update_status(role, a.action, a.local)
+    if sys.argv[1] == "live":
+        p.add_argument(
+            "--local", action="store_true", help="only this Mac’s hook events"
+        )
+        return live(role, int(time.time()), p.parse_args(sys.argv[2:]).local)
+    if sys.argv[1] == "effectiveness":
+        p.add_argument("--week", help="Monday YYYY-MM-DD for five Pacific weekdays")
+        return effectiveness(role, int(time.time()), p.parse_args(sys.argv[2:]).week)
+    if sys.argv[1] == "decision":
+        p.add_argument("id")
+        p.add_argument("choice", choices=CHOICES)
+        p.add_argument("--job", help="exact Herd check ID for execution evidence")
+        a = p.parse_args(sys.argv[2:])
+        job = None
+        if a.job:
+            job = next((j for j in queue_events() if j["id"] == a.job), None)
+            require(job, "Check ID not found.")
+        return decide(ROOT, a.id, a.choice, int(time.time()), job, role)
+    if sys.argv[1] == "receipt":
+        return slot_receipt(
+            ROOT, H["profiles"](), json.load(sys.stdin), int(time.time())
+        )
+    if sys.argv[1] == "observe":
+        p.add_argument("provider", choices=PROVIDERS)
+        p.add_argument("action", choices=["enable", "disable", "status"])
+        a = p.parse_args(sys.argv[2:])
+        return dict(
+            configured=configure(
+                hook_path(a.provider), ROOT, a.provider, a.action, True
+            )
+        )
+    if sys.argv[1] == "hook":
+        p.add_argument("provider", choices=PROVIDERS)
+        p.add_argument("action", choices=["status", "enable", "disable", "hint"])
+        a = p.parse_args(sys.argv[2:])
+        if a.action == "hint":
+            return hint(
+                json.loads(sys.stdin.buffer.read(1048576)), int(time.time()), a.provider
+            )
+        return dict(
+            enabled=configure(hook_path(a.provider), ROOT, a.provider, a.action)
+        )
+    subs = p.add_subparsers(dest="action", required=True)
+    subs.add_parser("list", help="Review requests and readiness")
+    start = subs.add_parser(
+        "start", help="Start an isolated Little Herd session. Exit cleanly to review."
+    )
+    start.add_argument("provider", choices=PROVIDERS)
+    start.add_argument("task", choices=TASKS, nargs="?", default="review")
+    for op, help_text in dict(
+        confirm="Offer this closed session",
+        accept="Open the successor on the destination",
+        ack="Confirm you see the successor in Terminal",
+        cancel="Withdraw an unclaimed offer",
+        recover="Replay a saved exit receipt",
+        show="Open this request in Little Herd Work",
+    ).items():
+        sub = subs.add_parser(op, help=help_text)
+        sub.add_argument("id")
+        if op == "confirm":
+            sub.add_argument(
+                "--note-stdin",
+                action="store_true",
+                help="Send a short, non-secret next step via standard input",
+            )
+    a = p.parse_args(sys.argv[2:])
+    if a.action == "list":
+        return status(role)
+    if a.action == "start":
+        return session(role, uuid.uuid4().hex, a.provider, a.task)
+    valid(a.id)
+    if a.action == "show":
+        sp.run(
+            [
+                "/usr/bin/open",
+                "-b",
+                "com.malpern.LittleHerd.WorkPilot",
+                "littleherd-work://handoff/" + a.id,
+            ],
+            check=True,
+        )
+        return {}
+    if a.action == "confirm" and a.note_stdin:
+        return request(role, "confirm", a.id, note=sys.stdin.readline(502).rstrip("\n"))
+    if a.action == "accept":
+        return session(role, a.id)
+
+    def send(op, key=""):
+        return request(role, op, a.id, proof=key)
+
+    if a.action == "ack":
+        return acknowledge(ROOT, a.id, send)
+    if a.action == "recover":
+        result = receipt(ROOT, a.id, None, send)
+        require(result, "Could not reconcile. Refresh the list before retrying.")
+        return result
+    return send(a.action)
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main()))
+    except Exception as exc:
+        if sys.argv[-1:] == ["hint"]:
+            print("{}")
+        else:
+            message = (
+                str(exc)
+                if type(exc) is ValueError
+                else "Check the Mini connection, project revision and provider setup."
+            )
+            print(json.dumps(dict(error=message)))
+            sys.exit(0 if sys.argv[1:] == ["inbox"] else 1)
