@@ -162,7 +162,7 @@ struct LabBoard: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title(guest.tenant, macOS: guest.macOS)).font(.callout.weight(.semibold))
-                    Label(guestState(guest), systemImage: guest.state == "ready" ? "checkmark.circle.fill" : "circle.dotted")
+                    Label(guest.stateTitle(at: sample), systemImage: guest.state == "ready" ? "checkmark.circle.fill" : "circle.dotted")
                         .font(.caption)
                         .foregroundStyle(tint(guest))
                     if let check = guest.reportedCheck {
@@ -278,7 +278,7 @@ struct LabBoard: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Lease").font(.headline)
             Text(title(guest.tenant, macOS: guest.macOS)).font(.title3.bold())
-            LabeledContent("State", value: guestState(guest))
+            LabeledContent("State", value: guest.stateTitle(at: reading?.at ?? Date.now.timeIntervalSince1970))
             if let stage = setupStage(guest) {
                 setupStrip(stage, detailed: true)
             }
@@ -349,21 +349,6 @@ struct LabBoard: View {
         .accessibilityValue(Text(labels[stage]))
         .accessibilityElement(children: .ignore)
         .help("Guest setup: Provision, Verify, Ready")
-    }
-
-    private func guestState(_ guest: LabSnapshot.Guest) -> String {
-        if guest.cleanupFailed { return "Cleanup needs attention" }
-        if !guest.countsTowardCapacity, let expires = guest.expiresAt, expires <= Date.now.timeIntervalSince1970 {
-            return "Expired · awaiting cleanup"
-        }
-        switch guest.state {
-        case "created", "provisioning": return "Provisioning"
-        case "settling": return "Waiting for the desktop"
-        case "ready": return "Ready"
-        case "provisioning-failed", "settling-failed", "verification-failed", "managed-policy-failed": return "Setup failed"
-        case "destroyed": return "Cleaning up"
-        default: return "State unavailable"
-        }
     }
 
     private func tint(_ guest: LabSnapshot.Guest) -> Color {
