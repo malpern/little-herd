@@ -12,12 +12,11 @@ extension LabSnapshot.Check.Phase {
 
 struct LabBoard: View {
     let monitor: MonitorModel?
-    let revision: Int
+    let reading: LabSnapshot?
+    let unavailable: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var route
-    @State private var reading: LabSnapshot?
-    @State private var unavailable = false
     @State private var inspectedGuest: LabSnapshot.Guest?
 
     var body: some View {
@@ -39,7 +38,12 @@ struct LabBoard: View {
             inspector(reading?.guests.first { $0.id == selected.id } ?? selected)
                 .frame(width: 320)
         }
-        .task(id: revision) { await refresh() }
+        .onChange(of: reading) {
+            if let selected = inspectedGuest, let reading,
+               !reading.guests.contains(where: { $0.id == selected.id }) {
+                inspectedGuest = nil
+            }
+        }
     }
 
     private func labContent(_ reading: LabSnapshot) -> some View {
@@ -54,26 +58,6 @@ struct LabBoard: View {
         .padding(18)
         .frame(maxWidth: 460)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func refresh() async {
-        while !Task.isCancelled {
-            let fresh = await Task.detached(priority: .utility) { LabSnapshotReader.read() }.value
-            guard !Task.isCancelled else { return }
-            if let fresh, fresh.version == 1, abs(Date.now.timeIntervalSince1970 - fresh.at) < 30 {
-                let motion = reading != nil && !unavailable && !reduceMotion
-                withAnimation(motion ? .smooth(duration: 0.36) : nil) {
-                    reading = fresh
-                    unavailable = false
-                    if let selected = inspectedGuest, !fresh.guests.contains(where: { $0.id == selected.id }) {
-                        inspectedGuest = nil
-                    }
-                }
-            } else {
-                unavailable = true
-            }
-            try? await Task.sleep(for: .seconds(5))
-        }
     }
 
     private func header(_ reading: LabSnapshot) -> some View {

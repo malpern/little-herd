@@ -13,12 +13,15 @@ on the leading edge and native Mac buttons with accessible expanded and
 collapsed states. Work Placement, Settings, agent groups, and the storage
 browser use the same pattern. Folder scans start on demand.
 
-**Next · CI progress in Checks.** Pilot read-only GitHub Actions progress
-alongside the matching project's local checks, identified by repository and
-exact revision. Show the active or failed job and open its GitHub page for
-details. Use a small red sidebar dot for confirmed running work in Checks
-and VM Lab, including while another page is selected. Clear it on completion
-or loss of fresh status.
+**Checks and VM Lab activity.** Work Placement keeps both status feeds
+fresh while Live or another page is selected. A red dot marks confirmed
+execution. GitHub Actions is read-only and initially covers KeyPath and
+Little Herd using the Mac's existing GitHub CLI login. Checks opens the
+recent workflow list and links to the running or failed job when available.
+A local check's inspector looks up the exact repository and commit.
+Use `herd ci --project keypath --sha <full-commit> --json` to inspect the
+same data from the CLI. VM Lab stays active through KeyPath setup after the
+guest reaches Ready. A queued request or an idle Ready guest has no dot.
 
 **VM Lab in Work Placement.** Live, Checks and VM Lab are adjacent pages
 in the Work Placement sidebar. Window → VM Lab selects the same page.

@@ -68,9 +68,9 @@ private struct WorkReport: Decodable {
 
 /// Read the local mirror or contact the coordinator for explicit job commands. Drain stdout before waiting so a large snapshot cannot fill the pipe.
 enum WorkReader {
-    nonisolated static func read(_ arguments: [String], input: String? = nil) throws -> Data {
+    nonisolated static func read(_ arguments: [String], input: String? = nil, executable: URL? = nil) throws -> Data {
         let process = Process()
-        process.executableURL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin/herd")
+        process.executableURL = executable ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin/herd")
         process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -109,6 +109,17 @@ struct WorkPlacementView: View {
     @Binding var selection: String?
     @State private var snapshot: WorkSnapshot?
     @State private var report: WorkReport?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var checkActivity: JobActivity?
+    @State private var checksUnavailable = false
+    @State private var refreshChecks = 0
+    #if !HERD_WORK
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var ciActivity: GitHubActionsSnapshot?
+        @State private var ciUnavailable = false
+        @State private var labActivity: LabSnapshot?
+        @State private var labUnavailable = false
+    #endif
     @State private var chosenMove: String?
     @State private var moves: HandoffFeed?
     @State private var offline = false
@@ -162,9 +173,21 @@ struct WorkPlacementView: View {
             List(selection: $selection) {
                 Section {
                     Label("Live", systemImage: "waveform.path.ecg").tag(".live")
-                    Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
                     #if !HERD_WORK
-                        Label("VM Lab", systemImage: "macwindow.on.rectangle").tag(Self.labSelection)
+                        TimelineView(.periodic(from: .now, by: 5)) { context in
+                            let now = context.date.timeIntervalSince1970
+                            let building = !checksUnavailable && checkActivity?.isRunning(at: now) == true
+                            let ciRunning = ciActivity.map {
+                                !ciUnavailable && PlacementActivity.isFresh($0.at, at: now, within: 55) && $0.running > 0
+                            } ?? false
+                            SidebarActivityLabel(title: "Checks", icon: "checkmark.circle", running: building || ciRunning)
+                        }.tag(".jobs")
+                        TimelineView(.periodic(from: .now, by: 5)) { context in
+                            let running = !labUnavailable && labActivity?.isWorking(at: context.date.timeIntervalSince1970) == true
+                            SidebarActivityLabel(title: "VM Lab", icon: "macwindow.on.rectangle", running: running)
+                        }.tag(Self.labSelection)
+                    #else
+                        Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
                     #endif
                     Label("Updates", systemImage: "arrow.down.circle").tag(".updates")
                     Label("Handoffs", systemImage: "arrow.right.arrow.left").badge(incoming == nil ? 0 : 1).tag(".moves")
@@ -184,7 +207,7 @@ struct WorkPlacementView: View {
             Group {
                 if selection == Self.labSelection {
                     #if !HERD_WORK
-                        LabBoard(monitor: monitor, revision: revision)
+                        LabBoard(monitor: monitor, reading: labActivity, unavailable: labUnavailable)
                     #endif
                 } else if selection == ".updates" {
                     PlacementUpdates(revision: revision)
@@ -221,7 +244,12 @@ struct WorkPlacementView: View {
                                 }
                             }
                         #endif
-                        ProjectChecks(revision: revision)
+                        #if !HERD_WORK
+                            ProjectChecks(activity: checkActivity, unavailable: checksUnavailable, refresh: { refreshChecks += 1 },
+                                          ciActivity: ciActivity, ciUnavailable: ciUnavailable)
+                        #else
+                            ProjectChecks(activity: checkActivity, unavailable: checksUnavailable, refresh: { refreshChecks += 1 })
+                        #endif
                     }
                 } else if failed {
                     ContentUnavailableView("Observation unavailable", systemImage: "antenna.radiowaves.left.and.right.slash",
@@ -279,6 +307,50 @@ struct WorkPlacementView: View {
                 try? await Task.sleep(for: .seconds(selection == ".moves" ? 5 : 45))
             }
         }
+        .task(id: [revision, refreshChecks, scenePhase == .background ? 1 : 0]) {
+            guard scenePhase != .background else { return }
+            while !Task.isCancelled {
+                do {
+                    let data = try await Task.detached(priority: .utility) { try WorkReader.read(["job", "activity"]) }.value
+                    guard !Task.isCancelled else { return }
+                    checkActivity = try JSONDecoder().decode(JobActivity.self, from: data)
+                    checksUnavailable = false
+                } catch {
+                    if !Task.isCancelled { checksUnavailable = true }
+                }
+                try? await Task.sleep(for: .seconds(checkActivity?.jobs.contains(where: \.active) == true ? 3 : 8))
+            }
+        }
+        #if !HERD_WORK
+            .task(id: [revision, scenePhase == .background ? 1 : 0]) {
+                guard scenePhase != .background else { return }
+                while !Task.isCancelled {
+                    let fresh = await Task.detached(priority: .utility) { try? GitHubActionsSnapshot.read() }.value
+                    guard !Task.isCancelled else { return }
+                    if let fresh { ciActivity = fresh }
+                    ciUnavailable = fresh?.projects.contains(where: \.available) != true
+                    try? await Task.sleep(for: .seconds(ciUnavailable ? 45 : 20))
+                }
+            }
+            .task(id: [revision, scenePhase == .background ? 1 : 0]) {
+                guard scenePhase != .background else { return }
+                while !Task.isCancelled {
+                    let fresh = await Task.detached(priority: .utility) { LabSnapshotReader.read() }.value
+                    guard !Task.isCancelled else { return }
+                    if let fresh, fresh.version == 1,
+                       PlacementActivity.isFresh(fresh.at, at: Date.now.timeIntervalSince1970, within: 30) {
+                        let animate = selection == Self.labSelection && labActivity != nil && !labUnavailable && !reduceMotion
+                        withAnimation(animate ? .smooth(duration: 0.36) : nil) {
+                            labActivity = fresh
+                            labUnavailable = false
+                        }
+                    } else {
+                        labUnavailable = true
+                    }
+                    try? await Task.sleep(for: .seconds(selection == Self.labSelection ? 5 : 8))
+                }
+            }
+        #endif
         .onChange(of: lane) { if lane != "simulator" { runtime = "" } }
         .onChange(of: selection) { runtime = ""; lane = "full"; copied = false }
         .task(id: query + [String(revision)]) {
@@ -541,12 +613,17 @@ private struct VerificationPlanSet: Decodable {
 }
 
 private struct ProjectChecks: View {
-    let revision: Int
+    let activity: JobActivity?
+    let unavailable: Bool
+    let refresh: () -> Void
+    #if !HERD_WORK
+        let ciActivity: GitHubActionsSnapshot?
+        let ciUnavailable: Bool
+    #endif
     @State private var jobs: [VerificationRequest] = []
     @State private var selected: String?
     @State private var busy = false
-    @State private var loading = true
-    @State private var unavailable = false
+    private var loading: Bool { activity == nil && !unavailable }
     @State private var message = ""
     @State private var project = "little-herd"
     @State private var lane = "workload"
@@ -561,7 +638,6 @@ private struct ProjectChecks: View {
                 || row.sourceBlocker != nil || row.branch != nil || (row.batch != nil && row.batch == item?.batch)
         }
     }
-    @State private var refresh = 0
     @State private var opened = false
     @State private var handoff: HandoffSignal?
     @State private var metrics: [String: VerificationSummary] = [:]
@@ -582,7 +658,7 @@ private struct ProjectChecks: View {
         }
         let command = args
         Task {
-            defer { busy = false; refresh += 1 }
+            defer { busy = false; refresh() }
             do {
                 let data = try await Task.detached(priority: .utility) {
                     try WorkReader.read(command)
@@ -683,6 +759,9 @@ private struct ProjectChecks: View {
                     Text(handoff.updatedAt, style: .time).foregroundStyle(.secondary)
                 }.padding(10).background(.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
             }
+            #if !HERD_WORK
+                GitHubActionsLink(snapshot: ciActivity, unavailable: ciUnavailable)
+            #endif
             if let latest = jobs.first(where: { $0.active }) ?? jobs.first(where: { $0.sent != nil }) ?? jobs.first {
                 Text(latest.active ? "In Progress" : latest.sent == nil ? "For Review" : "Last Run").font(.headline).padding(.top, 8)
                 Button { selected = latest.id } label: { RouteDiagram(row: latest, offline: unavailable) }.buttonStyle(.plain)
@@ -726,28 +805,18 @@ private struct ProjectChecks: View {
                 }.listStyle(.inset)
             }
         }.padding(20)
-            .task(id: [revision, refresh]) {
-                while !Task.isCancelled {
-                    do {
-                        let data = try await Task.detached(priority: .utility) { try WorkReader.read(["job", "activity"]) }.value
-                        guard !Task.isCancelled else { return }
-                        if !busy {
-                            let state = try JSONDecoder().decode(JobActivity.self, from: data)
-                            jobs = state.jobs
-                            metrics = state.metrics
-                            paused = state.disabled ?? []
-                        }
-                        if !opened, !busy {
-                            opened = true
-                            let options = CommandLine.arguments
-                            if let index = options.firstIndex(of: "--review"), options.indices.contains(index + 1), jobs.contains(where: { $0.id == options[index + 1] }) {
-                                selected = options[index + 1]
-                            }
-                        }
-                        unavailable = false
-                    } catch { if !Task.isCancelled { unavailable = true } }
-                    loading = false
-                    try? await Task.sleep(for: .seconds(jobs.contains(where: \.active) ? 3 : 8))
+            .onChange(of: activity?.at, initial: true) {
+                guard !busy, let activity else { return }
+                jobs = activity.jobs
+                metrics = activity.metrics
+                paused = activity.disabled ?? []
+                if !opened {
+                    opened = true
+                    let options = CommandLine.arguments
+                    if let index = options.firstIndex(of: "--review"), options.indices.contains(index + 1),
+                       jobs.contains(where: { $0.id == options[index + 1] }) {
+                        selected = options[index + 1]
+                    }
                 }
             }
             .task {
@@ -832,6 +901,13 @@ private struct ProjectChecks: View {
                         if row.state == "planned" { Text("Approval applies to this commit.").foregroundStyle(.secondary) }
                     }
                 }
+                #if !HERD_WORK
+                    let projectID = row.project ?? "keypath"
+                    if ["keypath", "little-herd"].contains(projectID),
+                       row.sha.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil {
+                        CheckCommitActions(project: projectID, sha: row.sha)
+                    }
+                #endif
                 if let blocker = row.sourceBlocker {
                     Section("Before this check can run") {
                         if let remedy = row.remedy { Text(remedy).foregroundStyle(.secondary) }
@@ -956,9 +1032,22 @@ private struct ProjectChecks: View {
 }
 
 private struct JobActivity: Decodable {
+    let at: Double?
     let disabled: [String]?
     let jobs: [VerificationRequest]
     let metrics: [String: VerificationSummary]
+
+    #if !HERD_WORK
+        func isRunning(at now: Double) -> Bool {
+            guard let at, PlacementActivity.isFresh(at, at: now, within: 25) else { return false }
+            return jobs.contains {
+                PlacementActivity.buildIsRunning(
+                    state: $0.state, heartbeat: $0.heartbeat, started: $0.executionStart,
+                    finished: $0.executionEnd, at: now
+                )
+            }
+        }
+    #endif
 }
 
 private struct AdmissionSnapshot: Decodable {
