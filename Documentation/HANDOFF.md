@@ -26,9 +26,17 @@ open through Air queued, Mini running, and five verified results. Replayed
 genuine KeyPath records from `herd live`, including five profile tests on
 the Mini and 525 portable simulations on Linux. An interrupted refresh
 left the selected result visible and marked it last recorded. Verification
-on the paired physical iPhone is pending. A fresh KeyPath plan for `ad9046d`
-returned “KeyPath inputs need review”. A linked recommendation-to-result
-check remains pending source review.
+on the paired physical iPhone is pending.
+
+**Dec 22 · Live KeyPath check.** The portable plan for `ad9046d` initially
+reported “KeyPath inputs need review”. Reviewed the source changes and
+verified the existing runner, dependency and toolchain inputs. Temporarily
+applied the exact review on the Mini and Linux, then approved one check.
+The phone's source feed recorded the Mini's Linux plan, the worker-confirmed
+start and the result for the same check. Linux verified 525 simulations in
+44 seconds after approval, with zero queue wait. Both machines restored the
+prior review, and the result remained in Live. This run used the Checks
+placement plan. A provider hook suggestion was outside this check's scope.
 
 **Little Herd iPhone 0.1.0 build 7.** The iPhone app uses the native metric
 toolbar, portrait and landscape orientations, and a machine grid that
