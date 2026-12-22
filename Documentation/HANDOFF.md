@@ -1,5 +1,18 @@
 # Little Herd — handoff
 
+**Dec 22 · Memory warning explanations.** The Memory overview shows the
+existing explanation in a visible preview when the pointer rests on a warning
+column. Click the column to read the same explanation with memory usage details.
+The warning and meter still use the live system pressure reading.
+
+**Dec 22 · Portable placement advice.** KeyPath and Little Herd use the
+approved portable recipes and cached Linux capacity in `herd plan`, Work
+Placement, and Codex and Claude Code guidance. The advice is for independent
+portable checks. Planning reviews the source and execution still requires manual
+approval. Existing Mac suggestions keep their own IDs and trial accounting.
+Dec 26 still owns direct SSH attribution and replacing Little Herd’s fixed
+portable revision pin with an approval that follows everyday work.
+
 **Dec 22 · Clearer Live status.** Machine cards label Total CPU and summarize
 CI, VMs or other work from a fresh sampler reading. The machine inspector
 shows top processes. Live keeps ended conversations under Recent sessions.

@@ -259,9 +259,17 @@ struct MachineMemoryPane: View {
             summary: machine.state == .live
                 ? machine.memoryPressure.map { Text($0.title) }
                 : nil,
-            emptyMessage: consumers.isEmpty ? unavailableMessage(for: machine) : nil,
+            emptyMessage: consumers.isEmpty && warning == nil ? unavailableMessage(for: machine) : nil,
             emptyAction: onSignIn
         ) {
+            if let warning, let pressure = machine.memoryPressure {
+                Text(warning)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(pressure.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
             ForEach(consumers) { consumer in
                 MetricDetailRow(
                     symbolName: "square.stack.3d.up",
@@ -310,6 +318,11 @@ struct MachineMemoryPane: View {
             residentBytes: consumer.residentBytes,
             totalBytes: machine.memory.capacity
         )
+    }
+
+    private var warning: String? {
+        guard let pressure = machine.memoryPressure, pressure != .normal else { return nil }
+        return machine.memoryPressureExplanation
     }
 
     private var consumers: [MemoryConsumer] {

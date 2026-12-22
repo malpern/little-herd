@@ -1077,8 +1077,9 @@ struct MemoryPressureExplanationTests {
             consumers: [consumer("Dia", gigabytes: 1.1), consumer("Cotypist", gigabytes: 3.4)]
         )
 
-        #expect(text.contains("Warning memory pressure"))
-        #expect(text.contains("compressing and swapping"))
+        #expect(text.contains("Elevated memory pressure"))
+        #expect(text.contains("make memory available"))
+        #expect(!text.contains("swapped"))
         #expect(text.contains("Quitting Cotypist"))
         #expect(text.contains(size(gigabytes: 3.4)))
     }
@@ -1116,7 +1117,7 @@ struct MemoryPressureExplanationTests {
     func pressureWithNoProcessListStillExplainsItself() {
         let text = MemoryPressureExplanation.text(level: .warning, platform: .macOS, consumers: [])
 
-        #expect(text.contains("Warning memory pressure"))
+        #expect(text.contains("Elevated memory pressure"))
         #expect(!text.contains("Quitting"))
     }
 

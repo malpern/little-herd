@@ -57,6 +57,7 @@ struct CPUOverviewView: View {
     /// machines to deliver it would be the herd flinching every time work
     /// starts somewhere.
     @State private var fanned: MachineID?
+    @State private var hoveredMemoryReading: MachineID?
     /// Whether the raise answers a pointer or announces an arrival. They no
     /// longer look different — the herd used to dim for the first — but they
     /// still behave differently: an arrival takes itself away, and a pointer
@@ -272,6 +273,13 @@ struct CPUOverviewView: View {
                 namespace: namespace,
                 onSelectMetric: onSelectMetric,
                 onSelectMachine: onSelectMachine,
+                onReadingHover: { entered in
+                    if entered && metric == .memory {
+                        hoveredMemoryReading = machine.machine
+                    } else if hoveredMemoryReading == machine.machine {
+                        hoveredMemoryReading = nil
+                    }
+                },
                 agents: AgentTokenContext(
                     agentCPU: agentCPU,
                     padState: padState(for: machine.machine),
@@ -387,6 +395,8 @@ struct CPUOverviewView: View {
         .padding(.bottom, 16)
         .overlay(alignment: .topLeading) { fanOverlay }
         .overlay(alignment: .topLeading) { transitOverlay }
+        .overlay(alignment: .topLeading) { memoryWarningHelp }
+        .onChange(of: metric) { _, _ in hoveredMemoryReading = nil }
         .onChange(of: sessionFingerprint) { _, _ in noticeArrivals() }
         // The moment the herd is being looked at is the moment an arrival can
         // be shown. Without this the announcement waits for a session change
@@ -399,6 +409,42 @@ struct CPUOverviewView: View {
         // state on a view that had already gone.
         .task(id: announcing?.session) { await holdAnnouncement() }
         .task(id: refusal) { await holdRefusal() }
+    }
+
+    @ViewBuilder
+    private var memoryWarningHelp: some View {
+        if metric == .memory, carrying == nil,
+           let index = machines.firstIndex(where: { $0.machine == hoveredMemoryReading }),
+           let pressure = machines[index].memoryPressure, pressure != .normal,
+           let explanation = machines[index].memoryPressureExplanation {
+            let machine = machines[index]
+            let paragraphs = explanation.components(separatedBy: "\n\n")
+            GeometryReader { geometry in
+                let cardWidth = min(238, max(0, geometry.size.width - 16))
+                let center = horizontalPadding + columnWidth / 2 + CGFloat(index) * (columnWidth + columnSpacing)
+                let leading = min(max(8, center - cardWidth / 2), geometry.size.width - cardWidth - 8)
+                VStack(alignment: .leading, spacing: 6) {
+                    Label {
+                        Text("\(machine.name) · \(paragraphs.first ?? explanation)")
+                            .font(.callout.weight(.semibold))
+                    } icon: {
+                        Image(systemName: "memorychip").foregroundStyle(pressure.tint)
+                    }
+                    Text(paragraphs.dropFirst().joined(separator: "\n\n"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(width: cardWidth, alignment: .leading)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
+                .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
+                .offset(x: leading, y: 40)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 
     /// Something to watch that changes when the sessions do. `onChange` needs
@@ -1146,6 +1192,7 @@ private struct CPUThermometerColumn: View {
     var namespace: Namespace.ID?
     var onSelectMetric: ((MachineID) -> Void)?
     var onSelectMachine: ((MachineID) -> Void)?
+    var onReadingHover: ((Bool) -> Void)?
     var agents = AgentTokenContext()
 
 
@@ -1253,6 +1300,7 @@ private struct CPUThermometerColumn: View {
             // a region of its own: the button owns the whole label, so the
             // help has to be declared out here.
             .help(columnHelp)
+            .onHover { onReadingHover?($0) }
 
             // …the icon opens everything about the machine.
             Button {

@@ -140,7 +140,8 @@ nonisolated enum MemoryPressureExplanation {
         swapGrowth: SwapGrowth? = nil
     ) -> String {
         [
-            String(localized: "\(String(localized: level.title)) memory pressure"),
+            level == .warning ? String(localized: "Elevated memory pressure")
+                : String(localized: "\(String(localized: level.title)) memory pressure"),
             body(level: level, platform: platform, swap: swap, swapGrowth: swapGrowth),
             advice(for: level, consumers: consumers),
         ]
@@ -209,13 +210,12 @@ nonisolated enum MemoryPressureExplanation {
         case (.warning, .macOS):
             if let swapped {
                 String(localized: """
-                    macOS has swapped \(swapped) to keep everything running. \
-                    Nothing has failed, but apps may feel slower.
+                    macOS has swapped \(swapped) to disk. Apps may feel slower.
                     """)
             } else {
                 String(localized: """
-                    macOS is compressing and swapping to keep everything \
-                    running. Nothing has failed, but apps may feel slower.
+                    macOS is working harder to make memory available. \
+                    Apps may feel slower.
                     """)
             }
 

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import runpy
 import shutil
 import sqlite3
 import subprocess
@@ -579,6 +580,20 @@ def exclusions(role, row, lane, now, needs=None, spec=None, *, portable_rust=Tru
 
 
 def plan(rows, lane, now, needs=None, spec=None):
+    if lane == "portable" and spec:
+        jobs = runpy.run_path(str(Path(__file__).resolve().with_name("herd-job")))
+        recipe = next(
+            (check for check in jobs["catalog"](spec["id"])
+             if check["checkType"] == "portable" and check["hosts"] == ("linux",)),
+            None,
+        )
+        if recipe:
+            reasons = jobs["portable_capacity"](rows["linux"], recipe["lane"], now, exclusions, needs)
+            return dict(
+                inspectNext="wait" if reasons else "linux",
+                checkType="portable",
+                reasons={"air": ["outside lane"], "mini": ["outside lane"], "linux": reasons},
+            )
     order = ("air", "mini", "linux") if lane == "focused" else ("mini", "air", "linux")
     reasons = {r: exclusions(r, rows[r], lane, now, needs, spec) for r in order}
     if spec and lane != "portable" and lane in spec["lanes"]:
@@ -603,13 +618,20 @@ def plan(rows, lane, now, needs=None, spec=None):
     return dict(inspectNext=pick, reasons=reasons)
 
 
-def snapshot(rows, now, needs=None, spec=None):
+def snapshot(rows, now, needs=None, spec=None, *, portable_needs=None):
     return dict(
         version=VERSION,
         at=now,
         mode="observe",
         hosts=rows,
-        plans={lane: plan(rows, lane, now, needs, spec) for lane in LANES},
+        plans={
+            lane: plan(
+                rows, lane, now,
+                portable_needs if lane == "portable" and portable_needs is not None else needs,
+                spec,
+            )
+            for lane in LANES
+        },
     )
 
 
@@ -1230,7 +1252,10 @@ def main():
         and "runtime" not in needs
     ):
         needs["runtime"] = spec["runtime"]
-    current = snapshot(obj["hosts"], now, needs, spec)
+    current = snapshot(
+        obj["hosts"], now, needs, spec,
+        portable_needs={} if spec and args.lane != "portable" else None,
+    )
     if spec:
         current["project"] = project
         current["comparison"] = comparison(obj["hosts"], spec, now, needs)
@@ -1254,7 +1279,10 @@ def main():
             ]
             for name, profile in specs.items()
         }
-        current["lanes"] = spec["lanes"] if spec else LANES
+        lanes = spec["lanes"] if spec else LANES
+        if current["plans"]["portable"].get("checkType") == "portable" and "portable" not in lanes:
+            lanes = [*lanes, "portable"]
+        current["lanes"] = lanes
         current["runtimes"] = sorted(
             {
                 rt

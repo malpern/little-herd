@@ -333,6 +333,7 @@ RECIPES = {
 }
 HERD = {lane: recipe.title for lane, recipe in RECIPES.items() if recipe.project == "little-herd"}
 TARGET = {lane: recipe.hosts[0] for lane, recipe in RECIPES.items() if len(recipe.hosts) == 1}
+PORTABLE_RUST = "1.100.1"
 PORTABLE_SUITES = ("herd", "jobs", "handoff", "effectiveness", "live", "observe", "receipts")
 
 
@@ -885,7 +886,7 @@ def toolchain(lane, root, read=output):
         == (("Darwin", "arm64") if mac else ("Linux", "x86_64")),
         "wrong OS or architecture",
     )
-    expected = "1.96.0" if mac else "1.100.1"
+    expected = "1.96.0" if mac else PORTABLE_RUST
     for directory in (
         root,
         root / "External/kanata",
@@ -1578,25 +1579,31 @@ def sync(root, rid, operation, call=contact, pinned=policy):
         return dict(row)
 
 
+def portable_capacity(row, lane, now, exclusions, needs=None):
+    reason = limits(row, "linux", now)
+    if reason:
+        return [reason]
+    requirements = dict(needs or {})
+    if lane == "portable":
+        if requirements.get("rust", PORTABLE_RUST) != PORTABLE_RUST:
+            return ["approved check requires Rust " + PORTABLE_RUST]
+        requirements["rust"] = PORTABLE_RUST
+    return exclusions("linux", row, "portable", now, requirements, portable_rust=False)
+
+
 def readiness(lane):
     role = "mini" if lane == "workload" else TARGET[lane]
     h = runpy.run_path(str(HERE.with_name("herd")))
     row = h["decode"]((h["ROOT"] / "latest.json").read_text())["hosts"][role]
-    reason = limits(row, role, time.time())
-    if not reason:
-        spec = (
-            dict(h["profiles"]()[RECIPES[lane].project], id=RECIPES[lane].project)
-            if role == "mini" else None
-        )
-        reasons = h["exclusions"](
-            role,
-            row,
-            "full" if spec else "portable",
-            int(time.time()),
-            {"rust": "1.100.1"} if lane == "portable" else {},
-            spec, portable_rust=lane != "herd-portable",
-        )
-        reason = ", ".join(reasons)
+    now = time.time()
+    if role == "linux":
+        reason = ", ".join(portable_capacity(row, lane, now, h["exclusions"]))
+    else:
+        reason = limits(row, role, now)
+        if not reason:
+            project = RECIPES[lane].project
+            spec = dict(h["profiles"]()[project], id=project)
+            reason = ", ".join(h["exclusions"](role, row, "full", int(now), spec=spec))
     if (ROOT / "paused").exists() or disabled(lane).exists():
         reason = "admission paused"
     evidence = {
