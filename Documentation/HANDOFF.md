@@ -1,5 +1,13 @@
 # Little Herd — handoff
 
+**VM Lab timing and iPhone relay.** Mac guest cards keep setup and remap
+elapsed times separate from lease expiry. Typical ranges describe total
+duration for their own recipe. In the separate iPhone companion, VM Lab
+uses the paired watcher's signed, read-only `GET /vm-lab`; it never sends
+control requests to the lab. The watcher probes only when asked by a paired
+phone and shares briefly cached readings. Older watchers can still serve
+the original machine dashboard.
+
 **Dec 21 · KeyPath check milestones in VM Lab.** The ready guest card and
 lease inspector show the KeyPath virtual remap check when its harness reports
 one. The newest confirmed milestone follows the harness’s signed app,

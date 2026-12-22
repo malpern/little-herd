@@ -1,101 +1,13 @@
 import SwiftUI
 
-nonisolated struct LabSnapshot: Decodable, Sendable {
-    nonisolated struct Lane: Decodable, Identifiable, Sendable {
-        let provider: String
-        let limit, occupied: Int
-        var id: String { provider }
-        var open: Int { max(0, limit - occupied) }
-        var name: String { provider == "tart" ? "Tart" : "Parallels" }
-    }
-
-    nonisolated struct Guest: Decodable, Identifiable, Sendable {
-        let id, provider, state: String
-        let requestID, macOS, lane, tenant, requester: String?
-        let expiresAt, createdAt: Double?
-        let countsTowardCapacity, cleanupFailed: Bool
-        let check: Check?
-
-        var reportedCheck: Check? {
-            guard countsTowardCapacity, !cleanupFailed, state == "ready",
-                  check?.kind == "keypath-virtual-remap", check?.phase != nil
-            else { return nil }
-            return check
+extension LabSnapshot.Check.Phase {
+    var tint: Color {
+        switch self {
+        case .running: .accentColor
+        case .passed: .green
+        case .failed, .interrupted: .orange
         }
     }
-
-    nonisolated struct Check: Decodable, Sendable {
-        enum Phase: String, Sendable {
-            case running, passed, failed, interrupted
-
-            var title: String {
-                switch self {
-                case .running: "Running"
-                case .passed: "Passed"
-                case .failed: "Failed"
-                case .interrupted: "Interrupted"
-                }
-            }
-
-            var symbol: String {
-                switch self {
-                case .running: "play.circle.fill"
-                case .passed: "checkmark.circle.fill"
-                case .failed: "xmark.circle.fill"
-                case .interrupted: "pause.circle.fill"
-                }
-            }
-
-            var tint: Color {
-                switch self {
-                case .running: .accentColor
-                case .passed: .green
-                case .failed, .interrupted: .orange
-                }
-            }
-        }
-
-        let kind, status: String
-        let milestone: String?
-        let confirmedAt: Double?
-
-        var phase: Phase? { Phase(rawValue: status) }
-        var title: String { "Virtual remap" }
-
-        var confirmation: String? {
-            switch milestone {
-            case "signed-app-verified": "Signed app verified"
-            case "baseline-verified": "Baseline verified"
-            case "remap-verified": "Remap verified"
-            case "relaunch-verified": "Remap verified after reopening"
-            default: nil
-            }
-        }
-    }
-
-    nonisolated struct Request: Decodable, Identifiable, Sendable {
-        let id, provider: String
-        let macOS, lane, tenant, requester: String?
-        let since: Double
-    }
-
-    nonisolated struct Health: Decodable, Sendable {
-        let diskFreeGiB: Int?
-        let diskReserveGiB, overdue, cleanupFailed: Int
-        let parallelsSession: Bool
-
-        var diskReady: Bool? { diskFreeGiB.map { $0 >= diskReserveGiB } }
-        var needsAttention: Bool {
-            diskReady == false || !parallelsSession || overdue > 0 || cleanupFailed > 0
-        }
-    }
-
-    let version: Int
-    let at: Double
-    let lanes: [Lane]
-    let guests: [Guest]
-    let waiting, admitting: [Request]
-    let health: Health
 }
 
 struct LabBoard: View {
@@ -152,9 +64,7 @@ struct LabBoard: View {
 
     private func refresh() async {
         while !Task.isCancelled {
-            let fresh = try? await Task.detached(priority: .utility) {
-                try JSONDecoder().decode(LabSnapshot.self, from: WorkReader.read(["lab", "--json"]))
-            }.value
+            let fresh = await Task.detached(priority: .utility) { LabSnapshotReader.read() }.value
             guard !Task.isCancelled else { return }
             if let fresh, fresh.version == 1, abs(Date.now.timeIntervalSince1970 - fresh.at) < 30 {
                 let motion = reading != nil && !unavailable && !reduceMotion
@@ -222,10 +132,10 @@ struct LabBoard: View {
                     .contentTransition(.numericText())
             }
             ForEach(starting) { item in
-                request(item, stage: "Admitting", icon: "hourglass")
+                request(item, stage: "Admitting", icon: "hourglass", at: snapshot.at)
             }
             ForEach(guests) { guest in
-                guestButton(guest)
+                guestButton(guest, at: snapshot.at)
             }
             ForEach(0..<min(lane.open, 12), id: \.self) { _ in
                 Label("Available", systemImage: "macwindow")
@@ -243,7 +153,7 @@ struct LabBoard: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func guestButton(_ guest: LabSnapshot.Guest) -> some View {
+    private func guestButton(_ guest: LabSnapshot.Guest, at sample: Double) -> some View {
         Button { inspectedGuest = guest } label: {
             HStack(spacing: 10) {
                 Image(systemName: "macwindow")
@@ -252,14 +162,21 @@ struct LabBoard: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title(guest.tenant, macOS: guest.macOS)).font(.callout.weight(.semibold))
-                    Label(guestState(guest), systemImage: guest.state == "ready" ? "checkmark.circle.fill" : "circle.dotted")
+                    Label(guest.stateTitle(at: sample), systemImage: guest.state == "ready" ? "checkmark.circle.fill" : "circle.dotted")
                         .font(.caption)
                         .foregroundStyle(tint(guest))
                     if let check = guest.reportedCheck {
-                        LabCheckStatus(check: check)
+                        LabCheckStatus(check: check, at: sample)
                             .padding(.top, 4)
+                    } else if let setup = guest.setup {
+                        Label(setup.title, systemImage: "clock")
+                            .font(.caption.weight(.medium))
+                        LabTimingCaption(startedAt: setup.startedAt, at: sample, typical: setup.typical)
                     } else if let stage = setupStage(guest) {
                         setupStrip(stage, detailed: false)
+                        if stage < 2 {
+                            LabTimingCaption(startedAt: guest.createdAt, at: sample)
+                        }
                     }
                 }
                 Spacer(minLength: 4)
@@ -308,17 +225,18 @@ struct LabBoard: View {
             }
             ForEach(reading.waiting) { item in
                 request(item, stage: "Waiting for \(item.provider == "tart" ? "Tart" : "Parallels")",
-                        icon: "clock")
+                        icon: "clock", at: reading.at)
             }
         }
     }
 
-    private func request(_ item: LabSnapshot.Request, stage: String, icon: String) -> some View {
+    private func request(_ item: LabSnapshot.Request, stage: String, icon: String, at sample: Double) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title(item.tenant, macOS: item.macOS)).font(.callout.weight(.semibold))
                 Text(stage).font(.caption).foregroundStyle(.secondary)
+                LabTimingCaption(startedAt: item.since, at: sample)
             }
             Spacer()
             requesterIcon(item.requester)
@@ -360,7 +278,7 @@ struct LabBoard: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Lease").font(.headline)
             Text(title(guest.tenant, macOS: guest.macOS)).font(.title3.bold())
-            LabeledContent("State", value: guestState(guest))
+            LabeledContent("State", value: guest.stateTitle(at: reading?.at ?? Date.now.timeIntervalSince1970))
             if let stage = setupStage(guest) {
                 setupStrip(stage, detailed: true)
             }
@@ -433,21 +351,6 @@ struct LabBoard: View {
         .help("Guest setup: Provision, Verify, Ready")
     }
 
-    private func guestState(_ guest: LabSnapshot.Guest) -> String {
-        if guest.cleanupFailed { return "Cleanup needs attention" }
-        if !guest.countsTowardCapacity, let expires = guest.expiresAt, expires <= Date.now.timeIntervalSince1970 {
-            return "Expired · awaiting cleanup"
-        }
-        switch guest.state {
-        case "created", "provisioning": return "Provisioning"
-        case "settling": return "Waiting for the desktop"
-        case "ready": return "Ready"
-        case "provisioning-failed", "settling-failed", "verification-failed", "managed-policy-failed": return "Setup failed"
-        case "destroyed": return "Cleaning up"
-        default: return "State unavailable"
-        }
-    }
-
     private func tint(_ guest: LabSnapshot.Guest) -> Color {
         if guest.cleanupFailed || !guest.countsTowardCapacity || guest.state.hasSuffix("-failed") { return .orange }
         return guest.state == "ready" ? .green : .accentColor
@@ -475,6 +378,7 @@ struct LabBoard: View {
 
 struct LabCheckStatus: View {
     let check: LabSnapshot.Check
+    let at: Double
 
     var body: some View {
         if let phase = check.phase {
@@ -488,10 +392,29 @@ struct LabCheckStatus: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .contentTransition(.opacity)
+                    if phase == .running {
+                        LabTimingCaption(startedAt: check.startedAt, at: at, typical: check.typical)
+                    }
                 }
             }
             .font(.caption)
             .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+private struct LabTimingCaption: View {
+    let startedAt: Double?
+    let at: Double
+    var typical: LabSnapshot.Typical? = nil
+
+    var body: some View {
+        let parts = [LabSnapshot.elapsed(since: startedAt, at: at), typical?.label].compactMap { $0 }
+        if !parts.isEmpty {
+            Text(parts.joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

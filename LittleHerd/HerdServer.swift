@@ -49,6 +49,7 @@ final class HerdServer {
     /// Where the snapshot comes from. Called on the main actor, once per
     /// request, because the model it reads is main-actor state.
     typealias SnapshotProvider = @MainActor () -> HerdWire.Snapshot
+    typealias LabProvider = @MainActor () async -> LabSnapshot?
 
     private(set) var port: UInt16?
     private(set) var isListening = false
@@ -72,6 +73,7 @@ final class HerdServer {
     var pairingCode: String
     /// What a paired phone may ask of this watcher. Nil keeps it read-only.
     var writes: HerdWrites?
+    var labProvider: LabProvider?
 
     init(watcherName: String, pairingCode: String, provider: @escaping SnapshotProvider) {
         self.watcherName = watcherName
@@ -177,12 +179,13 @@ final class HerdServer {
 
     private func respond(to request: HerdRequest, on connection: NWConnection) {
         requestsAnswered += 1
-        Task { [pairingCode, provider, writes] in
+        Task { [pairingCode, provider, writes, labProvider] in
             let response = await HerdServer.response(
                 for: request,
                 pairingCode: pairingCode,
                 snapshot: provider,
-                writes: writes
+                writes: writes,
+                lab: labProvider
             )
             connection.send(content: response, completion: .contentProcessed { _ in
                 connection.cancel()
@@ -196,7 +199,8 @@ final class HerdServer {
         for request: HerdRequest,
         pairingCode: String,
         snapshot: SnapshotProvider,
-        writes: HerdWrites? = nil
+        writes: HerdWrites? = nil,
+        lab: LabProvider? = nil
     ) async -> Data {
         if request.method == "POST" {
             return await write(request, pairingCode: pairingCode, writes: writes)
@@ -221,6 +225,15 @@ final class HerdServer {
             }
             let body = (try? HerdWire.encoder().encode(snapshot())) ?? Data()
             return http(status: "200 OK", contentType: "application/json", body: body)
+        case ("GET", "/vm-lab"):
+            guard let lab else { return text("404 Not Found", "VM Lab is unavailable on this watcher\n") }
+            guard let writes, request.headers[HerdWire.Signing.signatureHeader.lowercased()] != nil,
+                  case .accepted = writes.verify(request)
+            else { return text("403 Forbidden", "paired phone required\n") }
+            guard let reading = await lab() else {
+                return text("503 Service Unavailable", "VM Lab is unavailable\n")
+            }
+            return json(reading)
         case ("GET", "/"), ("GET", "/health"):
             return http(
                 status: "200 OK",
