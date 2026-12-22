@@ -28,7 +28,8 @@ HERE = Path(__file__).resolve()
 ORIGIN = "https://github.com/malpern-labs/KeyPath.git"
 KANATA = "https://github.com/malpern/kanata.git"
 REVIEWED_MAIN = "refs/remotes/origin/herd-main"
-PORTABLE_REVISION_POLICY = 1
+BRANCH_REVISION_POLICY = 1
+PORTABLE_REVISION_POLICY = 2
 BRANCH_REF = "refs/remotes/origin/herd-request"
 INBOX_LIMIT = 24
 INBOX_FINAL = {"passed", "failed", "refused", "cancelled"}
@@ -136,11 +137,11 @@ def keypath_main(work, read=git, timeout=180, branch=None):
     return fetch_review_refs(work, ORIGIN, "master", read, timeout, branch)
 
 
-def portable_revision(pin, revision, implemented):
+def portable_revision(pin, revision, implemented, *, revision_policy=PORTABLE_REVISION_POLICY):
     require(re.fullmatch("[a-f0-9]{40}", revision), "invalid revision")
     require(type(implemented) is int and implemented > 0, "invalid commit time")
     return dict(pin, sha=revision, implemented=implemented, baseline=pin["sha"],
-                baselinePolicy=identity(pin), revisionPolicy=PORTABLE_REVISION_POLICY)
+                baselinePolicy=identity(pin), revisionPolicy=revision_policy)
 
 
 def changed_files(work, baseline, revision, read, timeout):
@@ -157,14 +158,19 @@ def changed_files(work, baseline, revision, read, timeout):
         yield name, bool(match and set(match.groups()) <= {"000000", "100644"})
 
 
-def portable_change_blocker(work, baseline, revision, read=git, timeout=180):
+def portable_change_blocker(work, baseline, revision, read=git, timeout=180, *, linux_only=True):
+    swift_dirs = (
+        ("Sources/", "Tests/") if linux_only
+        else ("Sources/KeyPathAppKit/", "Sources/KeyPathCore/", "Tests/KeyPathTests/")
+    )
     for name, regular in changed_files(work, baseline, revision, read, timeout):
         if regular:
-            # The reviewed verifier may parse Swift or localized strings as data.
-            # Source outside these ordinary Mac-only files needs operator review.
-            if name.endswith(".swift") and name.startswith((
-                "Sources/KeyPathAppKit/", "Sources/KeyPathCore/", "Tests/KeyPathTests/",
-            )):
+            # The reviewed Linux verifier scans Swift as text and does not build the Mac
+            # targets or run their snapshot tests. Keep the Mac branch rule separate.
+            if name.endswith(".swift") and name.startswith(swift_dirs):
+                continue
+            if (linux_only and name.endswith(".png")
+                    and name.startswith("Tests/KeyPathSnapshotTests/__Snapshots__/")):
                 continue
             if name.endswith(".xcstrings") and name.startswith("Sources/KeyPathAppKit/Resources/"):
                 continue
@@ -179,6 +185,10 @@ def portable_change_blocker(work, baseline, revision, read=git, timeout=180):
             return PortableSourceBlock("checks-changed", "KeyPath check scripts changed")
         return PortableSourceBlock("inputs-changed", "KeyPath inputs need review")
     return None
+
+
+def keypath_branch_change_blocker(work, baseline, revision, read=git, timeout=180):
+    return portable_change_blocker(work, baseline, revision, read, timeout, linux_only=False)
 
 
 def herd_change_blocker(work, baseline, revision, read=git, timeout=180):
@@ -346,7 +356,7 @@ class BranchRecipe(NamedTuple):
 
 # These checks reuse the project's existing command and verification.
 BRANCH_RECIPES = {
-    ("keypath", "mac-test"): BranchRecipe(ORIGIN, "mac", "master", "KeyPath", portable_change_blocker),
+    ("keypath", "mac-test"): BranchRecipe(ORIGIN, "mac", "master", "KeyPath", keypath_branch_change_blocker),
     ("little-herd", "mac-test"): BranchRecipe(HERD_ORIGIN, "workload", "main", "Little Herd", herd_change_blocker),
 }
 REQUEST_FIELDS = {"id", "project", "checkType", "branch", "sha", "agent"}
@@ -396,7 +406,8 @@ def branch_manifest(pin, sha, implemented, submission):
     prefixes = branch_policy(submission["project"])
     require(any(branch.startswith(prefix) for prefix in prefixes),
             "branch is outside the approved Linux request namespaces")
-    return dict(portable_revision(pin, sha, implemented), branch=branch)
+    return dict(portable_revision(pin, sha, implemented, revision_policy=BRANCH_REVISION_POLICY),
+                branch=branch)
 
 
 def review_branch_source(work, recipe, baseline, branch, sha, read=git, timeout=180, at_tip=False):
@@ -607,8 +618,8 @@ def manifest(lane):
 def request_manifest(row):
     pin = manifest(row["lane"])
     if "revisionPolicy" in row:
-        require(row["revisionPolicy"] == PORTABLE_REVISION_POLICY, "unknown revision approval policy")
         if row.get("branch"):
+            require(row["revisionPolicy"] == BRANCH_REVISION_POLICY, "unknown branch approval policy")
             request = validate_submission(row["submission"])
             recipe = branch_recipe(request)
             require(row["host"] == "mini" and row["lane"] == recipe.lane
@@ -616,6 +627,7 @@ def request_manifest(row):
                     "branch request changed")
             return branch_manifest(pin, row["sha"], row["implemented"], request)
         require(row["lane"] == "portable", "unknown revision approval lane")
+        require(row["revisionPolicy"] == PORTABLE_REVISION_POLICY, "unknown portable approval policy")
         return portable_revision(pin, row["sha"], row["implemented"])
     return pin
 
@@ -946,7 +958,8 @@ def stage(work, p):
     if "revisionPolicy" in p:
         branch = p.get("branch")
         main = keypath_main(work, branch=branch)
-        review_portable_source(work, p["baseline"], p["sha"], main, branch=branch)
+        changes = keypath_branch_change_blocker if branch else portable_change_blocker
+        review_portable_source(work, p["baseline"], p["sha"], main, branch=branch, changes=changes)
         require(int(git(work, "show", "-s", "--format=%ct", p["sha"])) == p["implemented"],
                 "approved KeyPath commit time changed")
     else:

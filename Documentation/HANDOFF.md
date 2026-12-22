@@ -1,5 +1,13 @@
 # Little Herd — handoff
 
+**Dec 22 · KeyPath portable source review.** The Linux verifier scans
+ordinary Swift files under Sources and Tests as text. PNG fixtures under
+the Mac snapshot test directory may also change between reviewed revisions.
+The Linux coordinator and worker both require policy version 2. Keep the
+existing reviewed baseline and approve each exact commit in Checks. Scripts,
+dependencies, tool configuration, executable files and links still need
+review. The Mac branch submission rule and protocol stay at version 1.
+
 **Dec 21 · iPhone Activity on TestFlight 0.1.0 (8).** The dashboard opens Activity next to VM Lab.
 It groups current checks and agent sessions by Air, Mini, and Linux. Recent
 results are tucked away, and a check’s details show any recorded suggestion,
@@ -575,6 +583,18 @@ sign-in-lost alert, remote CPU measurement, and a Finder-style folder browser
 with a Full Disk Access flow.
 
 ## Hard-won facts
+
+**Some machines must never be logged in to; they report instead (`relay`).** The
+Sandpiper Pi is production: SSH there needs dev mode, and every login pages its
+owner, so a ten-second SSH sampler would fail all day or page all day. It pushes a
+`key=numbers` report outbound every 10 s (sandpiper `deploy/pi/herd-report`) to
+`herd-relay-receiver` on the mini (dotfiles), which keeps the latest at
+`~malpern/.local/state/herd-relay/<name>.txt`. A `.relay` machine's `hostname`/
+`sshUser` name the **relay host**, and `relayReport` names the file, so anything that
+would SSH to "the machine" (actions, folder scanning, resume commands) must refuse a
+relay machine or it lands on the mini. Rates come from the report's own
+`reported_at`, not our clock: reading an unchanged file twice must not read as idle
+CPU (`RelayMetricsSamplerTests` breaks if it does). Older than 60 s means "no report".
 
 **Read every field before trusting one.** This bit twice in a day.
 `raidType: single` does not mean "no redundancy" — it means one RAID group;
