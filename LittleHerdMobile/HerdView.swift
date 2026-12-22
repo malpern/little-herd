@@ -2,12 +2,12 @@ import SwiftUI
 
 /// The herd, laid out the way the Mac dashboard lays it out.
 ///
-/// **The Mac's navigation, held in a hand.** Four lenses along the bottom —
-/// CPU, Memory, Disk, AI — that stay under every screen; the herd as columns,
+/// **The Mac's navigation, held in a hand.** Four lenses in the bottom or side toolbar —
+/// CPU, Memory, Disk, AI — that stay with the dashboard and machine detail; the herd as columns,
 /// each a figure, a thermometer and an animal; and a tap on a column opens that
 /// machine through the same lens. Changing lens on a machine's page re-lenses
 /// the machine rather than returning to the herd, which is what the Mac does
-/// and why the tabs sit outside the navigation stack.
+/// while the system places the toolbar for the current display.
 ///
 /// The path holds machine ids, not machines: a page pushed with a copy of a
 /// machine would freeze at the reading it was opened with while the herd
@@ -16,6 +16,7 @@ struct HerdView: View {
     let client: HerdClient
     @AppStorage("herdLens") private var lens: HerdLens = .cpu
     @State private var choosingWatcher = false
+    @State private var showingLab = false
     @State private var path: [String] = []
     @State private var moveIntent: MoveIntent?
     @State private var askedForNotifications = false
@@ -37,6 +38,12 @@ struct HerdView: View {
             }
             .background(HerdTheme.background.ignoresSafeArea())
             .toolbar {
+                if let snapshot = client.snapshot {
+                    lensToolbar(snapshot)
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("VM Lab", systemImage: "macwindow.on.rectangle") { showingLab = true }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         choosingWatcher = true
@@ -46,22 +53,19 @@ struct HerdView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $showingLab) {
+                MobileLabView(client: client)
+            }
             .navigationDestination(for: String.self) { id in
                 MachineLensView(machineID: id, lens: lens, client: client, onMove: { moveIntent = $0 })
+                    .toolbar {
+                        if let snapshot = client.snapshot {
+                            lensToolbar(snapshot)
+                        }
+                    }
             }
         }
         .tint(HerdTheme.forest)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let snapshot = client.snapshot {
-                HerdLensTabs(
-                    selection: lens,
-                    alarms: alarms(in: snapshot),
-                    onSelect: { chosen in
-                        withAnimation(.smooth(duration: 0.3)) { lens = chosen }
-                    }
-                )
-            }
-        }
         .sheet(isPresented: $choosingWatcher) {
             WatcherPicker(client: client)
         }
@@ -127,9 +131,19 @@ struct HerdView: View {
     }
 
     private func applyHarness() {
+        if ProcessInfo.processInfo.environment["LITTLE_HERD_FIXTURE"] == "1",
+           ProcessInfo.processInfo.environment["LITTLE_HERD_OPEN_LAB"] == "1" {
+            showingLab = true
+        }
         if let raw = ProcessInfo.processInfo.environment["LITTLE_HERD_LENS"],
            let chosen = HerdLens(rawValue: raw) {
             lens = chosen
+        }
+    }
+
+    private func lensToolbar(_ snapshot: HerdWire.Snapshot) -> some ToolbarContent {
+        HerdLensToolbar(selection: lens, alarms: alarms(in: snapshot)) { chosen in
+            withAnimation(.smooth(duration: 0.3)) { lens = chosen }
         }
     }
 
@@ -145,6 +159,17 @@ struct HerdView: View {
     /// "no watcher", "watcher not answering" and "still looking" want three
     /// different things from a person.
     private var waiting: some View {
+        GeometryReader { geometry in
+            let fold = geometry.verticalFold
+            ScrollView {
+                waitingContent
+                    .frame(maxWidth: min(420, fold?.minX ?? 420))
+                    .frame(maxWidth: .infinity, alignment: fold == nil ? .center : .leading)
+            }
+        }
+    }
+
+    private var waitingContent: some View {
         VStack(spacing: 16) {
             Image("chick-laptop")
                 .resizable()
@@ -199,64 +224,69 @@ struct HerdOverview: View {
             let stale = client.lastFetched.map {
                 context.date.timeIntervalSince($0) > Self.staleAfter
             } ?? false
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    OverviewHeader(snapshot: snapshot, lens: lens)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 14)
+            GeometryReader { geometry in
+                let fold = geometry.verticalFold
+                let metricsFirst = geometry.size.height < 440 && geometry.size.width > geometry.size.height
+                let metrics = metricContent(width: geometry.size.width, fold: fold, stale: stale)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        OverviewHeader(snapshot: snapshot, lens: lens)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 14)
 
-                    Divider().padding(.horizontal, 20)
+                        Divider().padding(.horizontal, 20)
 
-                    if let transfers = snapshot.transfers, !transfers.isEmpty {
-                        TransfersStrip(transfers: transfers, machines: snapshot.machines)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 14)
+                        if metricsFirst { metrics }
+                        notices(stale: stale)
+                            .frame(maxWidth: fold.map { $0.minX - 8 } ?? 940, alignment: .leading)
+                        if !metricsFirst { metrics }
+
+                        footer(showsError: !stale)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 24)
                     }
-
-                    let alerts = lensAlerts
-                    if !alerts.isEmpty {
-                        AlertsCallout(alerts: alerts, onOpen: onOpen)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 14)
-                    }
-
-                    if stale {
-                        StaleBanner(since: client.lastFetched, error: client.lastError)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.orange.opacity(0.12),
-                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .padding(.horizontal, 16)
-                            .padding(.top, 14)
-                    }
-
-                    Group {
-                        if lens == .ai {
-                            AIOverview(
-                                snapshot: snapshot,
-                                canWrite: client.canWrite,
-                                onOpen: onOpen,
-                                onMove: onMove
-                            )
-                        } else {
-                            HerdColumnsView(snapshot: snapshot, lens: lens, onOpen: onOpen)
-                        }
-                    }
-                    .saturation(stale ? 0.2 : 1)
-                    // Identity changes between the columns and the list and
-                    // nowhere else: CPU, Memory and Disk are the same columns
-                    // showing different numbers, so the bars slide rather than
-                    // the page being rebuilt on every tab press.
-                    .id(lens == .ai)
-                    .transition(.opacity)
-
-                    footer(showsError: !stale)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .refreshable { await client.refresh() }
             }
-            .refreshable { await client.refresh() }
         }
+    }
+
+    @ViewBuilder
+    private func notices(stale: Bool) -> some View {
+        if let transfers = snapshot.transfers, !transfers.isEmpty {
+            TransfersStrip(transfers: transfers, machines: snapshot.machines)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+        }
+        if !lensAlerts.isEmpty {
+            AlertsCallout(alerts: lensAlerts, onOpen: onOpen)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+        }
+        if stale {
+            StaleBanner(since: client.lastFetched, error: client.lastError)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+        }
+    }
+
+    private func metricContent(width: CGFloat, fold: CGRect?, stale: Bool) -> some View {
+        Group {
+            if lens == .ai {
+                AIOverview(snapshot: snapshot, canWrite: client.canWrite, onOpen: onOpen, onMove: onMove)
+                    .frame(maxWidth: fold.map { $0.minX - 8 } ?? 780, alignment: .leading)
+            } else {
+                HerdColumnsView(snapshot: snapshot, lens: lens, width: width, fold: fold, onOpen: onOpen)
+            }
+        }
+        .saturation(stale ? 0.2 : 1)
+        // CPU, Memory, and Disk keep the same columns when changing lens.
+        .id(lens == .ai)
+        .transition(.opacity)
     }
 
     /// The alerts this lens is about. Unreachable and signed-out machines are
@@ -346,7 +376,11 @@ struct OverviewHeader: View {
 struct HerdColumnsView: View {
     let snapshot: HerdWire.Snapshot
     let lens: HerdLens
+    let width: CGFloat
+    let fold: CGRect?
     let onOpen: (String) -> Void
+    @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 76
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// A NAS that reports only capacity has nothing to say on CPU or
     /// Memory; the Mac leaves it out of those overviews and so does this.
@@ -356,22 +390,41 @@ struct HerdColumnsView: View {
     }
 
     var body: some View {
-        let count = min(max(shown.count, 1), 4)
-        // Top-aligned, so a name that wraps at a large text size makes its own
-        // column taller instead of pushing its figure out of line.
+        Group {
+            if let fold, !shown.isEmpty {
+                let first = (shown.count + 1) / 2
+                HStack(alignment: .top, spacing: 0) {
+                    grid(shown.prefix(first), width: fold.minX)
+                        .frame(width: fold.minX)
+                    Color.clear.frame(width: fold.width, height: 1).accessibilityHidden(true)
+                    grid(shown.dropFirst(first), width: width - fold.maxX)
+                        .frame(width: width - fold.maxX)
+                }
+            } else {
+                grid(shown[...], width: min(width, 940))
+                    .frame(maxWidth: 940)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.top, 24)
+    }
+
+    private func grid(_ machines: ArraySlice<HerdWire.Machine>, width: CGFloat) -> some View {
+        let fittingColumns = max(1, min(machines.count, 4, Int(max(0, width - 18) / (cardWidth + 6))))
+        let count = typeSize.isAccessibilitySize ? 1 : fittingColumns
         let columns = Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: count)
-        LazyVGrid(columns: columns, spacing: 28) {
-            ForEach(shown) { machine in
+        return LazyVGrid(columns: columns, spacing: 24) {
+            ForEach(machines) { machine in
                 Button {
                     onOpen(machine.id)
                 } label: {
                     HerdColumn(machine: machine, lens: lens, blockWidth: blockWidth(count))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("machine-\(machine.id)")
             }
         }
         .padding(.horizontal, 12)
-        .padding(.top, 28)
     }
 
     private func blockWidth(_ count: Int) -> CGFloat {
@@ -387,31 +440,50 @@ struct HerdColumn: View {
     let machine: HerdWire.Machine
     let lens: HerdLens
     var blockWidth: CGFloat = 52
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(spacing: 10) {
-            // Fixed height, so a column showing a word lines up with its
-            // neighbours showing figures.
-            LensValue(machine: machine, lens: lens, font: .system(size: 26, weight: .bold))
-                .frame(height: 34)
-            SegmentedThermometer(value: lens.value(for: machine), blockWidth: blockWidth)
-            VStack(spacing: 4) {
-                MachineAvatar(machine: machine, size: 60)
-                HStack(spacing: 5) {
-                    StateDot(state: machine.state)
-                    Text(machine.shortName)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+        Group {
+            if typeSize.isAccessibilitySize {
+                HStack(spacing: 10) {
+                    MachineAvatar(machine: machine, size: 42)
+                    machineName
+                    Spacer(minLength: 4)
+                    LensValue(machine: machine, lens: lens, font: .body.bold())
+                    SegmentedThermometer(
+                        value: lens.value(for: machine), blockWidth: 14, blockHeight: 3, spacing: 1
+                    )
+                }
+                .padding(.horizontal, 8)
+            } else {
+                VStack(spacing: 10) {
+                    // Align ordinary readings while letting larger text expand.
+                    LensValue(machine: machine, lens: lens, font: .title2.bold())
+                        .frame(minHeight: 34)
+                    SegmentedThermometer(value: lens.value(for: machine), blockWidth: blockWidth)
+                    VStack(spacing: 4) {
+                        MachineAvatar(machine: machine, size: 60)
+                        machineName
+                    }
+                    .padding(.top, 4)
                 }
             }
-            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(machine.name), \(accessibilityValue)")
         .accessibilityAddTraits(.isButton)
+    }
+
+    private var machineName: some View {
+        HStack(spacing: 5) {
+            StateDot(state: machine.state)
+            Text(machine.shortName)
+                .font(.subheadline.weight(.medium))
+                .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .center)
+                .lineLimit(2)
+        }
     }
 
     private var accessibilityValue: String {

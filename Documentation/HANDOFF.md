@@ -1,5 +1,24 @@
 # Little Herd — handoff
 
+**Little Herd iPhone 0.1.0 build 7.** The iPhone app uses the native metric
+toolbar, portrait and landscape orientations, and a machine grid that
+uses the window width and keeps controls on either side of an active
+vertical fold. Machine and VM Lab details use Apple's split arrangement
+on roomy displays, including the tabletop fold. Narrow windows and
+accessibility sizes keep continuous scrolling. The Watcher sheet and
+selected machine stay open across display changes.
+
+Build 7 combines the iPhone VM Lab from #53 and the Duo layouts from #57. In Xcode
+27.3 Device Hub, verified the cover and inner displays in both
+orientations, book and tabletop, machine lens changes, VM Lab, Watcher
+pairing, and a fixture Move review. Added automated checks for compact,
+wide, book, and tabletop window geometry. Verified live landscape Split
+View beside Files. The dashboard, machine details, and Lab lanes and queue
+fit the half-width pane. Lab rows stack when text and status do not fit
+side by side, including at the largest accessibility size. The selected
+Mini and Memory lens stay open when rotating back to the full inner
+display. Physical iPhone Duo verification is pending.
+
 **Dec 21 · Little Herd 0.1.94.** Sparkle build 98 shipped from
 `5c0040d` after #54 and #55. The Xcode release suite recorded 953 passes,
 five skips, and zero failures. Verified the notarized bundle, bundled CLI

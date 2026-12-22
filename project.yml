@@ -58,9 +58,8 @@ targets:
       - sdk: IOKit.framework
       - sdk: libsqlite3.tbd
       - package: Sparkle
-  # The phone. It compiles exactly one file from the Mac app — HerdWire.swift,
-  # the wire types — and nothing else, on purpose: everything the phone knows
-  # about the herd arrives as JSON from a watcher Mac. See HerdServer.swift.
+  # The phone shares the wire types and reads JSON from a watcher Mac.
+  # Sampling stays on macOS. See HerdServer.swift.
   LittleHerdMobile:
     type: application
     platform: iOS
@@ -68,15 +67,19 @@ targets:
     sources:
       - path: LittleHerdMobile
       - path: LittleHerd/HerdWire.swift
+      - path: LittleHerd/LabSnapshot.swift
     info:
       path: LittleHerdMobile/Info.plist
       properties:
         CFBundleDisplayName: Little Herd
         CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "5"
+        CFBundleVersion: "7"
         HerdAPNSEnvironment: "$(HERD_APNS_ENVIRONMENT)"
         UILaunchScreen: {}
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: >-
           Little Herd looks for the Mac that watches your herd on this network,

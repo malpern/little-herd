@@ -20,25 +20,26 @@ struct MachineLensView: View {
     var body: some View {
         Group {
             if let machine = client.snapshot?.machines.first(where: { $0.id == machineID }) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                HerdResponsiveDetail {
+                    ScrollView {
                         MachineLensHero(machine: machine, lens: lens)
-                            .padding(.horizontal, 20)
-                            .padding(.top, 8)
-                            .padding(.bottom, 20)
-                        Divider().padding(.horizontal, 20)
-                        MachineLensDetail(
-                            machine: machine,
-                            lens: lens,
-                            snapshot: client.snapshot,
-                            canWrite: client.canWrite,
-                            onMove: onMove
-                        )
-                            .padding(.top, 8)
-                            .padding(.bottom, 32)
+                            .padding(20)
                     }
-                    .animation(.smooth(duration: 0.3), value: lens)
+                } secondary: {
+                    ScrollView { detail(machine) }
+                } compact: {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            MachineLensHero(machine: machine, lens: lens)
+                                .padding(.horizontal, 20)
+                                .padding(.top, 8)
+                                .padding(.bottom, 20)
+                            Divider().padding(.horizontal, 20)
+                            detail(machine)
+                        }
+                    }
                 }
+                .animation(.smooth(duration: 0.3), value: lens)
                 .refreshable { await client.refresh() }
                 .navigationTitle(machine.name)
             } else {
@@ -51,6 +52,12 @@ struct MachineLensView: View {
         }
         .background(HerdTheme.background.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
+    }
+    private func detail(_ machine: HerdWire.Machine) -> some View {
+        MachineLensDetail(machine: machine, lens: lens, snapshot: client.snapshot,
+                          canWrite: client.canWrite, onMove: onMove)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
     }
 }
 
