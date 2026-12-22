@@ -358,18 +358,23 @@ inspector for the revision and blocker. Review again after addressing it.
 
 The Mini resolves merged KeyPath master and compares its tree with the
 operator-reviewed `keypath.json` baseline without checking out anything.
-Ordinary Swift app and test files, app translations, and the reviewed
-documentation paths can change without updating that baseline. A change
-to a submodule, lockfile, runner, toolchain, or other input needs operator
-review. File mode changes to scripts, links or gitlinks also need review.
+Regular Swift files in `Sources/` and `Tests/`, PNG fixtures in
+`Tests/KeyPathSnapshotTests/__Snapshots__/`, app translations, and the
+reviewed documentation paths can change without updating that baseline.
+The Linux verifier scans Swift text and does not compile the Mac targets
+or run their snapshot tests. A change to a submodule, lockfile, runner,
+toolchain, or other input still needs operator review. Executable files,
+symlinks, and gitlinks are excluded from these exceptions.
 The approval is for the exact commit, and the Linux worker independently
 checks the same review, branch ancestry, and checkout identity. A subsequent
 merge leaves the approved check eligible while its commit stays on the
 merged branch. A changed review requires a new plan.
 
 Install matching coordinator and Linux worker versions before using this
-lane. The worker handshake returns the review identity and protocol version.
-The KeyPath Mac lane continues to use its separate exact-tip requirement.
+lane. Policy version 2 keeps the existing baseline file and requires a fresh
+plan for approvals prepared under version 1. The KeyPath Mac lane keeps
+its exact-tip requirement. Linux submissions for a Mac branch check retain
+their existing branch policy and approval format.
 
 ### Little Herd portable worker
 
