@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "at": 1700000000,
+  "lanes": [
+    {"provider":"parallels","limit":2,"occupied":2},
+    {"provider":"tart","limit":1,"occupied":0}
+  ],
+  "guests": [
+    {"id":"cbx_0123456789ab","provider":"parallels","state":"ready","macOS":"27","tenant":"keypath","requester":"codex","createdAt":1699999750,"expiresAt":1700002600,"countsTowardCapacity":true,"cleanupFailed":false,
+      "check":{"kind":"keypath-virtual-remap","status":"running","milestone":"baseline-verified","confirmedAt":1699999997,"startedAt":1699999988,"typical":{"lowSeconds":15,"highSeconds":30,"sampleCount":3,"source":"baseline"}}},
+    {"id":"cbx_bbbbbbbbbbbb","provider":"parallels","state":"settling","macOS":"27","tenant":"typover","requester":"claude","createdAt":1699999919,"expiresAt":1700002600,"countsTowardCapacity":true,"cleanupFailed":false}
+  ],
+  "waiting": [{"id":"request-3","provider":"parallels","tenant":"keypath","macOS":"27","requester":"claude","since":1699999970}],
+  "admitting": [],
+  "health":{"diskFreeGiB":1534,"diskReserveGiB":100,"overdue":0,"cleanupFailed":0,"parallelsSession":true}
+}

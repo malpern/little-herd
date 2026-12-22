@@ -247,6 +247,18 @@ final class HerdClient {
         }
     }
 
+    func readLab() async throws -> LabSnapshot {
+        let data: Data
+        if fixture != nil, let url = Bundle.main.url(forResource: "fixture-lab", withExtension: "json") {
+            data = try Data(contentsOf: url)
+        } else {
+            data = try await signedRequest(method: "GET", path: "/vm-lab", body: Data())
+        }
+        let reading = try HerdWire.decoder().decode(LabSnapshot.self, from: data)
+        guard reading.version == 1 else { throw CocoaError(.coderInvalidValue) }
+        return reading
+    }
+
     // MARK: - Writes
 
     /// Whether the current watcher takes moves at all. An older watcher, or
