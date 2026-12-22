@@ -76,7 +76,10 @@ targets:
         CFBundleVersion: "5"
         HerdAPNSEnvironment: "$(HERD_APNS_ENVIRONMENT)"
         UILaunchScreen: {}
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: >-
           Little Herd looks for the Mac that watches your herd on this network,

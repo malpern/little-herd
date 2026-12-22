@@ -1,5 +1,24 @@
 # Little Herd — handoff
 
+**iPhone Duo layout candidate.** The iPhone app uses the native metric
+toolbar, portrait and landscape orientations, and a machine grid that
+uses the window width and keeps controls on either side of an active
+vertical fold. Machine and VM Lab details use Apple's split arrangement
+on roomy displays, including the tabletop fold. Narrow windows and
+accessibility sizes keep continuous scrolling. The Watcher sheet and
+selected machine stay open across display changes.
+
+The candidate is based on the iPhone VM Lab branch from #53. In Xcode
+27.3 Device Hub, verified the cover and inner displays in both
+orientations, book and tabletop, machine lens changes, VM Lab, Watcher
+pairing, and a fixture Move review. Added automated checks for compact,
+wide, book, and tabletop window geometry. Verified live landscape Split
+View beside Files. The dashboard, machine details, and Lab lanes and queue
+fit the half-width pane. Lab rows stack when text and status do not fit
+side by side, including at the largest accessibility size. The selected
+Mini and Memory lens stay open when rotating back to the full inner
+display. Physical hardware and TestFlight distribution are pending.
+
 **VM Lab timing and iPhone relay.** Mac guest cards keep setup and remap
 elapsed times separate from lease expiry. Typical ranges describe total
 duration for their own recipe. In the separate iPhone companion, VM Lab

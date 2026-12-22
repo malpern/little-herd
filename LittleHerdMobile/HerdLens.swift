@@ -172,69 +172,25 @@ struct SegmentedThermometer: View {
 /// Four words, all visible, the current one a place rather than a value in a
 /// control. It stays under every screen, and pressing it re-lenses whatever
 /// is showing instead of throwing you back to the herd, exactly as on the Mac.
-struct HerdLensTabs: View {
+struct HerdLensToolbar: ToolbarContent {
     let selection: HerdLens
-    var alarms: [HerdLens: ThermometerBand] = [:]
+    let alarms: [HerdLens: ThermometerBand]
     let onSelect: (HerdLens) -> Void
 
-    @Namespace private var pill
-
-    var body: some View {
-        HStack(spacing: 4) {
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .bottomBar) {
             ForEach(HerdLens.allCases) { lens in
-                tab(lens)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .background(alignment: .top) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.09))
-                .frame(height: 1)
-        }
-        .background(HerdTheme.background.opacity(0.94))
-        .background(.bar)
-    }
-
-    private func tab(_ lens: HerdLens) -> some View {
-        let isSelected = lens == selection
-        return Button {
-            onSelect(lens)
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: lens.symbol)
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(height: 22)
-                    .overlay(alignment: .topTrailing) {
-                        if let band = alarms[lens] {
-                            Circle()
-                                .fill(band.color)
-                                .frame(width: 7, height: 7)
-                                .offset(x: 6, y: -1)
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                    }
-                Text(lens.title)
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .foregroundStyle(isSelected ? HerdTheme.forest : Color.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(HerdTheme.loadTeal.opacity(0.14))
-                        .matchedGeometryEffect(id: "pill", in: pill)
+                Button {
+                    onSelect(lens)
+                } label: {
+                    Label(lens.title, systemImage: lens.symbol)
                 }
+                .tint(selection == lens ? HerdTheme.forest : alarms[lens]?.color ?? .secondary)
+                .accessibilityLabel(label(for: lens))
+                .accessibilityAddTraits(selection == lens ? .isSelected : [])
+                .accessibilityIdentifier("lens-\(lens.rawValue)")
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .animation(.snappy(duration: 0.22), value: selection)
-        .animation(.smooth(duration: 0.25), value: alarms)
-        .accessibilityLabel(label(for: lens))
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     private func label(for lens: HerdLens) -> String {
