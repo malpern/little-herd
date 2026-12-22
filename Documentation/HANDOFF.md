@@ -1,5 +1,10 @@
 # Little Herd — handoff
 
+**VM Lab in Work Placement.** Live, Checks and VM Lab are adjacent pages
+in the Work Placement sidebar. Window → VM Lab selects the same page.
+The toolbar refreshes the lab when it is selected, and the lease inspector
+opens from its guest card.
+
 **Dec 21 · VM Lab timing rollout.** VM Lab is at `28e2696` on the Mini.
 Little Herd 0.1.93 build 97 shipped through Sparkle at `42d6be7` and was
 verified on both Macs after all 958 release tests passed. The deployed feed
@@ -42,9 +47,8 @@ VM Lab’s versioned snapshot through the Mini console account. The view shows
 real Parallels and Tart capacity, leases, visible admission waiters and the
 clone volume and console checks. A request with a stable ID moves from waiting
 through admission into its slot as the controller records the change. Reduce
-Motion disables the move. Work Placement → VM Lab opens the separate
-400-point window with stacked provider cards. Click a guest to open its lease
-details in a sheet.
+Motion disables the move. Work Placement → VM Lab shows stacked provider
+cards. Click a guest to open its lease details in a sheet.
 Older leases can lack a requester label. The lab returns capacity-busy rather
 than retaining calls in a durable job queue. Run the richer VM Lab doctor when
 investigating health. VM Lab PR #57 is installed on the Mini console account
