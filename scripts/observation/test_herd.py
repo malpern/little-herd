@@ -336,6 +336,34 @@ def ci_checks(case):
         assert not feed["projects"][1]["available"]
 
 
+
+def portable_policy(project):
+    rows = {host: {"error": "unreachable"} for host in h["ROLES"]}
+    linux = dict.fromkeys(h["FIELDS"], 0)
+    linux.update(at=100, pressure=1, idlePct=80, freeGiB=100,
+                 tools={"at": 100, "rust": "1.100.1", "projects": {}})
+    rows["linux"] = linux
+    spec = dict(id=project, lanes=["full"], requires={"swift": "6.4.4"})
+
+    def decision(now=100, needs=None):
+        return h["plan"](rows, "portable", now, needs, spec)
+
+    assert decision()["inspectNext"] == "linux"
+    assert decision()["checkType"] == "portable"
+    assert decision(191)["inspectNext"] == "wait"
+    linux["freeGiB"] = 25
+    assert decision()["reasons"]["linux"] == ["disk reserve"]
+    linux["freeGiB"] = 100
+    linux["tools"]["rust"] = None
+    if project == "keypath":
+        assert decision()["reasons"]["linux"] == ["requires rust 1.100.1"]
+        assert decision(needs={"rust": "1.96.0"})["inspectNext"] == "wait"
+    else:
+        assert decision()["inspectNext"] == "linux"
+    rows["linux"] = {"error": "unreachable"}
+    assert decision()["inspectNext"] == "wait"
+
+
 if __name__ == "__main__":
     cases = list(range(41))
     random.shuffle(cases)
@@ -344,4 +372,7 @@ if __name__ == "__main__":
         ci_cases = ["exact revision", "job unavailable", "partial outage"]
         random.shuffle(ci_cases)
         list(executor.map(ci_checks, ci_cases))
-    print(len(cases) + len(ci_cases), "observation checks passed")
+        projects = ["keypath", "little-herd"]
+        random.shuffle(projects)
+        list(executor.map(portable_policy, projects))
+    print(len(cases) + len(ci_cases) + len(projects), "observation checks passed")

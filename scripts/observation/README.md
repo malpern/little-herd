@@ -284,6 +284,11 @@ herd job status ID
 herd live
 ```
 
+`herd plan portable --project keypath` and `herd plan portable --project little-herd`
+show Linux capacity for the reviewed recipe. Both agent hooks can surface that
+candidate from the cached readings and point to `herd job plan portable` for a
+reviewable check. The check still needs an exact source review and manual approval.
+
 A plan-set returns a batch ID and a separate reviewable ID, revision, host and
 reason for each check. It starts no jobs. Review and approve each ID individually.
 In Work Placement, choose **Checks → More → Review Mac and Linux Checks…** for

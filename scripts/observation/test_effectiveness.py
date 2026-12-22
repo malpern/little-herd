@@ -226,9 +226,47 @@ def scenario(provider):
         assert h["summary"](root, 700000, None)["passed"] is None
 
 
+def portable_guidance(case):
+    provider, project = case
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        observer = h["H"]
+        rows = {host: dict.fromkeys(observer["FIELDS"], 0) for host in observer["ROLES"]}
+        profile = dict(root=str(root / project), lanes=["full"], requires={"swift": "6.4.4"})
+        for host, row in rows.items():
+            row.update(at=100, pressure=1, idlePct=80, freeGiB=150, slots=4)
+            row["tools"] = dict(at=100, wrapper=True, rust="1.100.1",
+                                projects={project: {"swift": "6.4.4"}} if host != "linux" else {})
+        prompt = dict(hook_event_name="UserPromptSubmit", cwd=profile["root"],
+                      session_id="fixture", prompt="PRIVATE")
+
+        def deliver(payload):
+            return h["guidance"](payload, 100, provider, root / "events", {project: profile},
+                                 rows, observer["plan"])["hookSpecificOutput"]["additionalContext"]
+
+        command = f"herd job plan portable --project {project} --agent {provider}"
+        context = deliver(prompt)
+        assert "suggests mini" in context and "portable check, prefer Linux" in context
+        assert command in context and "ask for manual approval" in context
+        assert "herd job plan-set portable,mac-test" in context
+        assert "PRIVATE" not in context
+        build = dict(prompt, hook_event_name="PreToolUse", tool_name="Bash",
+                     tool_input={"command": "build-slot swift test --filter PRIVATE"})
+        context = deliver(build)
+        assert "For subsequent work only" in context and command in context
+        assert "PRIVATE" not in context and "herd job approve" not in context
+        rows["linux"]["at"] = 9
+        assert command not in deliver(prompt)
+        records = h["local_events"](root / "events", "air", 100)
+        assert not any(event.get("target") == "linux" for event in records)
+
+
 if __name__ == "__main__":
     cases = list(h["PROVIDERS"])
     random.shuffle(cases)
-    with ThreadPoolExecutor(2) as pool:
+    portable_cases = [(provider, project) for provider in cases for project in ("keypath", "little-herd")]
+    random.shuffle(portable_cases)
+    with ThreadPoolExecutor(4) as pool:
         list(pool.map(scenario, cases))
+        list(pool.map(portable_guidance, portable_cases))
     print("Both provider adoption scenarios passed")
