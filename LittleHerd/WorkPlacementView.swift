@@ -16,10 +16,13 @@ import UserNotifications
     @main
     struct WorkPilot: App {
         private let alerts = PickupAlerts()
+        @State private var selection: String? = WorkPlacementView.initialSelection
         init() { UNUserNotificationCenter.current().delegate = alerts }
         var body: some Scene {
-            Window("Work Placement", id: "placement") { WorkPlacementView() }
-                .defaultSize(width: 920, height: 650)
+            Window("Work Placement", id: "placement") {
+                WorkPlacementView(selection: $selection)
+            }
+            .defaultSize(width: 920, height: 650)
         }
     }
 #endif
@@ -92,13 +95,20 @@ enum WorkReader {
 }
 
 struct WorkPlacementView: View {
+    static let labSelection = ".lab"
+
+    static var initialSelection: String {
+        if CommandLine.arguments.contains("--effectiveness") { return ".impact" }
+        if CommandLine.arguments.contains("--handoffs") { return ".moves" }
+        return ".live"
+    }
+
     #if !HERD_WORK
         var monitor: MonitorModel?
-        @Environment(\.openWindow) private var openWindow
     #endif
+    @Binding var selection: String?
     @State private var snapshot: WorkSnapshot?
     @State private var report: WorkReport?
-    @State private var selection: String? = CommandLine.arguments.contains("--effectiveness") ? ".impact" : CommandLine.arguments.contains("--handoffs") ? ".moves" : ".live"
     @State private var chosenMove: String?
     @State private var moves: HandoffFeed?
     @State private var offline = false
@@ -122,7 +132,7 @@ struct WorkPlacementView: View {
                           "full": "Full build", "focused": "Focused check", "simulator": "Simulator", "portable": "Portable check"]
     private var history: Bool { selection == ".history" }
     private var query: [String] {
-        if selection == ".live" || selection == ".updates" { return [] }
+        if selection == ".live" || selection == ".updates" || selection == Self.labSelection { return [] }
         if selection == ".impact" || selection == ".moves" || selection == ".jobs" { return ["dashboard", "--fleet"] }
         if history { return ["report"] }
         var args = ["dashboard"]
@@ -152,19 +162,11 @@ struct WorkPlacementView: View {
             List(selection: $selection) {
                 Section {
                     Label("Live", systemImage: "waveform.path.ecg").tag(".live")
+                    Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
                     #if !HERD_WORK
-                        Button {
-                            openWindow(id: LittleHerdWindowID.lab)
-                        } label: {
-                            Label("VM Lab", systemImage: "macwindow.on.rectangle")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Open the VM Lab window")
+                        Label("VM Lab", systemImage: "macwindow.on.rectangle").tag(Self.labSelection)
                     #endif
                     Label("Updates", systemImage: "arrow.down.circle").tag(".updates")
-                    Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
                     Label("Handoffs", systemImage: "arrow.right.arrow.left").badge(incoming == nil ? 0 : 1).tag(".moves")
                     Label("Effectiveness", systemImage: "chart.line.uptrend.xyaxis").tag(".impact")
                     Label("Machine Activity", systemImage: "chart.bar").tag(".history")
@@ -180,7 +182,11 @@ struct WorkPlacementView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 250)
         } detail: {
             Group {
-                if selection == ".updates" {
+                if selection == Self.labSelection {
+                    #if !HERD_WORK
+                        LabBoard(monitor: monitor, revision: revision)
+                    #endif
+                } else if selection == ".updates" {
                     PlacementUpdates(revision: revision)
                 } else if selection == ".live" {
                     #if HERD_WORK
@@ -229,7 +235,7 @@ struct WorkPlacementView: View {
             .navigationTitle("Work Placement")
             .toolbar {
                 Button { revision += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .keyboardShortcut("r").help("Refresh checks and machine availability")
+                    .keyboardShortcut("r").help("Refresh the current view")
             }
         }
         .frame(minWidth: 840, minHeight: 620)

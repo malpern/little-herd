@@ -12,13 +12,13 @@ extension LabSnapshot.Check.Phase {
 
 struct LabBoard: View {
     let monitor: MonitorModel?
+    let revision: Int
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var route
     @State private var reading: LabSnapshot?
     @State private var unavailable = false
     @State private var inspectedGuest: LabSnapshot.Guest?
-    @State private var revision = 0
 
     var body: some View {
         Group {
@@ -33,14 +33,8 @@ struct LabBoard: View {
                 ProgressView("Connecting to VM Lab")
             }
         }
-        .toolbar {
-            Button {
-                revision += 1
-            } label: {
-                Label("Refresh", systemImage: "arrow.clockwise")
-            }
-            .keyboardShortcut("r")
-        }
+        .onAppear { monitor?.activate(.vmLab) }
+        .onDisappear { monitor?.deactivate(.vmLab) }
         .sheet(item: $inspectedGuest) { selected in
             inspector(reading?.guests.first { $0.id == selected.id } ?? selected)
                 .frame(width: 320)
@@ -57,9 +51,9 @@ struct LabBoard: View {
             admission(reading)
             health(reading.health)
         }
-        .padding(14)
+        .padding(18)
         .frame(maxWidth: 460)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func refresh() async {
