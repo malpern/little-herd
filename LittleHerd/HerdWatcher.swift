@@ -123,6 +123,8 @@ final class HerdWatcher {
                     devices.setPush(registration, for: deviceID)
                 }
             )
+            let lab = LabSnapshotSource()
+            server.labProvider = { await lab.snapshot() }
             self.server = server
             model.alerts.relay = { [push] title, body, machine, alert, recovery in
                 push.send(title: title, body: body, machine: machine, alert: alert, recovery: recovery)
