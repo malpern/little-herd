@@ -1,5 +1,10 @@
 # Little Herd — handoff
 
+**Native macOS disclosures.** Work Placement and Settings use AppKit
+disclosure triangles for inline details. The agent groups, storage volumes,
+and folder rows use the same native control. Row labels still open the same
+content and the folder scans remain on demand.
+
 **VM Lab in Work Placement.** Live, Checks and VM Lab are adjacent pages
 in the Work Placement sidebar. Window → VM Lab selects the same page.
 The toolbar refreshes the lab when it is selected, and the lease inspector

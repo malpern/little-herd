@@ -116,6 +116,7 @@ struct LittleHerdApp: App {
                 machineStore: machineStore,
                 onConfigurationsChanged: model.applyConfigurations
             )
+                .disclosureGroupStyle(MacDisclosureGroupStyle())
                 .toolbar(removing: .title)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
@@ -140,6 +141,7 @@ struct LittleHerdApp: App {
 
         Window("Work Placement", id: LittleHerdWindowID.placement) {
             WorkPlacementView(monitor: model, selection: $placementSelection)
+                .disclosureGroupStyle(MacDisclosureGroupStyle())
         }
         .handlesExternalEvents(matching: ["live", "handoff", "updates"])
         .defaultSize(width: 920, height: 650)
@@ -178,6 +180,7 @@ struct LittleHerdApp: App {
                 herdWatcher: herdWatcher,
                 onConfigurationsChanged: model.applyConfigurations
             )
+            .disclosureGroupStyle(MacDisclosureGroupStyle())
         }
     }
 }

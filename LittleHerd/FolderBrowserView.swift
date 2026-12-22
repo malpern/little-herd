@@ -192,11 +192,51 @@ private struct FolderRowView: View {
             Color.clear.frame(width: CGFloat(row.depth) * 14, height: 1)
 
             if row.entry.isDirectory {
-                DisclosureChevron(isExpanded: model.isExpanded(row.entry.path))
+                MacDisclosureButton(
+                    isExpanded: Binding(
+                        get: { model.isExpanded(row.entry.path) },
+                        set: { expanded in
+                            if expanded != model.isExpanded(row.entry.path) {
+                                model.toggle(row.entry.path)
+                            }
+                        }
+                    ),
+                    accessibilityName: row.entry.name
+                )
+                .frame(width: 14, height: 14)
             } else {
-                Color.clear.frame(width: 10)
+                Color.clear.frame(width: 14)
             }
 
+            rowContent
+        }
+        .font(.caption)
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        // **SwiftUI's own `.contextMenu`, deliberately, and not this project's
+        // `AppKitContextMenu`.** That one exists because `NSMenuItem` can draw
+        // an image where SwiftUI drops it — and it is hosted in an overlay,
+        // which has twice now swallowed the events of whatever it covers: the
+        // herd lost its click that way, and an agent card its tooltip. These
+        // items carry no icons, so none of that is worth paying for, and the
+        // row underneath keeps the tap that opens it.
+        .contextMenu {
+            if isLocal {
+                Button("Open in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting(
+                        [URL(fileURLWithPath: row.entry.path)]
+                    )
+                }
+            }
+            Button("Copy Path") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(row.entry.path, forType: .string)
+            }
+        }
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: 6) {
             Image(systemName: row.entry.isDirectory ? "folder.fill" : "doc")
                 .font(.system(size: 10))
                 .foregroundStyle(MetricKind.disk.color)
@@ -222,55 +262,10 @@ private struct FolderRowView: View {
                 .monospacedDigit()
                 .frame(width: 58, alignment: .trailing)
         }
-        .font(.caption)
-        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onTapGesture {
             guard row.entry.isDirectory else { return }
             model.toggle(row.entry.path)
         }
-        // **SwiftUI's own `.contextMenu`, deliberately, and not this project's
-        // `AppKitContextMenu`.** That one exists because `NSMenuItem` can draw
-        // an image where SwiftUI drops it — and it is hosted in an overlay,
-        // which has twice now swallowed the events of whatever it covers: the
-        // herd lost its click that way, and an agent card its tooltip. These
-        // items carry no icons, so none of that is worth paying for, and the
-        // row underneath keeps the tap that opens it.
-        .contextMenu {
-            if isLocal {
-                Button("Open in Finder") {
-                    // Selecting rather than opening: for a folder this reveals
-                    // it inside its parent with the folder highlighted, which
-                    // is what "where is this?" means, and for a file it is the
-                    // only sensible answer.
-                    NSWorkspace.shared.activateFileViewerSelecting(
-                        [URL(fileURLWithPath: row.entry.path)]
-                    )
-                }
-            }
-            Button("Copy Path") {
-                // Always offered, because it is the one thing that is useful
-                // whichever machine this is: a path from the mini is what you
-                // paste after `ssh mini`.
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(row.entry.path, forType: .string)
-            }
-        }
-    }
-}
-
-/// The Finder's triangle, turning rather than swapping, so opening a folder
-/// reads as one movement.
-private struct DisclosureChevron: View {
-    let isExpanded: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 8, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .rotationEffect(.degrees(isExpanded ? 90 : 0))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isExpanded)
-            .frame(width: 10)
     }
 }

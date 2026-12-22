@@ -342,69 +342,60 @@ struct MachineStoragePane: View {
             ForEach(volumes) { volume in
                 let browser = browser(for: volume)
                 let scanPath = scanPath(for: volume)
-                MetricDetailRow(
-                    // A volume the machine considers degraded says so here, so
-                    // the row is not merely a capacity bar on failing hardware.
-                    symbolName: volume.health.map(\.symbolName) ?? "internaldrive",
-                    tint: volume.health.map(\.tint) ?? MetricKind.disk.color,
-                    // A triangle, so the row looks like something that opens.
-                    // Without one there is nothing to say the list is there.
-                    title: Text(
-                        Image(
-                            systemName: browser.isExpanded(scanPath)
-                                ? "chevron.down"
-                                : "chevron.right"
-                        )
-                    )
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        + Text("  ") + Text(volume.name),
-                    subtitle: Text(capacityDescription(for: volume)),
-                    value: Text(
-                        volume.usedPercent / 100,
-                        format: .percent.precision(.fractionLength(0))
-                    )
-                ) {
-                    // A bar makes "how full" scannable in a way a number is not.
-                    Capsule()
-                        .fill(.quaternary)
-                        .frame(width: 42, height: 4)
-                        .overlay(alignment: .leading) {
-                            Capsule()
-                                .fill(volume.usedPercent >= 90
-                                    ? Color.orange
-                                    : MetricKind.disk.color)
-                                .frame(
-                                    width: 42 * volume.usedPercent / 100,
-                                    height: 4
-                                )
-                        }
-                }
-                // Only for this Mac: a remote machine's mount path either does
-                // not exist here or, worse, names something different.
-                .contextMenu {
-                    if machine.isLocal, let path = volume.mountPath
-                        .components(separatedBy: ", ").first
-                    {
-                        Button("Reveal in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting(
-                                [URL(fileURLWithPath: path)]
-                            )
+                DisclosureGroup(isExpanded: Binding(
+                    get: { browser.isExpanded(scanPath) },
+                    set: { expanded in
+                        if expanded != browser.isExpanded(scanPath) {
+                            browser.toggle(scanPath, isRoot: true)
                         }
                     }
-                }
-                // Opens whatever the machine can offer: a list, or the reason
-                // there is none. A row that does nothing when tapped teaches
-                // people not to tap it.
-                .onTapGesture { browser.toggle(scanPath, isRoot: true) }
-
-                if browser.isExpanded(scanPath) {
+                )) {
                     FolderBrowserView(
                         model: browser,
                         path: scanPath,
                         isLocal: machine.isLocal
                     )
-                        .padding(.leading, 10)
+                } label: {
+                    MetricDetailRow(
+                        // A volume the machine considers degraded says so here, so
+                        // the row is not merely a capacity bar on failing hardware.
+                        symbolName: volume.health.map(\.symbolName) ?? "internaldrive",
+                        tint: volume.health.map(\.tint) ?? MetricKind.disk.color,
+                        title: Text(volume.name),
+                        subtitle: Text(capacityDescription(for: volume)),
+                        value: Text(
+                            volume.usedPercent / 100,
+                            format: .percent.precision(.fractionLength(0))
+                        )
+                    ) {
+                        // A bar makes "how full" scannable in a way a number is not.
+                        Capsule()
+                            .fill(.quaternary)
+                            .frame(width: 42, height: 4)
+                            .overlay(alignment: .leading) {
+                                Capsule()
+                                    .fill(volume.usedPercent >= 90
+                                        ? Color.orange
+                                        : MetricKind.disk.color)
+                                    .frame(
+                                        width: 42 * volume.usedPercent / 100,
+                                        height: 4
+                                    )
+                            }
+                    }
+                    // Only for this Mac: a remote machine's mount path either does
+                    // not exist here or, worse, names something different.
+                    .contextMenu {
+                        if machine.isLocal, let path = volume.mountPath
+                            .components(separatedBy: ", ").first
+                        {
+                            Button("Reveal in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting(
+                                    [URL(fileURLWithPath: path)]
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
