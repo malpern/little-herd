@@ -17,6 +17,7 @@ struct HerdView: View {
     @AppStorage("herdLens") private var lens: HerdLens = .cpu
     @State private var choosingWatcher = false
     @State private var showingLab = false
+    @State private var showingActivity = false
     @State private var path: [String] = []
     @State private var moveIntent: MoveIntent?
     @State private var askedForNotifications = false
@@ -41,7 +42,8 @@ struct HerdView: View {
                 if let snapshot = client.snapshot {
                     lensToolbar(snapshot)
                 }
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Activity", systemImage: "waveform.path") { showingActivity = true }
                     Button("VM Lab", systemImage: "macwindow.on.rectangle") { showingLab = true }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -53,6 +55,9 @@ struct HerdView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $showingActivity) {
+                MobileActivityView(client: client)
+            }
             .navigationDestination(isPresented: $showingLab) {
                 MobileLabView(client: client)
             }
@@ -134,6 +139,10 @@ struct HerdView: View {
         if ProcessInfo.processInfo.environment["LITTLE_HERD_FIXTURE"] == "1",
            ProcessInfo.processInfo.environment["LITTLE_HERD_OPEN_LAB"] == "1" {
             showingLab = true
+        }
+        if ProcessInfo.processInfo.environment["LITTLE_HERD_FIXTURE"] == "1",
+           ProcessInfo.processInfo.environment["LITTLE_HERD_OPEN_ACTIVITY"] == "1" {
+            showingActivity = true
         }
         if let raw = ProcessInfo.processInfo.environment["LITTLE_HERD_LENS"],
            let chosen = HerdLens(rawValue: raw) {

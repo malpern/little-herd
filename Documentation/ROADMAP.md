@@ -283,6 +283,7 @@ Details for each are in `HANDOFF.md` under "Next".
 | ----------------------------------------------------------- | --------- | ---------------------------------------------------------------------------- |
 | A watcher that keeps running without the app open (item 18) | `doing`   | Alerts with nobody looking                                                   |
 | Warnings before the drop                                    | `todo`    | Say what a move will refuse while dragging                                   |
+| iPhone Activity                                              | `doing`   | Read-only board and details, then verify one linked KeyPath check on the phone |
 | Quieter stall alerts                                        | `todo`    | Don't call a session stalled while it is thinking                            |
 | Provider interfaces first                                   | `todo`    | Codex App Server thread metadata, `claude agents --json` before our probes   |
 | Release verification                                        | `todo`    | A throwaway transfer per provider on the current macOS; keep macOS 15 checks |
@@ -298,12 +299,12 @@ Check at the start of any session that touches moves, transport or sessions:
 `gh issue view <n> --repo <repo> --json state,updatedAt,comments`, and look for
 an answer from the vendor. Update the dates here.
 
-| Issue                                                                                  | Asks for                                | State, 15 November 2026                                                     |
+| Issue                                                                                  | Asks for                                | State, 21 December 2026                                                     |
 | -------------------------------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------- |
-| [anthropics/claude-code#11455](https://github.com/anthropics/claude-code/issues/11455) | Session handoff and continuity          | Open (reopened); last activity 3 November; 42 comments, none from Anthropic |
+| [anthropics/claude-code#11455](https://github.com/anthropics/claude-code/issues/11455) | Session handoff and continuity          | Open; last activity December 20, no maintainer reply in the current thread |
 | [openai/codex#19657](https://github.com/openai/codex/issues/19657)                     | Native remote session handoff           | Open; last activity 3 May                                                   |
 | [openai/codex#34804](https://github.com/openai/codex/issues/34804)                     | Workspace continuity across devices     | Open; last activity 7 September                                             |
-| [openai/codex#21803](https://github.com/openai/codex/issues/21803)                     | Cross-device sync of projects and chats | Open; last activity 9 November                                              |
+| [openai/codex#21803](https://github.com/openai/codex/issues/21803)                     | Cross-device sync of projects and chats | Open; last activity December 16                                              |
 
 Docs to re-read on the same occasions:
 [Claude Code cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web),

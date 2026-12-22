@@ -68,6 +68,7 @@ targets:
       - path: LittleHerdMobile
       - path: LittleHerd/HerdWire.swift
       - path: LittleHerd/LabSnapshot.swift
+      - path: LittleHerd/WorkActivitySnapshot.swift
     info:
       path: LittleHerdMobile/Info.plist
       properties:
