@@ -1,5 +1,10 @@
 # Little Herd — handoff
 
+**Dec 22 · Memory warning explanations.** The Memory overview shows the
+existing explanation in a visible preview when the pointer rests on a warning
+column. Click the column to read the same explanation with memory usage details.
+The warning and meter still use the live system pressure reading.
+
 **Dec 22 · Portable placement advice.** KeyPath and Little Herd use the
 approved portable recipes and cached Linux capacity in `herd plan`, Work
 Placement, and Codex and Claude Code guidance. The advice is for independent
