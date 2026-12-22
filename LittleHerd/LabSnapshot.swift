@@ -17,6 +17,22 @@ nonisolated struct LabSnapshot: Codable, Hashable, Sendable {
         let check: Check?
         let setup: Setup?
 
+        func stateTitle(at sample: Double) -> String {
+            if cleanupFailed { return "Cleanup needs attention" }
+            if !countsTowardCapacity, let expiresAt, expiresAt <= sample {
+                return "Expired · awaiting cleanup"
+            }
+            switch state {
+            case "created", "provisioning": return "Provisioning"
+            case "settling": return "Waiting for the desktop"
+            case "ready": return "Ready"
+            case "provisioning-failed", "settling-failed", "verification-failed", "managed-policy-failed":
+                return "Setup failed"
+            case "destroyed": return "Cleaning up"
+            default: return "State unavailable"
+            }
+        }
+
         var reportedCheck: Check? {
             guard countsTowardCapacity, !cleanupFailed, state == "ready",
                   check?.kind == "keypath-virtual-remap", check?.phase != nil
