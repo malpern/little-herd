@@ -38,7 +38,7 @@ extension WorkActivitySnapshot {
             project: event.title, title: event.boardCheckTitle, status: status,
             suggested: event.target.flatMap(Host.init(rawValue:)), waitSuggested: event.target == "wait",
             planned: event.job != nil && started == nil && !status.isFinished ? host : nil,
-            started: started, observed: observed, reason: event.routingReason ?? event.route,
+            started: started, observed: observed, reason: event.routingReason ?? event.route ?? event.waitSummary,
             evidence: evidence(for: event, started: started, hasReceipts: !attempts.isEmpty),
             verifiedCount: status == .passed ? event.verifiedCount : nil,
             attempts: Array(attempts.suffix(8).reversed()),

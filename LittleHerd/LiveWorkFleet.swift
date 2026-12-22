@@ -81,7 +81,7 @@ extension LiveWork.Event {
             case "planned":
                 status = plannedDestination.map { "\($0) planned" } ?? "Planned"
             case "blocked":
-                status = sourceBlocker == nil ? "Waiting" : "Blocked"
+                status = sourceBlocker == nil ? "On hold" : "Blocked"
             case "running":
                 let destination = plannedDestination
                 if phase == "verifying" {
@@ -111,7 +111,7 @@ extension LiveWork.Event {
             if passed == 0 { return "\(failed) failed" }
             return "\(failed) failed · \(passed) passed"
         }
-        if target == "wait" { return "Wait suggested" }
+        if target == "wait" { return "Hold off" }
         if let destination = LiveWorkHost(rawValue: target ?? "") { return "\(destination.name) suggested" }
         return "Check unavailable"
     }
@@ -128,6 +128,7 @@ struct LiveWorkFleet: View {
     let machines: [MachineMonitorModel]
     let events: [LiveWork.Event]
     let sampledAt: Double?
+    let machineActivity: [String: LiveWork.MachineActivity]
     let unavailableSources: [String]
     let feedPaused: Bool
     let openMachineActivity: () -> Void
@@ -246,27 +247,17 @@ struct LiveWorkFleet: View {
         let suggestion = suggestions.first { $0.source == host.rawValue }
         return VStack(alignment: .leading, spacing: 8) {
             inspectable(.machine(host)) {
-                HStack(spacing: LiveBoardLayout.iconSpacing) {
-                    MachineAvatarView(avatar: machine?.avatar ?? machines.first?.avatar ?? host.avatar, size: 36)
-                        .frame(width: LiveBoardLayout.iconColumn)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(host.name).font(.title2.weight(.semibold))
-                        if machine != nil {
-                            Text(active.isEmpty ? "No active agents" : "\(active.count) active")
-                                .foregroundStyle(.secondary)
-                        } else if machines.contains(where: { $0.state == .offline }) {
-                            Label("Offline", systemImage: "wifi.slash").foregroundStyle(.orange)
-                        } else {
-                            Text(machines.isEmpty ? "Machine data unavailable" : "Waiting for machine")
-                                .foregroundStyle(.secondary)
-                        }
+                VStack(alignment: .leading, spacing: 3) {
+                    machineHeading(host, machine: machine, offline: machines.contains { $0.state == .offline },
+                                   active: active.count)
+                    if let machine, let context = loadContext(host, machine: machine) {
+                        Text(context)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, LiveBoardLayout.rowInset)
                     }
-                    .font(.caption)
-                    Spacer(minLength: 0)
-                    if let machine { machineLoad(machine) }
                 }
-                .padding(.horizontal, LiveBoardLayout.rowInset)
-                .padding(.vertical, 4)
             }
             .accessibilityAddTraits(.isHeader)
 
@@ -299,7 +290,7 @@ struct LiveWorkFleet: View {
             }
 
             if !other.isEmpty {
-                DisclosureGroup("Waiting and stopped (\(other.count))") {
+                DisclosureGroup("Recent sessions (\(other.count))") {
                     ForEach(other) { row in agentButton(row) }
                 }
                 .font(.caption)
@@ -309,6 +300,41 @@ struct LiveWorkFleet: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func machineHeading(
+        _ host: LiveWorkHost, machine: MachineMonitorModel?, offline: Bool, active: Int
+    ) -> some View {
+        HStack(spacing: LiveBoardLayout.iconSpacing) {
+            MachineAvatarView(avatar: machine?.avatar ?? host.avatar, size: 36)
+                .frame(width: LiveBoardLayout.iconColumn)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(host.name).font(.title2.weight(.semibold))
+                if machine != nil {
+                    Text(active == 0 ? "No active sessions" : active == 1 ? "1 active session" : "\(active) active sessions")
+                        .foregroundStyle(.secondary)
+                } else if offline {
+                    Label("Offline", systemImage: "wifi.slash").foregroundStyle(.orange)
+                } else {
+                    Text("Machine data unavailable").foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption)
+            Spacer(minLength: 0)
+            if let machine { machineLoad(machine) }
+        }
+        .padding(.horizontal, LiveBoardLayout.rowInset)
+        .padding(.vertical, 4)
+    }
+
+    private func loadContext(_ host: LiveWorkHost, machine: MachineMonitorModel) -> String? {
+        let labels = machineActivity[host.rawValue]?.labels ?? []
+        if !labels.isEmpty { return labels.prefix(2).joined(separator: " · ") }
+        guard let cpu = machine.cpu.value, cpu.isFinite, cpu >= 35 else { return nil }
+        if let top = machine.activities.first, top.cpuPercent >= 40 {
+            return "Top process · \(String(localized: top.shortLabel))"
+        }
+        return "CPU source unclear"
     }
 
     private func machineLoad(_ machine: MachineMonitorModel) -> some View {
@@ -321,7 +347,7 @@ struct LiveWorkFleet: View {
                 } else {
                     Text("—").font(.callout.weight(.semibold)).accessibilityLabel("Unavailable")
                 }
-                Text("CPU").font(.caption2).foregroundStyle(.secondary)
+                Text("Total CPU").font(.caption2).foregroundStyle(.secondary)
             }
             SegmentedThermometer(value: percent, blockWidth: 18, blockHeight: 3, spacing: 1.5)
         }
@@ -346,8 +372,13 @@ struct LiveWorkFleet: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(event.boardCheckTitle).font(.callout.weight(.medium))
                     Label(event.boardCheckStatus, systemImage: event.workingOnCheck ? "hammer" :
+                          event.target == "wait" || event.state == "blocked" ? "pause.circle" :
                           event.isBoardCheck ? "clock" : "arrow.right")
                         .foregroundStyle(event.workingOnCheck ? Color.accentColor : Color.secondary)
+                    if let reason = event.job == nil ? event.waitSummary
+                        : event.state == "blocked" && event.sourceBlocker == nil ? event.routingReason : nil {
+                        Text(reason).foregroundStyle(.secondary).lineLimit(2)
+                    }
                 }.font(.caption)
                 Spacer(minLength: 0)
             }
@@ -506,14 +537,14 @@ private struct LiveAgentActivityRow: View {
                        !activity.isEmpty, activity != session.liveTitle {
                         Text(activity).lineLimit(1).foregroundStyle(.secondary)
                     } else {
-                        Text(session.state.title)
+                        Text(session.liveStateTitle)
                     }
                 } icon: {
                     Image(systemName: session.liveStateSymbol).foregroundStyle(session.liveStateColor)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .accessibilityLabel(Text(session.state.title))
+                .accessibilityLabel(Text(session.liveStateTitle))
                 .accessibilityValue(Text(session.statusLine ?? ""))
             }
             .layoutPriority(1)

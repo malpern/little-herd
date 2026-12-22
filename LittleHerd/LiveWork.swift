@@ -11,9 +11,23 @@ nonisolated struct LiveWork: Decodable, Sendable {
         }
     }
 
+    struct MachineActivity: Decodable, Sendable {
+        let runners, guests, simulators, compilers: Int
+
+        var labels: [String] {
+            var values: [String] = []
+            if runners > 0 { values.append("CI running") }
+            if guests > 0 { values.append(guests == 1 ? "1 VM open" : "\(guests) VMs open") }
+            if simulators > 0 { values.append(simulators == 1 ? "Simulator open" : "Simulators open") }
+            if compilers > 0 { values.append("Build tools active") }
+            return values
+        }
+    }
+
     let at: Double
     let missing: [String]
     let events: [Event]
+    let machineActivity: [String: MachineActivity]?
 
     struct Event: Decodable, Identifiable, Sendable {
         let id, source, provider, project, choice: String
@@ -26,6 +40,7 @@ nonisolated struct LiveWork: Decodable, Sendable {
         let verifiedCount: Int?
         let builds: [Build]?
         let count: Int?
+        let waitReasons: [String: [String]]?
 
         var agent: String {
             switch provider {
@@ -86,6 +101,14 @@ extension LiveWork.Event {
             default: break
             }
         }
+        if target != nil && job == nil && project != "capacity" {
+            switch lane {
+            case "full", "focused": return "\(title) macOS check"
+            case "portable": return "\(title) portable check"
+            case "simulator": return "\(title) simulator check"
+            default: return "\(title) check"
+            }
+        }
         switch lane {
         case "suite": return "Full test suite"
         case "full": return "Full check"
@@ -94,5 +117,31 @@ extension LiveWork.Event {
         case "simulator": return "Simulator check"
         default: return "Check"
         }
+    }
+}
+
+extension LiveWork.Event {
+    nonisolated var waitSummary: String? {
+        guard target == "wait", let waitReasons else { return nil }
+        let names = [("air", "Air"), ("mini", "Mini"), ("linux", "Linux")]
+        let labels = [
+            ("memory pressure", "memory pressure"),
+            ("VM and CI overlap", "CI + VM"),
+            ("high normalized load", "busy"),
+            ("low CPU idle", "CPU busy"),
+            ("no confirmed free slot", "slots full"),
+            ("two or more CI workers", "CI busy"),
+            ("recent swap outs", "memory pressure"),
+            ("disk reserve", "disk low"),
+            ("specify --runtime", "needs a simulator"),
+            ("simulator processes present", "simulator open"),
+            ("stale or clock skew", "data stale")
+        ]
+        let parts = names.compactMap { host, name -> String? in
+            guard let reasons = waitReasons[host], !reasons.isEmpty else { return nil }
+            let label = labels.first(where: { reasons.contains($0.0) })?.1 ?? "unavailable"
+            return "\(name) \(label)"
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
