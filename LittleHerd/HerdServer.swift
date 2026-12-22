@@ -50,6 +50,7 @@ final class HerdServer {
     /// request, because the model it reads is main-actor state.
     typealias SnapshotProvider = @MainActor () -> HerdWire.Snapshot
     typealias LabProvider = @MainActor () async -> LabSnapshot?
+    typealias ActivityProvider = @MainActor () async -> WorkActivitySnapshot?
 
     private(set) var port: UInt16?
     private(set) var isListening = false
@@ -74,6 +75,7 @@ final class HerdServer {
     /// What a paired phone may ask of this watcher. Nil keeps it read-only.
     var writes: HerdWrites?
     var labProvider: LabProvider?
+    var activityProvider: ActivityProvider?
 
     init(watcherName: String, pairingCode: String, provider: @escaping SnapshotProvider) {
         self.watcherName = watcherName
@@ -179,13 +181,14 @@ final class HerdServer {
 
     private func respond(to request: HerdRequest, on connection: NWConnection) {
         requestsAnswered += 1
-        Task { [pairingCode, provider, writes, labProvider] in
+        Task { [pairingCode, provider, writes, labProvider, activityProvider] in
             let response = await HerdServer.response(
                 for: request,
                 pairingCode: pairingCode,
                 snapshot: provider,
                 writes: writes,
-                lab: labProvider
+                lab: labProvider,
+                activity: activityProvider
             )
             connection.send(content: response, completion: .contentProcessed { _ in
                 connection.cancel()
@@ -200,7 +203,8 @@ final class HerdServer {
         pairingCode: String,
         snapshot: SnapshotProvider,
         writes: HerdWrites? = nil,
-        lab: LabProvider? = nil
+        lab: LabProvider? = nil,
+        activity: ActivityProvider? = nil
     ) async -> Data {
         if request.method == "POST" {
             return await write(request, pairingCode: pairingCode, writes: writes)
@@ -232,6 +236,18 @@ final class HerdServer {
             else { return text("403 Forbidden", "paired phone required\n") }
             guard let reading = await lab() else {
                 return text("503 Service Unavailable", "VM Lab is unavailable\n")
+            }
+            return json(reading)
+        case ("GET", WorkActivitySnapshot.path):
+            guard let activity else { return text("404 Not Found", "Activity is unavailable on this watcher\n") }
+            guard let writes, request.headers[HerdWire.Signing.signatureHeader.lowercased()] != nil else {
+                return text("403 Forbidden", "paired phone required\n")
+            }
+            if case .refused(let why) = writes.verify(request) {
+                return text("403 Forbidden", why + "\n")
+            }
+            guard let reading = await activity() else {
+                return text("503 Service Unavailable", "Activity is temporarily unavailable\n")
             }
             return json(reading)
         case ("GET", "/"), ("GET", "/health"):
