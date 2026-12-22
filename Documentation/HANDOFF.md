@@ -1,6 +1,6 @@
 # Little Herd — handoff
 
-**iPhone Activity candidate.** The dashboard opens Activity next to VM Lab.
+**Dec 21 · iPhone Activity on TestFlight 0.1.0 (8).** The dashboard opens Activity next to VM Lab.
 It groups current checks and agent sessions by Air, Mini, and Linux. Recent
 results are tucked away, and a check’s details show any recorded suggestion,
 placement reason, confirmed execution host, and verified result or receipts.
@@ -13,14 +13,22 @@ paths and branch names. A temporary interruption keeps the last good reading
 visible with a stale indicator. Older watchers show an update message.
 The phone and watcher must both include the Activity change for live use.
 
-PR #58 targets the iPhone pilot. Xcode 27.3 passed 15 iPhone tests and 14
-focused Mac watcher and projection tests. On the Duo simulator, verified a
+PR #58 merged into the iPhone pilot. Internal TestFlight build 8 was
+built from `d034785` and is available to Little Herd Internal. PR #59
+merged the watcher into main. The Mini runs the signed, notarized watcher
+from `d3e0790` as a private update. Its health and paired-read requirement
+were verified. The prior signed bundle is retained on the Mini.
+
+Xcode 27.3 passed 15 iPhone tests and 14 focused Mac watcher and projection
+tests. Both PRs passed their hosted checks. On the Duo simulator, verified a
 cover sheet and an unfolded inspector. The selected fixture check stayed
 open through Air queued, Mini running, and five verified results. Replayed
 genuine KeyPath records from `herd live`, including five profile tests on
 the Mini and 525 portable simulations on Linux. An interrupted refresh
-left the selected result visible and marked it last recorded. Rollout and a
-new linked recommendation-to-result check on a paired phone are pending.
+left the selected result visible and marked it last recorded. Verification
+on the paired physical iPhone is pending. A fresh KeyPath plan for `ad9046d`
+returned “KeyPath inputs need review”. A linked recommendation-to-result
+check remains pending source review.
 
 **Little Herd iPhone 0.1.0 build 7.** The iPhone app uses the native metric
 toolbar, portrait and landscape orientations, and a machine grid that
