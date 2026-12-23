@@ -1,5 +1,12 @@
 # Little Herd — handoff
 
+**Dec 23 · Suggestion ledger contention.** Ubuntu CI found a SQLite lock
+while concurrent hooks wrote suggestions. The hook now waits briefly for the
+writer and commits coverage, suggestions and their session link together.
+If the ledger is unavailable, guidance still appears and carries no decision
+ID. A blocked writer and a forced transaction rollback are covered by isolated
+fixtures for both providers. The work-placement trial stays advisory.
+
 **Dec 22 · Memory warning explanations.** The Memory overview shows the
 existing explanation in a visible preview when the pointer rests on a warning
 column. Click the column to read the same explanation with memory usage details.

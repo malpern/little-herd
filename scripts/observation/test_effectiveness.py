@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import tempfile, random, runpy, json
+import contextlib, json, random, runpy, sqlite3, tempfile
 
 h = runpy.run_path(str(Path(__file__).with_name("herd-handoff")))
 
@@ -175,7 +175,8 @@ def scenario(provider):
 
         def record(i):
             project, lane, target, reasons = picks[0]
-            return h["record_hint"](root, provider, project, lane, target, 10, reasons)
+            with h["ledger"](root, 10) as db:
+                return h["record_hint"](db, provider, project, lane, target, 10, reasons)
 
         with ThreadPoolExecutor(4) as pool:
             ids = list(pool.map(record, range(6)))
@@ -261,6 +262,48 @@ def portable_guidance(case):
         assert not any(event.get("target") == "linux" for event in records)
 
 
+def ledger_contention(provider):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        profiles = {"sample": dict(root=str(root / "sample"), lanes=["portable"])}
+        prompt = dict(hook_event_name="UserPromptSubmit", cwd=profiles["sample"]["root"],
+                      session_id="fixture-session")
+
+        def deliver():
+            return h["guidance"](
+                prompt, 100, provider, root, profiles, {}, lambda *args: dict(inspectNext="linux")
+            )["hookSpecificOutput"]["additionalContext"]
+
+        with h["ledger"](root, 100):
+            pass
+        with contextlib.closing(sqlite3.connect(root / "suggestions.sqlite")) as db:
+            def counts():
+                return tuple(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                             for table in ("coverage", "hints", "contexts"))
+
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                context = deliver()
+                assert "suggests linux" in context and "herd decision" not in context
+            finally:
+                db.rollback()
+            assert counts() == (0, 0, 0)
+
+            db.execute(
+                "CREATE TRIGGER abort_context BEFORE INSERT ON contexts "
+                "BEGIN SELECT RAISE(ABORT, 'fixture abort'); END"
+            )
+            context = deliver()
+            assert "suggests linux" in context and "herd decision" not in context
+            assert counts() == (0, 0, 0)
+
+            db.execute("DROP TRIGGER abort_context")
+            context = deliver()
+            assert counts() == (1, 1, 1)
+            token, = db.execute("SELECT hints.id FROM hints JOIN contexts ON contexts.hint=hints.id").fetchone()
+            assert f"herd decision {token}" in context
+
+
 if __name__ == "__main__":
     cases = list(h["PROVIDERS"])
     random.shuffle(cases)
@@ -269,4 +312,5 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(scenario, cases))
         list(pool.map(portable_guidance, portable_cases))
+        list(pool.map(ledger_contention, cases))
     print("Both provider adoption scenarios passed")

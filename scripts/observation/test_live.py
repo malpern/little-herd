@@ -13,7 +13,8 @@ def check(provider):
         air, mini = root / "air", root / "mini"
 
         def suggest():
-            return h["record_hint"](air, provider, "little-herd", "full", "mini", 100)
+            with h["ledger"](air, 100) as db:
+                return h["record_hint"](db, provider, "little-herd", "full", "mini", 100)
 
         token = suggest()
         job = dict(
@@ -126,7 +127,8 @@ def check(provider):
             dict(inspectNext="wait", reasons={"air": ["memory pressure"],
                 "mini": ["VM and CI overlap"], "linux": ["outside lane"]}), "full"
         )
-        h["record_hint"](air, provider, "keypath", "full", "wait", 100, reasons)
+        with h["ledger"](air, 100) as db:
+            h["record_hint"](db, provider, "keypath", "full", "wait", 100, reasons)
         wait, = h["local_events"](air, "air", 105)
         assert wait["lane"] == "full" and wait["target"] == "wait"
         assert wait["waitReasons"] == {"air": ["memory pressure"], "mini": ["VM and CI overlap"]}

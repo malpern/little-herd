@@ -332,8 +332,11 @@ def wait_reasons(decision, lane):
 def ledger(root, now):
     root.mkdir(mode=0o700, exist_ok=True, parents=True)
     with contextlib.closing(
-        sqlite3.connect(root / "suggestions.sqlite", timeout=0.15)
+        sqlite3.connect(root / "suggestions.sqlite", timeout=0.5)
     ) as db, db:
+        # The ledger also prunes old rows. Wait for the writer lock before
+        # any schema or cleanup statements and stay within the hook deadline.
+        db.execute("BEGIN IMMEDIATE")
         db.execute(
             "CREATE TABLE IF NOT EXISTS hints(id TEXT PRIMARY KEY, at INTEGER, provider TEXT, project TEXT, lane TEXT, target TEXT, choice TEXT)"
         )
@@ -353,15 +356,14 @@ def ledger(root, now):
         yield db
 
 
-def record_hint(root, provider, project, lane, target, now, reasons=None):
+def record_hint(db, provider, project, lane, target, now, reasons=None):
     token = uuid.uuid4().hex[:16]
-    with ledger(root, now) as db:
-        db.execute(
-            "INSERT INTO hints VALUES(?,?,?,?,?,?,'unknown')",
-            (token, now, provider, project, lane, target),
-        )
-        if reasons:
-            db.execute("INSERT INTO hint_wait VALUES (?,?)", (token, json.dumps(reasons)))
+    db.execute(
+        "INSERT INTO hints VALUES(?,?,?,?,?,?,'unknown')",
+        (token, now, provider, project, lane, target),
+    )
+    if reasons:
+        db.execute("INSERT INTO hint_wait VALUES (?,?)", (token, json.dumps(reasons)))
     return token
 
 
@@ -764,6 +766,8 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
         if build
         else ("matched" if matched else "capacity" if picks else "quiet")
     )
+    session, _ = call_keys(payload, provider)
+    hint_ids = {}
     try:
         with ledger(root, now) as db:
             db.execute(
@@ -776,15 +780,22 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
                         "INSERT INTO advice VALUES(?,?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1",
                         (now, provider, kind, project, target),
                     )
+            else:
+                if session:
+                    db.execute("DELETE FROM contexts WHERE session=?", (session,))
+                for project, lane, target, reasons in picks:
+                    hint_ids[project] = record_hint(db, provider, project, lane, target, now, reasons)
+                if session and len(hint_ids) == 1:
+                    db.execute(
+                        "INSERT INTO contexts VALUES(?,?,?)",
+                        (session, next(iter(hint_ids.values())), now),
+                    )
     except (OSError, sqlite3.Error):
-        pass
+        # A failed commit must not leave links to suggestions that were rolled back.
+        hint_ids.clear()
 
-    session, _ = call_keys(payload, provider)
-    if session and not build:
-        with ledger(root, now) as db:
-            db.execute("DELETE FROM contexts WHERE session=?", (session,))
     messages = []
-    for project, lane, target, reasons in picks:
+    for project, lane, target, _ in picks:
         if matched:
             msg = f"Little Herd suggests {target} for {project} {lane} checks. Recheck with herd plan {lane} --project {project}."
         else:
@@ -801,18 +812,8 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
                 "Build command detected. For subsequent work only, do not repeat or move this invocation. "
                 + msg
             )
-        else:
-            try:
-                key = record_hint(root, provider, project, lane, target, now, reasons)
-                if session and len(picks) == 1:
-                    with ledger(root, now) as db:
-                        db.execute(
-                            "INSERT OR REPLACE INTO contexts VALUES(?,?,?)",
-                            (session, key, now),
-                        )
-                msg += f" Only if making this placement decision, record once with herd decision {key} followed|declined|bypassed (choose one). If using a Herd check, append --job and its exact job ID to link execution."
-            except (OSError, sqlite3.Error):
-                pass
+        elif key := hint_ids.get(project):
+            msg += f" Only if making this placement decision, record once with herd decision {key} followed|declined|bypassed (choose one). If using a Herd check, append --job and its exact job ID to link execution."
         if matched and lane != "portable" and any(
             check["checkType"] == "portable" for check in J["catalog"](project)
         ):
