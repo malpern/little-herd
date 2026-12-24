@@ -80,44 +80,102 @@ struct MachineUseTests {
     }
 
     @Test
-    func oneConversationInTwoWindowsIsOneRow() throws {
-        let row = session("Fix the parser", id: "claude:abc")
-        let usage = try #require(live([use(.claude, 140, pid: 1, session: "abc"), use(.claude, 140, pid: 2, session: "abc")], sessions: [row]))
-        #expect(usage.shown.map(\.title) == ["Fix the parser"])
-        #expect(usage.shown.first?.share == 28)
-        #expect(usage.quiet.isEmpty)
+    func oneConversationInTwoWindowsIsOneRow() {
+        let usage = live([use(.claude, 140, pid: 1, session: "abc"), use(.claude, 140, pid: 2, session: "abc")],
+                         sessions: [session("Fix the parser", id: "claude:abc")])
+        #expect(usage.work.map(\.title) == ["Fix the parser"])
+        #expect(usage.work.first?.share == 28)
+    }
+
+    /// The list is about agents. A busier app does not displace one.
+    @Test
+    func agentsAreTheListAndTheRestIsBehindTheDisclosure() {
+        let usage = live(
+            [use(.app, 500, name: "Dia"), use(.ci, 300, pid: 3), use(.claude, 100, pid: 1, session: "abc"),
+             use(.rest, 50, name: "Small processes")],
+            sessions: [session("Build", id: "claude:abc"), session("Think", id: "claude:def"),
+                       session("Asleep", id: "claude:ghi", state: .waiting)]
+        )
+        #expect(usage.work.map(\.title) == ["Build", "Think"])
+        // Working, and nothing could be measured: that is not nought.
+        #expect(usage.work.last?.share == nil)
+        #expect(usage.others.map(\.title) == ["Dia", "CI job", "Small processes"])
+        #expect(usage.total == 95)
     }
 
     @Test
-    func theListRanksByCPUUntilTheMachineIsShortOfMemory() throws {
-        let uses = [use(.app, 10, name: "Dia", bytes: 40), use(.ci, 400, pid: 3, bytes: 5), use(.rest, 90, name: "Small processes", bytes: 5)]
-        let calm = try #require(live(uses))
-        #expect(calm.basis == .cpu)
-        #expect(calm.shown.map(\.title) == ["CI job"])
-        #expect(calm.others.count == 2)
-        #expect(calm.total == 50)
-        let tight = try #require(live(uses, pressure: .warning))
+    func anAgentThatEndedItsTurnStaysWhileItIsUsingTheMachine() {
+        let waiting = session("Left a server running", id: "claude:abc", state: .waiting)
+        #expect(live([use(.claude, 300, pid: 1, session: "abc")], sessions: [waiting]).work.count == 1)
+        let idle = live([use(.claude, 1, pid: 1, session: "abc")], sessions: [waiting])
+        #expect(idle.work.isEmpty)
+        #expect(idle.others.count == 1)
+    }
+
+    @Test
+    func agentsRankByCPUUntilTheMachineIsShortOfMemory() {
+        let uses = [use(.claude, 30, pid: 1, bytes: 40, session: "a"), use(.claude, 400, pid: 2, bytes: 5, session: "b")]
+        let sessions = [session("Large", id: "claude:a"), session("Busy", id: "claude:b")]
+        #expect(live(uses, sessions: sessions).work.map(\.title) == ["Busy", "Large"])
+        let tight = live(uses, sessions: sessions, pressure: .warning)
         #expect(tight.basis == .memory)
-        #expect(tight.shown.map(\.title) == ["Dia", "CI job"])
+        #expect(tight.work.map(\.title) == ["Large", "Busy"])
+    }
+
+    /// macOS compresses and swaps, so programs hold more than fits. Shares of
+    /// what fits added up to 191% on the Air.
+    @Test
+    func memorySharesAddUpWhenProgramsHoldMoreThanFits() {
+        let usage = live([use(.app, 1, name: "Dia", bytes: 150), use(.claude, 1, pid: 1, bytes: 50, session: "a")],
+                         sessions: [session("Build", id: "claude:a")], pressure: .critical)
+        #expect(usage.total == 100)
+        #expect(usage.work.first?.share == 25)
+        #expect(usage.held == 200)
     }
 
     @Test
-    func aWorkingAgentThatCostsNothingIsCountedAndAnUnmeasuredMachineIsNotIdle() throws {
-        let usage = try #require(live([use(.claude, 1, pid: 1, session: "abc")], sessions: [session("Thinking", id: "claude:abc")]))
-        #expect(usage.shown.isEmpty)
-        #expect(usage.quiet.map(\.session.title) == ["Thinking"])
-        #expect(LiveUsage(host: .mini, usage: nil, cores: 10, memoryBytes: 100, pressure: nil, sessions: []) == nil)
+    func anUnmeasuredMachineStillListsItsAgents() {
+        let usage = LiveUsage(host: .mini, usage: nil, cores: 10, memoryBytes: 100, pressure: nil,
+                              sessions: [session("Build", id: "claude:abc")])
+        #expect(usage.measuredAt == nil)
+        #expect(usage.work.map(\.title) == ["Build"])
         #expect(MachineUseOutputParser.parse("cpu=1\n", at: .now) == nil)
     }
 
     @Test
-    func aMachineIsCalledTheLabOnlyWhenItCanOnlyBeTheLab() throws {
+    func codexSessionsShareOneRowAndAskForNoFigureOfTheirOwn() {
+        let threads = [session("One", id: "codex:1", provider: .codex), session("Two", id: "codex:2", provider: .codex)]
+        let usage = live([use(.codex, 200)], sessions: threads)
+        #expect(usage.work.map(\.title) == ["Codex"])
+        #expect(usage.work.first?.subtitle == "2 sessions · One, Two")
+        #expect(usage.work.first?.share == 20)
+    }
+
+    /// A lab guest is always listed. It is given a figure only when the one
+    /// machine running can be no other.
+    @Test
+    func anOpenLabGuestIsListedWhetherOrNotItCanBeMeasured() throws {
         let guest = try JSONDecoder().decode(LabSnapshot.Guest.self, from: Data(
             #"{"id":"g","provider":"tart","state":"ready","tenant":"keypath","countsTowardCapacity":true,"cleanupFailed":false}"#.utf8))
-        #expect(live([use(.vm, 100, pid: 1)], guests: [guest])?.shown.first?.title == "VM Lab")
-        #expect(live([use(.vm, 100, pid: 1)])?.shown.first?.title == "Virtual machine")
-        #expect(live([use(.vm, 100, pid: 1, detail: "claude")], guests: [guest])?.shown.first?.title == "Claude’s virtual machine")
-        #expect(live([use(.vm, 100, pid: 1), use(.vm, 90, pid: 2)], guests: [guest])?.shown.map(\.title) == ["Virtual machine", "Virtual machine"])
+        let one = live([use(.vm, 100, pid: 1)], guests: [guest])
+        #expect(one.work.map(\.title) == ["VM Lab · KeyPath"])
+        #expect(one.work.first?.share == 10)
+        #expect(one.others.isEmpty)
+        let two = live([use(.vm, 100, pid: 1), use(.vm, 90, pid: 2)], guests: [guest])
+        #expect(two.work.first?.share == nil)
+        #expect(two.others.count == 2)
+        let claude = live([use(.vm, 100, pid: 1, detail: "claude")])
+        #expect(claude.work.isEmpty)
+        #expect(claude.others.map(\.title) == ["Claude’s virtual machine"])
+    }
+
+    /// The kernel cuts a name at sixteen characters, and that is what arrives.
+    @Test(arguments: [
+        ("mds_stores", "Spotlight indexing"), ("ScreensharingAge", "Screen sharing to another device"),
+        ("WindowServer", "Screen drawing"), ("Dia", "Dia"),
+    ])
+    func aSystemProgramIsNamedForWhatItDoes(program: String, name: String) {
+        #expect(live([use(.app, 100, name: program)]).others.first?.title == name)
     }
 
     @Test
@@ -140,10 +198,13 @@ struct MachineUseTests {
                    busiestPercent: 0, detail: detail, name: name, sessionID: session, directory: nil)
     }
 
-    private func session(_ title: String, id: String, folder: String? = nil) -> MachineAgentSession {
+    private func session(
+        _ title: String, id: String, folder: String? = nil, state: AgentSessionState = .active,
+        provider: AgentTaskProvider = .claude
+    ) -> MachineAgentSession {
         MachineAgentSession(
             machine: MachineID(rawValue: "mini"),
-            session: AgentSession(id: id, provider: .claude, projectName: "app", state: .active, updatedAt: .now,
+            session: AgentSession(id: id, provider: provider, projectName: "app", state: state, updatedAt: .now,
                                   progress: nil, title: title, workingDirectory: folder),
             machineName: "Mini", machineSymbolName: "macmini"
         )
@@ -152,7 +213,7 @@ struct MachineUseTests {
     private func live(
         _ uses: [MachineUse], sessions: [MachineAgentSession] = [], pressure: MemoryPressureLevel? = .normal,
         guests: [LabSnapshot.Guest] = []
-    ) -> LiveUsage? {
+    ) -> LiveUsage {
         LiveUsage(host: .mini, usage: MachineUsage(uses: uses, measuredAt: .now), cores: 10, memoryBytes: 100,
                   pressure: pressure, sessions: sessions, guests: guests)
     }

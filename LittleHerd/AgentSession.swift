@@ -298,6 +298,9 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
     /// and the limit is learned per model rather than assumed.
     let model: String?
 
+    /// Agents this one started that have written something in two minutes.
+    let helpers: Int
+
     init(
         id: String,
         provider: AgentTaskProvider,
@@ -312,7 +315,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         workingDirectory: String? = nil,
         resource: AgentResourceUsage? = nil,
         contextWindow: Int? = nil,
-        repo: AgentRepoState? = nil
+        repo: AgentRepoState? = nil,
+        helpers: Int = 0
     ) {
         self.id = id
         self.provider = provider
@@ -328,6 +332,7 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         self.resource = resource
         self.contextWindow = contextWindow
         self.repo = repo
+        self.helpers = helpers
     }
 
     /// The same session with what its checkout says attached.
@@ -346,7 +351,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             workingDirectory: workingDirectory,
             resource: resource,
             contextWindow: contextWindow,
-            repo: repo
+            repo: repo,
+            helpers: helpers
         )
     }
 
@@ -366,7 +372,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             workingDirectory: workingDirectory,
             resource: resource,
             contextWindow: contextWindow,
-            repo: repo
+            repo: repo,
+            helpers: helpers
         )
     }
 
@@ -680,10 +687,12 @@ nonisolated enum AgentSessionOutputParser {
     private static func parseLine(_ line: Substring) -> AgentSession? {
         let fields = line.split(
             separator: "\t",
-            maxSplits: 14,
+            maxSplits: 15,
             omittingEmptySubsequences: false
         )
-        guard fields.count == 15,
+        // The sixteenth is how many agents it has working for it, which only
+        // Claude Code's transcripts say.
+        guard fields.count == 15 || fields.count == 16,
               fields[0].hasPrefix("agent_session="),
               let provider = AgentTaskProvider(
                   rawValue: String(fields[0].dropFirst("agent_session=".count))
@@ -748,7 +757,8 @@ nonisolated enum AgentSessionOutputParser {
                 ),
             model: fields[13].isEmpty ? nil : String(fields[13]),
             workingDirectory: workingDirectory,
-            contextWindow: Int(fields[14]).flatMap { $0 > 0 ? $0 : nil }
+            contextWindow: Int(fields[14]).flatMap { $0 > 0 ? $0 : nil },
+            helpers: fields.count == 16 ? Int(fields[15]) ?? 0 : 0
         )
     }
 

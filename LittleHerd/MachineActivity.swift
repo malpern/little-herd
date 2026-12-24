@@ -1238,11 +1238,14 @@ nonisolated enum AgentTaskProbe {
       fi
     fi
 
+    # An agent a conversation starts writes its own transcript under the
+    # conversation's id. Read as sessions they were five rows with one name and
+    # one id, and they used up the twelve places meant for conversations.
     if command -v jq >/dev/null 2>&1 && [ -d "$HOME/.claude/projects" ]; then
       if [ "$(uname -s)" = "Darwin" ]; then
-        claude_candidates=$(find "$HOME/.claude/projects" -type f -name '*.jsonl' -mtime -1 -exec stat -f '%m %N' {} \; 2>/dev/null | sort -nr | head -n 12)
+        claude_candidates=$(find "$HOME/.claude/projects" -type f -name '*.jsonl' ! -path '*/subagents/*' -mtime -1 -exec stat -f '%m %N' {} \; 2>/dev/null | sort -nr | head -n 12)
       else
-        claude_candidates=$(find "$HOME/.claude/projects" -type f -name '*.jsonl' -mtime -1 -exec stat -c '%Y %n' {} \; 2>/dev/null | sort -nr | head -n 12)
+        claude_candidates=$(find "$HOME/.claude/projects" -type f -name '*.jsonl' ! -path '*/subagents/*' -mtime -1 -exec stat -c '%Y %n' {} \; 2>/dev/null | sort -nr | head -n 12)
       fi
 
       printf '%s\n' "$claude_candidates" | while read -r claude_mtime claude_file; do
@@ -1261,6 +1264,10 @@ nonisolated enum AgentTaskProbe {
               else empty end
             ' 2>/dev/null | tail -n 1)
             claude_age_ms=$((little_herd_now_ms - claude_mtime * 1000))
+            claude_helpers=0
+            if [ -d "${claude_file%.jsonl}/subagents" ]; then
+              claude_helpers=$(find "${claude_file%.jsonl}/subagents" -type f -name '*.jsonl' -mmin -2 2>/dev/null | wc -l | tr -d ' ')
+            fi
             # A process that is running is running, whatever its transcript's
             # timestamp says. Checked before anything is inferred.
             case " $little_herd_live_ids " in
@@ -1268,6 +1275,9 @@ nonisolated enum AgentTaskProbe {
               *) claude_live=0 ;;
             esac
             if [ "$claude_live" = "1" ] && [ "$claude_signal" != "completed" ]; then
+              claude_status=active
+            elif [ "$claude_helpers" -gt 0 ] && { [ "$claude_live" = "1" ] || [ "$little_herd_liveness" != "known" ]; }; then
+              # It ended its own turn and is waiting on agents it started.
               claude_status=active
             elif [ "$claude_signal" = "completed" ] && [ "$little_herd_liveness" = "known" ] \
               && [ "$claude_live" = "0" ]; then
@@ -1393,11 +1403,11 @@ nonisolated enum AgentTaskProbe {
             ' 2>/dev/null | tail -n 1)
 
             claude_id64=$(printf '%s' "$claude_id" | base64 | tr -d '\n')
-            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
               "$claude_id64" "$claude_status" "$((claude_mtime * 1000))" "$claude_cwd64" \
               "$claude_completed" "$claude_total" "$claude_current" "$claude_step64" \
               "$claude_context" "$claude_title64" "$claude_tool" "$claude_detail64" \
-              "$claude_model" ""
+              "$claude_model" "" "$claude_helpers"
           fi
         fi
       done

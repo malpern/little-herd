@@ -61,6 +61,28 @@ struct AgentProbeShellTests {
         #expect(session.state == .waiting)
     }
 
+    /// Agents a conversation starts write transcripts under its id. Five of them
+    /// were five rows with one name, for a conversation that was itself listed
+    /// as waiting.
+    @Test
+    func agentsAConversationStartedBelongToItsOneRow() async throws {
+        let home = try FixtureHome()
+        let project = "/Users/tester/code/little-herd"
+        try home.writeFinishedTurn(projectPath: project, sessionID: "session-parent", endedSecondsAgo: 10 * 60)
+        let helpers = "\(home.path)/.claude/projects/fixture/session-parent/subagents"
+        try FileManager.default.createDirectory(atPath: helpers, withIntermediateDirectories: true)
+        for index in 1...3 {
+            try #"{"type":"user","cwd":"\#(project)","sessionId":"session-parent","message":{"content":"go"}}"#
+                .appending("\n")
+                .write(toFile: "\(helpers)/agent-\(index).jsonl", atomically: true, encoding: .utf8)
+        }
+
+        let sessions = await AgentTaskProbe.readSnapshot(homeDirectory: home.path).sessions
+        #expect(sessions.map(\.id) == ["claude:session-parent"])
+        #expect(sessions.first?.helpers == 3)
+        #expect(sessions.first?.state == .active)
+    }
+
     /// And it still becomes history eventually, or the waiting group would
     /// only ever grow.
     ///

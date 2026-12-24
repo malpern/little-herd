@@ -13,6 +13,33 @@ A native list ignores the duration given to a row move, so a check whose worker
 confirms a start is tinted for 1.5 seconds where it lands. Reduce Motion gets a
 plain update. Routing, hooks and trial counters are unchanged.
 
+**Dec 24 · Live says what each agent is using.** Same branch, and no longer
+presentation only: the agent probe changed. Each machine lists its working
+agents, with whatever they started, and every open VM Lab guest, each with its
+share of the machine and its memory. "Other activity" is one closed line for
+apps, CI jobs, other VMs and the system; the two add up to the machine's own
+CPU figure. A first version ranked all of it together, and Micah wanted the
+agents to be the subject. The order is by CPU, and by memory only while the
+kernel reports pressure. An agent that ended its turn stays while it uses 2% or
+more. Codex is one row because its sessions share processes. `MachineUse.swift`
+holds the probe: one awk program over two readings two seconds apart, run by
+zsh on the Macs and bash on Linux, every 30 seconds.
+- **Agents a conversation starts write transcripts under its id**, in
+  `<session>/subagents/`. Read as sessions they were five rows with one name.
+  They are now a count on their conversation, which stays active for them.
+- **Programs hold more memory than a Mac has** once it compresses and swaps:
+  45 GB on the 24 GB Air. Shares are of what is held, never of what fits.
+- **An agent is known by its process name.** It was matched on `claude-code/`
+  in its path, and the `claude-code-fixed/` update left 15 of 17 sessions on
+  the Mini unmeasured without a word.
+- **`~/.claude/sessions/<pid>.json` ties a process to its session.** The
+  working directory is only the fallback; two sessions can share one.
+- **Resident memory counts shared pages again for every process.** The Macs
+  use `top`'s footprint and Linux uses `RssAnon`.
+- **A lab guest has a figure only when it is the one guest open and one
+  unexplained VM is running.** Otherwise it shows a dash. The lab and the process list share no identifier. The Mini's usual
+  one is the Claude app's own.
+
 **Dec 24 · Linux sees little KeyPath work. For the Dec 26 review.** From Dec 21
 the two ledgers held about 378 KeyPath suggestions, all in the full Mac lane.
 Linux advice is a sentence appended to a Mac suggestion and is not recorded, so
