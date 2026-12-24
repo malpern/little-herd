@@ -1,0 +1,56 @@
+#!/bin/zsh
+# Build Little Herd for looking at, under one steady identity.
+#
+#   scripts/debug-app [derived-data-path]     # default: build/debug-app
+#
+# Prints the path of the built app on the last line and does not open it.
+#
+# Use this instead of giving a test copy its own bundle identifier. macOS
+# remembers permissions by who the app is, and to it a new identifier is a new
+# app that has to ask for everything again. Two things keep the answers:
+#
+#   - The build is com.malpern.LittleHerd.dev signed with the Developer ID.
+#     A plain debug build is signed "to run locally", which macOS recognizes
+#     only by its exact contents, so Accessibility and the like are lost at the
+#     next build. A real signature is recognized by its team instead.
+#   - Other worktrees' debug builds are unregistered. Local network access is
+#     kept by identifier plus the build's UUID, which signing does not change,
+#     and the UUID is looked up through LaunchServices; see
+#     scripts/unregister-stray-copies. macOS may still ask about the local
+#     network again after a rebuild, because the UUID really is new.
+#
+# Without the certificate (CI, or someone else's Mac) use plain xcodebuild.
+
+set -euo pipefail
+
+root=${0:A:h:h}
+team=${LITTLE_HERD_TEAM_ID:-X2RKZ5TG99}
+derived=${1:-"$root/build/debug-app"}
+derived=${derived:A}
+
+die() { print -u2 "debug-app: $1"; exit 1 }
+
+security find-identity -v -p codesigning | grep -q "Developer ID Application: .*($team)" \
+  || die "no Developer ID Application certificate for team $team; use plain xcodebuild"
+
+# One heavy build at a time per slot, where the machine has that tool.
+slot=()
+command -v build-slot >/dev/null && slot=(build-slot)
+
+cd "$root"
+mkdir -p "$derived"
+log=$derived/debug-app.log
+$slot xcodebuild -project LittleHerd.xcodeproj -scheme LittleHerd -configuration Debug \
+  -derivedDataPath "$derived" \
+  CODE_SIGN_STYLE=Manual \
+  CODE_SIGN_IDENTITY="Developer ID Application" \
+  DEVELOPMENT_TEAM="$team" \
+  build > "$log" 2>&1 \
+  || { grep -E 'error:' "$log" | head -20 >&2 || true; die "build failed; see $log" }
+
+app="$derived/Build/Products/Debug/Little Herd.app"
+codesign --verify --deep --strict "$app" || die "the built app's signature does not verify"
+codesign -dv "$app" 2>&1 | grep -q "^TeamIdentifier=$team$" \
+  || die "the built app is not signed by team $team"
+"$root/scripts/unregister-stray-copies" --debug "$app"
+print "$app"

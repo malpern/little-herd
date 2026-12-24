@@ -1,5 +1,18 @@
 # Little Herd — handoff
 
+**Dec 24 · One identity for test builds.** The mini kept asking for permissions.
+Two causes were found. Five archives and release exports were registered under
+the installed app's identifier again, although `scripts/release` clears them
+when it exits; what registers them afterwards is not known. They were cleared
+with `scripts/unregister-stray-copies`. And 13 QA copies had each been given an
+identifier of their own, so each could ask separately, while plain debug builds
+are recognized only by their exact contents. `scripts/debug-app` now builds one
+identity, `com.malpern.LittleHerd.dev`, signed with the Developer ID, and
+unregisters other worktrees' debug builds unless they are running. Measured
+across a source change: the code hash changed and the signing requirement did
+not. The build's UUID changes too, so macOS may still ask a rebuilt debug app
+about the local network.
+
 **Dec 23 · Suggestion ledger contention.** Ubuntu CI found a SQLite lock
 while concurrent hooks wrote suggestions. The hook now waits briefly for the
 writer and commits coverage, suggestions and their session link together.
