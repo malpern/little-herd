@@ -352,6 +352,30 @@ struct PanelRenderHarness {
         )
     }
 
+    /// The CPU page's rows, with both remainders and the line that adds them up.
+    @Test
+    func renderCPUBreakdown() throws {
+        func use(_ kind: MachineUse.Kind, _ percent: Double, _ name: String, busiest: String? = nil) -> MachineUse {
+            MachineUse(kind: kind, pid: nil, startedBy: nil, cpuPercent: percent, bytes: 0, busiest: busiest,
+                       busiestPercent: busiest == nil ? 0 : percent, detail: nil, name: name)
+        }
+        let usage = MachineUsage(uses: [
+            use(.claude, 420, "claude", busiest: "swift-frontend"), use(.app, 110, "Little Herd", busiest: "zsh"),
+            use(.app, 90, "mds_stores"), use(.rest, 95, "Small processes"),
+            use(.system, 380, "System and short-lived processes"),
+        ], measuredAt: .now)
+        let breakdown = try #require(CPUBreakdown(usage: usage, cores: 14, sessions: []))
+        try render(
+            VStack(alignment: .leading, spacing: 6) {
+                CPUBreakdownRows(breakdown: breakdown, cores: 14)
+                Spacer(minLength: 0)
+            }
+            .padding(12),
+            size: CGSize(width: 304, height: 230),
+            named: "cpu-breakdown"
+        )
+    }
+
     @Test
     func renderAgentPanelEmpty() throws {
         try render(

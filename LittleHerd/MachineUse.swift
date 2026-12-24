@@ -39,6 +39,18 @@ nonisolated struct MachineUse: Equatable, Identifiable, Sendable {
 nonisolated struct MachineUsage: Equatable, Sendable {
     let uses: [MachineUse]
     let measuredAt: Date
+
+    /// One conversation open in two windows is one thing to a person.
+    var byConversation: [MachineUse] {
+        var merged: [MachineUse] = []
+        for use in uses {
+            if use.sessionID != nil, let index = merged.firstIndex(where: { $0.id == use.id }) {
+                merged[index].cpuPercent += use.cpuPercent
+                merged[index].bytes += use.bytes
+            } else { merged.append(use) }
+        }
+        return merged
+    }
 }
 
 nonisolated enum MachineUseProbe {
@@ -127,7 +139,10 @@ nonisolated enum MachineUseProbe {
           if (k == "vm") detail[g] = (owner in image) ? image[owner] : (name[owner] ~ /^prl/ ? "parallels" : "")
         } else {
           k = "app"
-          n = app(top); if (n == "") n = app(p); if (n == "") n = name[p]; if (n == "") n = "unknown"
+          n = app(top); if (n == "") n = app(p); if (n == "") n = name[p]
+          # Names are read a moment after the figures, so a program with none
+          # has already finished. It is short-lived, not a thing called unknown.
+          if (n == "") { accounted += used; brief += used; continue }
           g = "app:" n; label[g] = n
         }
         type[g] = k
@@ -155,8 +170,8 @@ nonisolated enum MachineUseProbe {
       printf "machine_use=rest\t\t\t%.1f\t%.0f\t\t0\t\tSmall processes\n", small, smallsize
       # The kernel is in no process list, and neither is a program that came and
       # went between the readings. Together they are often a fifth of a busy Mac.
-      unseen = whole - accounted * scale
-      if (unseen > 0.05) printf "machine_use=system\t\t\t%.1f\t\t\t0\t\tSystem and brief programs\n", unseen
+      unseen = (whole > 0 ? whole - accounted * scale : 0) + brief * scale
+      if (unseen > 0.05) printf "machine_use=system\t\t\t%.1f\t\t\t0\t\tSystem and short-lived processes\n", unseen
     }
     """#
 
