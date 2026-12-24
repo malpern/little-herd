@@ -35,6 +35,9 @@ final class MonitorModel {
     /// The transfer whose result is being read, if the diff window is open.
     var transferBeingRead: Transfer?
 
+    /// A move that would change Claude account, waiting for an answer.
+    var pendingAccountChange: PendingAccountChange?
+
     /// Transfers in flight, held here rather than in a view because one
     /// outlives the panel that started it by a long way.
     /// `@ObservationIgnored` because the reference never changes — views

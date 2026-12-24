@@ -301,6 +301,10 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
     /// Agents this one started that have written something in two minutes.
     let helpers: Int
 
+    /// The Claude organisation whose login last ran this, when its transcript
+    /// says. See `AccountCrossing`.
+    let accountOrganization: String?
+
     init(
         id: String,
         provider: AgentTaskProvider,
@@ -316,7 +320,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         resource: AgentResourceUsage? = nil,
         contextWindow: Int? = nil,
         repo: AgentRepoState? = nil,
-        helpers: Int = 0
+        helpers: Int = 0,
+        accountOrganization: String? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -333,6 +338,7 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         self.contextWindow = contextWindow
         self.repo = repo
         self.helpers = helpers
+        self.accountOrganization = accountOrganization
     }
 
     /// The same session with what its checkout says attached.
@@ -352,7 +358,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             resource: resource,
             contextWindow: contextWindow,
             repo: repo,
-            helpers: helpers
+            helpers: helpers,
+            accountOrganization: accountOrganization
         )
     }
 
@@ -373,7 +380,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             resource: resource,
             contextWindow: contextWindow,
             repo: repo,
-            helpers: helpers
+            helpers: helpers,
+            accountOrganization: accountOrganization
         )
     }
 
@@ -429,7 +437,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             contextTokens: contextTokens,
             title: title,
             activity: activity,
-            model: model
+            model: model,
+            accountOrganization: accountOrganization
         )
     }
 
@@ -687,12 +696,13 @@ nonisolated enum AgentSessionOutputParser {
     private static func parseLine(_ line: Substring) -> AgentSession? {
         let fields = line.split(
             separator: "\t",
-            maxSplits: 15,
+            maxSplits: 16,
             omittingEmptySubsequences: false
         )
         // The sixteenth is how many agents it has working for it, which only
-        // Claude Code's transcripts say.
-        guard fields.count == 15 || fields.count == 16,
+        // Claude Code's transcripts say. The seventeenth is the organisation it
+        // ran under. An older probe on another machine sends neither.
+        guard (15 ... 17).contains(fields.count),
               fields[0].hasPrefix("agent_session="),
               let provider = AgentTaskProvider(
                   rawValue: String(fields[0].dropFirst("agent_session=".count))
@@ -758,7 +768,9 @@ nonisolated enum AgentSessionOutputParser {
             model: fields[13].isEmpty ? nil : String(fields[13]),
             workingDirectory: workingDirectory,
             contextWindow: Int(fields[14]).flatMap { $0 > 0 ? $0 : nil },
-            helpers: fields.count == 16 ? Int(fields[15]) ?? 0 : 0
+            helpers: fields.count >= 16 ? Int(fields[15]) ?? 0 : 0,
+            accountOrganization: fields.count == 17
+                ? ClaudeAccountOutputParser.organization(fields[16]) : nil
         )
     }
 

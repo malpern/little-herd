@@ -48,10 +48,13 @@ nonisolated enum AgentMoveMenu {
                     requiresApproval: requiresApproval
                 )
                 let why = reason(eligibility)
+                // Said beside a machine that can take it, and not a reason to
+                // grey it out: choosing it asks first.
+                let note = why ?? AccountCrossing.between(session, and: account.report).shortNote
                 return AppKitMenuItem(
                     // The reason rides in the title because a menu row has
                     // nowhere else to put it.
-                    title: why.map { "\(name(account.machine)) — \($0)" }
+                    title: note.map { "\(name(account.machine)) — \($0)" }
                         ?? name(account.machine),
                     isEnabled: why == nil,
                     action: why == nil

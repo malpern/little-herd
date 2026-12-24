@@ -464,7 +464,7 @@ struct AgentProbeShellTests {
 }
 
 /// A throwaway home directory the probe can be pointed at.
-private struct FixtureHome {
+struct FixtureHome {
     let path: String
 
     init() throws {

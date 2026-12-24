@@ -55,6 +55,7 @@ struct DashboardView: View {
                                     .first { $0.machine == machine }?
                                     .shortName ?? machine.rawValue
                             },
+                            warning: { model.transfers.warnings[$0] },
                             onStop: { model.transfers.cancel($0) },
                             onDismiss: { model.transfers.dismiss($0) },
                             onOpen: { transfer in
@@ -226,6 +227,7 @@ struct DashboardView: View {
                 onConfigurationsChanged(machineStore?.machines ?? [])
             }
         }
+        .accountChangeAlert(for: model, on: .dashboard)
         .background(LittleHerdTheme.background)
         .background {
             DashboardWindowBridge(
