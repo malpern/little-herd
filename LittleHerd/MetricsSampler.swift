@@ -356,7 +356,7 @@ actor MetricsSampler {
         let cpu = cpuUtilization()
         let gpu = gpuUtilization()
         let memory = memoryUsage()
-        let memoryPressure = memoryPressureLevel()
+        let memoryPressure = Self.memoryPressureLevel()
         let network = networkThroughput()
         let storageVolumes = storageVolumes()
         let disk = storageVolumes.first(where: { $0.mountPath == "/" })
@@ -620,7 +620,7 @@ actor MetricsSampler {
         return (used, total)
     }
 
-    private func memoryPressureLevel() -> MemoryPressureLevel? {
+    nonisolated static func memoryPressureLevel() -> MemoryPressureLevel? {
         var value: Int32 = 0
         var size = MemoryLayout<Int32>.size
         let result = sysctlbyname(

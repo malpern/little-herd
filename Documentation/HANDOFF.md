@@ -1,5 +1,27 @@
 # Little Herd — handoff
 
+**Dec 24 · A red menu bar item when this Mac is overloaded.** Micah wanted to
+know without clicking that the Mac in front of them has too much queued. The
+item now has three settings: Always, Only when this Mac is overloaded (the
+default for anyone who had it off), and Never.
+- **Overloaded is a queue, not a CPU percent**: four jobs running or waiting per
+  core for two minutes, or a memory warning that lasts two. It clears a minute
+  after load is under two per core and memory is normal. The numbers come from
+  replaying four days of `herd` history; see `OverloadDetector`.
+- **It watches from launch and samples only this Mac**, two kernel calls every
+  ten seconds. The herd's samplers do not start because the item appeared; they
+  start when its panel opens.
+- One notification per rough patch, at most every half hour, following "Notify
+  me when a machine needs attention". It ignores "Stay quiet when another Mac
+  is watching", stays on this Mac, and is withdrawn on recovery.
+- To see it without overloading anything, in a `scripts/debug-app` build:
+  `defaults write com.malpern.LittleHerd.dev debugQueuedPerCore -float 8`, wait
+  two minutes, then set it to 1. Delete the key afterwards.
+- **The menu bar draws a label in one colour**, so the item is a rendered image.
+- **`MenuBarExtra` writes `isInserted = false` when the item leaves by itself**,
+  not only when someone drags it out. Believing it turned the setting off after
+  the first recovery.
+
 **Dec 24 · The update-signing key left the Mini's login keychain.** 0.1.100 was
 built there a day earlier; why the key went is not known. 0.1.101 stopped after
 notarization without saying why, because Sparkle's tool prints its errors where
