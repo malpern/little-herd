@@ -1,6 +1,12 @@
 import Foundation
 
 /// Known Codex installs used by both the shell probe and the cloud commands.
+nonisolated enum ClaudeInstallationPaths {
+    /// Where a Linux package puts it. Linux moved here from mise in December,
+    /// and every place that knew only the old path called it uninstalled.
+    static let linuxPackage = "/usr/bin/claude"
+}
+
 nonisolated enum CodexInstallationPaths {
     static let userRelative = ".local/bin/codex"
     static let applicationBundles = [

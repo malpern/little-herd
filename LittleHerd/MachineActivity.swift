@@ -867,7 +867,7 @@ nonisolated enum AgentTaskProbe {
     if [ -z "$little_herd_live_ids" ] && [ -n "$little_herd_reg_list" ] \
       && command -v jq >/dev/null 2>&1; then
       for little_herd_claude in "$HOME/.local/share/mise/installs/claude/latest/claude" \
-        "$HOME/.local/bin/claude"; do
+        "\#(ClaudeInstallationPaths.linuxPackage)" "$HOME/.local/bin/claude"; do
         [ -x "$little_herd_claude" ] || continue
         case "$little_herd_claude" in
           */.local/bin/claude) [ -L "$little_herd_claude" ] || continue ;;
@@ -1010,9 +1010,10 @@ nonisolated enum AgentTaskProbe {
     fi
 
     little_herd_agent_version claude "$HOME/.local/bin/claude"
-    # linux keeps Claude only under mise; `latest` is mise's own symlink to the
-    # newest install, so the path survives upgrades. Measured over plain ssh.
+    # linux has kept Claude under mise, whose `latest` symlink survives
+    # upgrades, and now as a system package. Both measured over plain ssh.
     little_herd_agent_version claude "$HOME/.local/share/mise/installs/claude/latest/claude"
+    little_herd_agent_version claude "\#(ClaudeInstallationPaths.linuxPackage)"
     for little_herd_codex in \#(CodexInstallationPaths.shellPaths); do
       little_herd_agent_version codex "$little_herd_codex"
     done

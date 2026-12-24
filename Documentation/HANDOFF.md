@@ -1,5 +1,11 @@
 # Little Herd — handoff
 
+**Dec 24 · Linux can take Claude sessions again.** Its Claude moved from mise to a
+system package, `/usr/bin/claude`. The probe did not look there, so Linux read as
+having no agent. The path is now in the probe, the running-session lookup, the
+step that ends the original, and `SuccessorBinary`, which accepts it only as that
+exact path. Missing the last would have failed a move after its branch was pushed.
+
 **Dec 24 · A move asks before it changes Claude account.** A moved session carries
 on under whatever account the destination is signed in to, and nothing said so.
 - **`AccountCrossing` compares organisation ids.** A machine's comes from
@@ -16,8 +22,6 @@ on under whatever account the destination is signed in to, and nothing said so.
   accounts are not checked, and nothing claims they are.
 - Dry-run against the real Air and Linux with an invented account. No session was
   really moved between two accounts.
-- **Found on the way:** Linux's Claude is now `/usr/bin/claude`, which the probe
-  does not look for, so it offers to install Claude there.
 
 **Dec 24 · The overload badge needs a busy processor, not only a queue.** The Mini
 showed 35 jobs a core with 48% of its processor idle, which the badge would call
