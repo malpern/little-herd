@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import runpy
 import shutil
 import sqlite3
 import subprocess
@@ -579,6 +580,20 @@ def exclusions(role, row, lane, now, needs=None, spec=None, *, portable_rust=Tru
 
 
 def plan(rows, lane, now, needs=None, spec=None):
+    if lane == "portable" and spec:
+        jobs = runpy.run_path(str(Path(__file__).resolve().with_name("herd-job")))
+        recipe = next(
+            (check for check in jobs["catalog"](spec["id"])
+             if check["checkType"] == "portable" and check["hosts"] == ("linux",)),
+            None,
+        )
+        if recipe:
+            reasons = jobs["portable_capacity"](rows["linux"], recipe["lane"], now, exclusions, needs)
+            return dict(
+                inspectNext="wait" if reasons else "linux",
+                checkType="portable",
+                reasons={"air": ["outside lane"], "mini": ["outside lane"], "linux": reasons},
+            )
     order = ("air", "mini", "linux") if lane == "focused" else ("mini", "air", "linux")
     reasons = {r: exclusions(r, rows[r], lane, now, needs, spec) for r in order}
     if spec and lane != "portable" and lane in spec["lanes"]:
@@ -603,13 +618,20 @@ def plan(rows, lane, now, needs=None, spec=None):
     return dict(inspectNext=pick, reasons=reasons)
 
 
-def snapshot(rows, now, needs=None, spec=None):
+def snapshot(rows, now, needs=None, spec=None, *, portable_needs=None):
     return dict(
         version=VERSION,
         at=now,
         mode="observe",
         hosts=rows,
-        plans={lane: plan(rows, lane, now, needs, spec) for lane in LANES},
+        plans={
+            lane: plan(
+                rows, lane, now,
+                portable_needs if lane == "portable" and portable_needs is not None else needs,
+                spec,
+            )
+            for lane in LANES
+        },
     )
 
 
@@ -936,7 +958,158 @@ def show(obj, lane):
     )
 
 
+
+def show_lab(role):
+    # The app never reads the lab volume or runs a provider command.
+    command = [str(Path.home() / ".local/bin/vm-lab"),
+               "--host", "malpern@localhost", "keypath", "dashboard"]
+    if role != "mini":
+        command = [
+            "/usr/bin/ssh", "-T", "-oBatchMode=yes", "-oConnectTimeout=3",
+            "-oStrictHostKeyChecking=yes", "-oControlPath=none", "-oForwardAgent=no",
+            "-oClearAllForwardings=yes", "malpern@mini",
+            "~/.local/bin/vm-lab --host malpern@localhost keypath dashboard",
+        ]
+    try:
+        reply = subprocess.check_output(command, text=True, timeout=6, stderr=subprocess.DEVNULL)
+        if len(reply) > 65536:
+            raise ValueError("VM Lab snapshot is too large")
+        snapshot = json.loads(reply)
+        if snapshot.get("version") != 1:
+            raise ValueError("Unsupported VM Lab snapshot")
+        print(json.dumps(snapshot, allow_nan=False))
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        print(json.dumps({"error": "VM Lab status unavailable. Check the Mini and the vm-lab dashboard command."}))
+        raise SystemExit(1)
+
+
+CI_PROJECTS = {"keypath": "malpern-labs/KeyPath", "little-herd": "malpern/little-herd"}
+
+
+def github_actions(path):
+    candidates = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh",
+                  str(Path.home() / ".local/bin/gh"))
+    gh = next((item for item in candidates if os.access(item, os.X_OK)), None)
+    if gh is None:
+        raise FileNotFoundError("GitHub CLI")
+    result = subprocess.check_output(
+        [gh, "api", "--hostname", "github.com", "--method", "GET", path],
+        env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
+        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=7,
+    )
+    return json.loads(result)
+
+
+def ci_name(value):
+    return " ".join(value.split())[:140]
+
+
+def ci_run(repository, raw):
+    sha = raw["head_sha"]
+    run_id = raw["id"]
+    attempt = raw["run_attempt"]
+    if (not re.fullmatch(r"[0-9a-f]{40}", sha) or type(run_id) is not int
+            or run_id <= 0 or type(attempt) is not int or attempt <= 0):
+        raise ValueError("Invalid GitHub run identity")
+    return dict(id=run_id, attempt=attempt, sha=sha, name=ci_name(raw["name"]),
+                branch=ci_name(raw["head_branch"] or ""), status=raw["status"],
+                conclusion=raw["conclusion"], updatedAt=raw["updated_at"],
+                url=f"https://github.com/{repository}/actions/runs/{run_id}/attempts/{attempt}")
+
+
+def ci_job(repository, run, read):
+    try:
+        reply = read(f"repos/{repository}/actions/runs/{run['id']}"
+                     f"/attempts/{run['attempt']}/jobs?per_page=100")
+        jobs = reply["jobs"]
+        if run["status"] == "in_progress":
+            selected = next((job for job in jobs if job["status"] == "in_progress"), None)
+        elif run["conclusion"] in ("failure", "timed_out", "action_required", "startup_failure"):
+            selected = next((job for job in jobs if job["conclusion"] in
+                             ("failure", "timed_out", "action_required", "startup_failure")), None)
+        else:
+            selected = None
+        if selected is not None and type(selected["id"]) is int and selected["id"] > 0:
+            return dict(name=ci_name(selected["name"]),
+                        url=f"https://github.com/{repository}/actions/runs/{run['id']}/job/{selected['id']}")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        # A job query can fail independently. Keep the run and its link.
+        pass
+    return None
+
+
+def ci_project(project, sha, read):
+    repository = CI_PROJECTS[project]
+    path = f"repos/{repository}/actions/runs?per_page=30"
+    if sha:
+        path += f"&head_sha={sha}"
+    try:
+        reply = read(path)
+        runs = [ci_run(repository, raw) for raw in reply["workflow_runs"]]
+        if sha:
+            runs = [run for run in runs if run["sha"] == sha]
+        runs.sort(key=lambda run: run["updatedAt"], reverse=True)
+        running = [run for run in runs if run["status"] == "in_progress"]
+        pending = [run for run in runs if run["status"] in
+                   ("queued", "requested", "waiting", "pending")]
+        finished = [run for run in runs if run not in running and run not in pending]
+        visible = running + pending + finished
+        # Attach one actual job to the most useful rows, with an attempt-scoped
+        # lookup so a rerun never displays a failed job from its previous attempt.
+        details = running[:2] + [run for run in finished if run["conclusion"] in
+                                 ("failure", "timed_out", "action_required", "startup_failure")][:1]
+        if details:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(details)) as workers:
+                for run, job in zip(details, workers.map(lambda run: ci_job(repository, run, read), details)):
+                    if job:
+                        run["job"] = job
+        return dict(project=project, repository=repository, runs=visible[:12],
+                    running=len(running), queued=len(pending), available=True)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return dict(project=project, repository=repository, runs=[], running=0, queued=0, available=False)
+
+
+def ci_snapshot(projects, sha=None, read=github_actions, clock=time.time):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(projects)) as workers:
+        snapshots = list(workers.map(lambda project: ci_project(project, sha, read), projects))
+    return dict(at=clock(), projects=snapshots)
+
+
+def show_ci(argv):
+    parser = argparse.ArgumentParser(prog="herd ci", description="Read GitHub Actions status.")
+    parser.add_argument("--project", choices=CI_PROJECTS)
+    parser.add_argument("--sha", help="exact 40-character commit, with --project")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    if args.sha and (not args.project or not re.fullmatch(r"[0-9a-f]{40}", args.sha)):
+        parser.error("--sha requires a project and a complete lowercase Git commit")
+    data = ci_snapshot([args.project] if args.project else list(CI_PROJECTS), args.sha)
+    if args.json:
+        print(json.dumps(data))
+    else:
+        for project in data["projects"]:
+            print(project["repository"])
+            if not project["available"]:
+                print("  GitHub unavailable. Check the GitHub CLI and repository access.")
+            elif not project["runs"]:
+                print("  No workflow runs found.")
+            for run in project["runs"]:
+                status = run["conclusion"] if run["status"] == "completed" else run["status"]
+                job = run.get("job")
+                print(f"  {status or 'unknown':14} {run['sha'][:9]}  {run['name']}"
+                      + (f" · {job['name']}" if job else ""))
+                print(f"    {job['url'] if job else run['url']}")
+    if not any(project["available"] for project in data["projects"]):
+        raise SystemExit(1)
+
+
 def main():
+    if sys.argv[1:2] == ["ci"]:
+        show_ci(sys.argv[2:])
+        return
+    if sys.argv[1:] in (["lab"], ["lab", "--json"]):
+        show_lab(json.loads(CONFIG.read_text())["role"])
+        return
     if sys.argv[1:2] in (["updates"], ["observe"], ["live"], ["handoff"], ["hook"], ["effectiveness"], ["decision"]):
         adapter = Path(__file__).resolve().with_name("herd-handoff")
         os.execv(adapter, [str(adapter), *sys.argv[1:]])
@@ -945,7 +1118,7 @@ def main():
         os.execv(job, [str(job), *sys.argv[2:]])
     p = argparse.ArgumentParser(
         description=__doc__,
-        epilog="See herd updates --help, herd observe --help, herd live, herd job --help, herd handoff --help herd hook --help, herd effectiveness or herd decision --help.",
+        epilog="See herd ci --help, herd updates --help, herd observe --help, herd live, herd job --help, herd handoff --help herd hook --help, herd effectiveness or herd decision --help.",
     )
     p.add_argument(
         "action",
@@ -1043,6 +1216,16 @@ def main():
         with (ROOT / "collect.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             collect(ROOT, config["aliases"])
+        if CONFIG.with_name("linux-requests.json").is_file():
+            # The existing observer pulls requests after publishing a fresh sample.
+            # Inbox trouble must not overwrite a valid machine snapshot.
+            try:
+                subprocess.run(
+                    [str(Path(__file__).resolve().with_name("herd-job")), "collect-requests"],
+                    timeout=23, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
         return
     obj = decode((ROOT / "latest.json").read_text())
     now = int(time.time())
@@ -1069,7 +1252,10 @@ def main():
         and "runtime" not in needs
     ):
         needs["runtime"] = spec["runtime"]
-    current = snapshot(obj["hosts"], now, needs, spec)
+    current = snapshot(
+        obj["hosts"], now, needs, spec,
+        portable_needs={} if spec and args.lane != "portable" else None,
+    )
     if spec:
         current["project"] = project
         current["comparison"] = comparison(obj["hosts"], spec, now, needs)
@@ -1093,7 +1279,10 @@ def main():
             ]
             for name, profile in specs.items()
         }
-        current["lanes"] = spec["lanes"] if spec else LANES
+        lanes = spec["lanes"] if spec else LANES
+        if current["plans"]["portable"].get("checkType") == "portable" and "portable" not in lanes:
+            lanes = [*lanes, "portable"]
+        current["lanes"] = lanes
         current["runtimes"] = sorted(
             {
                 rt

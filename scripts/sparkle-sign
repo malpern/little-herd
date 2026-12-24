@@ -1,0 +1,120 @@
+#!/bin/zsh
+# Signs an update archive for Sparkle, and proves installed copies will take it.
+#
+#   scripts/sparkle-sign <archive>                      prints the enclosure attributes
+#   scripts/sparkle-sign --verify <archive> <signature>
+#   scripts/sparkle-sign --check                        signs and verifies a scrap file
+#
+# The private key is looked for in the login keychain, then in the encrypted
+# secrets store as SPARKLE_PRIVATE_KEY. The keychain alone was not enough:
+# 0.1.101 was built and notarized before anything noticed its key had gone, and
+# a session without a desktop cannot read that keychain at all. The stored key
+# reaches the signing tool through a pipe, never an argument or a file.
+#
+# Every signature is checked against SUPublicEDKey in Info.plist, whichever key
+# made it. Installed copies hold that key and refuse anything else, so the
+# answer to a missing key is to find it. NEVER run generate_keys: a new one
+# would strand every copy already installed.
+#
+# Exits 3 when Sparkle's signing tool has not been downloaded yet.
+
+set -eu
+set -o pipefail
+
+root=${0:a:h:h}
+plist=${LITTLE_HERD_INFO_PLIST:-$root/LittleHerd/Info.plist}
+store=${LITTLE_HERD_SECRETS:-$HOME/dotfiles/secrets.env}
+export SOPS_AGE_KEY_FILE=${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}
+
+die() { print -u2 "sparkle-sign: $1"; exit ${2:-1} }
+
+scrap=$(mktemp -d "${TMPDIR:-/tmp}/sparkle-sign.XXXXXX")
+trap 'rm -rf "$scrap"' EXIT
+
+public_key=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$plist" 2>/dev/null) \
+  || die "no SUPublicEDKey in $plist"
+
+# Sparkle's own --verify derives the public key from the private one, so it
+# agrees with whichever key signed. This asks the question a client asks.
+accepted() {
+  cat > "$scrap/verify.swift" <<'SWIFT'
+import CryptoKit
+import Foundation
+
+let arguments = CommandLine.arguments
+guard arguments.count == 4,
+      let rawKey = Data(base64Encoded: arguments[1]),
+      let key = try? Curve25519.Signing.PublicKey(rawRepresentation: rawKey),
+      let signature = Data(base64Encoded: arguments[3]),
+      let archive = try? Data(contentsOf: URL(fileURLWithPath: arguments[2]))
+else { exit(2) }
+exit(key.isValidSignature(signature, for: archive) ? 0 : 1)
+SWIFT
+  xcrun swift "$scrap/verify.swift" "$public_key" "$1" "$2"
+}
+
+find_tool() {
+  # Another build can remove a folder while find is walking it. That is not a
+  # failure to find the tool.
+  tool=${LITTLE_HERD_SIGN_UPDATE:-$(find ~/Library/Developer/Xcode/DerivedData \
+    -path '*artifacts/sparkle/Sparkle/bin/sign_update' 2>/dev/null | head -n 1 || true)}
+  [ -n "$tool" ] || die "sign_update not found; resolve the Sparkle package first" 3
+}
+
+stored_key() {
+  command -v sops >/dev/null || { print -u2 "sops is not installed"; return 1 }
+  [ -r "$store" ] || { print -u2 "cannot read $store"; return 1 }
+  sops -d "$store" | grep '^SPARKLE_PRIVATE_KEY=' | cut -d= -f2- | tr -d '"\n'
+}
+
+# The tool reports its errors on standard output, where a caller reading the
+# signature swallows them. Keep both and say them.
+sign() {
+  local result keychain stored
+  if result=$("$tool" "$1" 2>&1); then
+    print -r -- "$result"
+    return
+  fi
+  keychain=$result
+  if result=$(stored_key 2>"$scrap/store" | "$tool" --ed-key-file - "$1" 2>&1); then
+    print -u2 "sparkle-sign: the login keychain has no usable key, so the stored one signed"
+    print -r -- "$result"
+    return
+  fi
+  stored="$(<"$scrap/store") $result"
+  die "no key could sign. Do not generate a new one.
+  keychain: $keychain
+  $store: $stored"
+}
+
+sign_and_check() {
+  local attributes signature
+  local output
+  output=$(sign "$1")
+  # Only this line may reach the feed, whatever else the tool said.
+  attributes=$(print -r -- "$output" | grep '^sparkle:edSignature="[^"]*"' | head -n 1 || true)
+  signature=$(print -r -- "$attributes" | cut -d'"' -f2)
+  [ -n "$signature" ] || die "sign_update gave no signature: $output"
+  accepted "$1" "$signature" \
+    || die "the signature does not match the key installed copies trust"
+  print -r -- "$attributes"
+}
+
+case ${1:-} in
+  --check)
+    find_tool
+    print "scrap" > "$scrap/scrap"
+    sign_and_check "$scrap/scrap" >/dev/null
+    ;;
+  --verify)
+    [ $# -eq 3 ] || die "usage: sparkle-sign --verify <archive> <signature>"
+    accepted "$2" "$3" \
+      || die "the signature does not match the key installed copies trust"
+    ;;
+  ""|-*) die "usage: sparkle-sign <archive> | --verify <archive> <signature> | --check" ;;
+  *)
+    [ -r "$1" ] || die "cannot read $1"
+    find_tool
+    sign_and_check "$1"
+    ;;
+esac

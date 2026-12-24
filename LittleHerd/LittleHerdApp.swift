@@ -48,6 +48,7 @@ struct LittleHerdApp: App {
     private var appDelegate
     @State private var model: MonitorModel
     @State private var machineStore: MachineConfigurationStore
+    @State private var placementSelection: String? = WorkPlacementView.initialSelection
     private let pickupAlerts = PickupAlerts()
     @State private var updater = SoftwareUpdater()
     /// Serves the herd to a phone while this Mac is the watcher. Held here
@@ -134,11 +135,11 @@ struct LittleHerdApp: App {
                 Toggle("Install Updates Automatically", isOn: $updater.automatic)
             }
             AddMachinesCommands()
-            DashboardCommands(model: model)
+            DashboardCommands(model: model, placementSelection: $placementSelection)
         }
 
-        Window("Work Placement", id: "placement") {
-            WorkPlacementView(monitor: model)
+        Window("Work Placement", id: LittleHerdWindowID.placement) {
+            WorkPlacementView(monitor: model, selection: $placementSelection)
         }
         .handlesExternalEvents(matching: ["live", "handoff", "updates"])
         .defaultSize(width: 920, height: 650)
@@ -327,6 +328,7 @@ enum LittleHerdPreferences {
 
 enum LittleHerdWindowID {
     static let dashboard = "dashboard"
+    static let placement = "placement"
     static let addMachines = "add-machines"
     static let transferDiff = "transfer-diff"
 }
@@ -446,7 +448,7 @@ private struct MenuBarPanel: View {
 
                 Button("Work") {
                     NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: "placement")
+                    openWindow(id: LittleHerdWindowID.placement)
                 }
                 .buttonStyle(.plain)
                 .help("Work Placement")
@@ -899,6 +901,7 @@ private struct LittleHerdSettingsView: View {
                              : "Paired: " + herdWatcher.pairedDeviceNames.joined(separator: ", "))
                             .foregroundStyle(.secondary)
                     }
+                    .disclosureGroupStyle(MacDisclosureGroupStyle())
                     DisclosureGroup("Push delivery") {
                         TextField("APNs key path", text: $pushKeyPath, prompt: Text("Path to .p8 file"))
                         TextField("APNs key ID", text: $pushKeyID)
@@ -907,6 +910,7 @@ private struct LittleHerdSettingsView: View {
                              : "Add an Apple Push Notification service key to deliver alerts while a paired iPhone is asleep.")
                             .foregroundStyle(.secondary)
                     }
+                    .disclosureGroupStyle(MacDisclosureGroupStyle())
                 }
             }
 
@@ -917,6 +921,7 @@ private struct LittleHerdSettingsView: View {
                         Text("Little Herd passes the notification title and message as arguments.")
                             .foregroundStyle(.secondary)
                     }
+                    .disclosureGroupStyle(MacDisclosureGroupStyle())
                 }
             }
         }
@@ -1246,8 +1251,17 @@ private struct AddMachinesCommands: Commands {
 
 private struct DashboardCommands: Commands {
     let model: MonitorModel
+    @Binding var placementSelection: String?
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        CommandGroup(after: .windowArrangement) {
+            Button("VM Lab") {
+                placementSelection = WorkPlacementView.labSelection
+                openWindow(id: LittleHerdWindowID.placement)
+            }
+        }
+
         CommandGroup(replacing: .toolbar) {
             OverviewDestinationButton(
                 title: "CPU",

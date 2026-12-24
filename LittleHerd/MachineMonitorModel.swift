@@ -31,6 +31,7 @@ final class MachineMonitorModel: Identifiable {
     private(set) var lastUpdated: Date?
     private(set) var activities: [MachineActivity] = []
     private(set) var agentSessions: [AgentSession] = []
+    private(set) var usage: MachineUsage?
     private(set) var storageVolumes: [StorageVolume] = []
     /// What this account last said it can run and which repositories it has.
     /// Nil until the probe has answered, which is why it is not an empty
@@ -124,6 +125,7 @@ final class MachineMonitorModel: Identifiable {
         }
         activities = snapshot.activities
         agentSessions = snapshot.agentSessions
+        usage = snapshot.usage
         storageVolumes = snapshot.storageVolumes
         // Kept across samples: the probe runs every thirty seconds and the
         // metrics every few, so most samples carry nothing here and blanking
@@ -158,7 +160,11 @@ final class MachineMonitorModel: Identifiable {
                 ? .available(FolderSizeScanner(location: .local))
                 : .needsFullDiskAccess
         }
-        guard let remotePlatform, !isStorage else { return .unsupported }
+        // A relayed machine's SSH destination is the relay host, not the
+        // machine: scanning "its" folders would scan the mini's.
+        guard let remotePlatform, !isStorage,
+              configuration.connection != .relay
+        else { return .unsupported }
         return .available(
             FolderSizeScanner(
                 location: .ssh(

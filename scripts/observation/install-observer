@@ -47,8 +47,9 @@ if a.role == "mini" and agent.exists() and not cfg.exists():
     p.error("existing LaunchAgent")
 if a.jobs:
     job = cli.with_name("herd-job")
+    job_markers = (b"Opt-in KeyPath pilot.", b"Reviewed checks. The Mini owns the queue.")
     if job.is_symlink() or (
-        job.exists() and b"Opt-in KeyPath pilot." not in job.read_bytes()[:160]
+        job.exists() and not any(marker in job.read_bytes()[:160] for marker in job_markers)
     ):
         p.error("refusing to replace another herd-job command")
     payload = Path(__file__).with_name("herd-job").read_bytes()

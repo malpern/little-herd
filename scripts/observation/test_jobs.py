@@ -2,9 +2,11 @@
 
 import concurrent.futures as cf
 import json
+import os
 from pathlib import Path
 import random
 import runpy
+import subprocess as sp
 import tempfile
 
 h = runpy.run_path(str(Path(__file__).with_name("herd-job")))
@@ -463,6 +465,308 @@ def typed_plan(i):
                 reject(lambda: instance["reserve"](rows, dict(state="planned", host="linux"), 102))
 
 
+def portable_revisions(case):
+    instance = runpy.run_path(str(Path(__file__).with_name("herd-job")))
+    entry = instance["coordinator"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "keypath"
+        repo.mkdir()
+        env = dict(os.environ, HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
+                   GIT_ALLOW_PROTOCOL="file")
+        def git(*args):
+            return sp.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "-C", str(repo), *args], env=env, stderr=sp.DEVNULL, text=True,
+            ).strip()
+
+        def commit(name, content):
+            file = repo / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content)
+            git("add", "--", name)
+            git("commit", "-qm", "Fixture revision")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "-b", "master")
+        baseline = commit("Package.resolved", "reviewed dependency")
+        pin = dict(sha=baseline, implemented=1, portable="c" * 40)
+        calls = []
+
+        def sync(queue, rid, operation):
+            assert queue == root / "ledger" and operation == "start"
+            row = json.loads((queue / "queue.json").read_text())[rid]
+            calls.append(row)
+            return row
+
+        g = entry.__globals__
+        real_sync = g["sync"]
+        g.update(
+            ENV=env, ROOT=root / "ledger", ORIGIN=str(repo),
+            policy=lambda: pin, portable_worker_blocker=lambda _: None,
+            readiness=lambda _: ("", 100, {}), sync=sync,
+        )
+        path, content = {
+            "mac-only": ("Sources/KeyPathRulesCore/ANSIPositionTable+XY.swift", "struct Table {}"),
+            "lockfile": ("Package.resolved", "unreviewed dependency"),
+            "toolchain": ("Sources/KeyPathRulesCore/rust-toolchain.toml", "[toolchain]"),
+            "script": ("Scripts/fleet/portable.py", "unreviewed verifier"),
+        }[case]
+        sha = commit(path, content)
+        if case == "mac-only":
+            commit("Sources/KeyPathInstallationWizard/Core/InstallerEngine.swift", "struct Installer {}")
+            sha = commit("Tests/KeyPathSnapshotTests/__Snapshots__/Status/Ready.png", "new image")
+        plan = entry("plan", "portable", "mini", "codex", "keypath")
+        assert plan["sha"] == sha and plan["host"] == "linux"
+        if case != "mac-only":
+            assert plan["state"] == "blocked"
+            assert plan["sourceBlocker"] == (
+                {"lockfile": "dependencies-changed", "toolchain": "toolchain-changed",
+                 "script": "checks-changed"}[case]
+            )
+            for action in ("approve", "reserve", "launch"):
+                assert entry(action, plan["id"], "mini") == plan
+            assert calls == [] and "sent" not in plan and "approvedBy" not in plan
+            return
+
+        assert plan["state"] == "planned" and "approvedBy" not in plan
+        assert plan["revisionPolicy"] == instance["PORTABLE_REVISION_POLICY"]
+        # Advance main before approving. The exact revision the user reviewed wins.
+        tip = commit("Sources/KeyPathAppKit/NewView.swift", "struct NewView {}")
+        row = entry("approve", plan["id"], "mini")
+        assert row["sha"] == sha != tip and row["approvedBy"] == "mini"
+        assert calls == [row]
+        with tempfile.TemporaryDirectory(dir=root) as temp:
+            work = Path(temp)
+            main = instance["keypath_main"](work)
+            assert main == tip
+            policy = instance["request_manifest"](row)
+            assert policy["sha"] == sha and policy["baseline"] == baseline
+            instance["review_portable_source"](work, baseline, sha, main)
+            branch_recipe = instance["BRANCH_RECIPES"]["keypath", "mac-test"]
+            assert branch_recipe.changes(work, baseline, sha).code == "inputs-changed"
+            reject(lambda: instance["request_manifest"](dict(row, revisionPolicy=1)))
+            git("checkout", "--detach", baseline)
+            unrelated = commit("README.md", "not on the merged branch")
+            # The approved SHA must be fetched from main, not supplied by a caller.
+            instance["git"](work, "fetch", "--no-tags", "origin", unrelated)
+            reject(lambda: instance["review_portable_source"](work, baseline, unrelated, main))
+
+        # A later operator review must not erase a receipt matched to this check.
+        pin["portable"] = "d" * 40
+        def finish(action, request):
+            assert request["sha"] == sha
+            return dict(id=request["id"], sha=sha, policy=request["policy"],
+                        lane="portable", generation=request["generation"], exit=0,
+                        count=525, state="passed", finished=row["sent"] + 4,
+                        resultHash="a" * 64, environment="linux",
+                        cache=instance["identity"](["linux", request["policy"], "portable"]))
+        result = real_sync(root / "ledger", plan["id"], "status", finish)
+        assert result["state"] == "passed" and result["sha"] == sha
+
+
+def portable_file_types(_):
+    baseline, revision = "a" * 40, "b" * 40
+    blocker = h["portable_change_blocker"]
+    for path in ("Sources/KeyPathWizardCore/Thing.swift",
+                 "Tests/KeyPathSnapshotTests/__Snapshots__/Status/Ready.png"):
+        for source, dest in [("100644", "120000"), ("100644", "100755"), ("000000", "160000")]:
+            # A familiar-looking source filename cannot hide a link, gitlink or executable.
+            def read(*args, **kwargs):
+                return f":{source} {dest} a b M\0{path}\0"
+            assert blocker(Path("/unused"), baseline, revision, read).code == "inputs-changed"
+    for path in ("Tests/KeyPathSnapshotTests/Resources/Ready.png", "Sources/Resources/Runner.py",
+                 "Tests/.gitattributes", ".cargo/config.toml"):
+        def read(*args, **kwargs):
+            return f":100644 100644 a b M\0{path}\0"
+        assert blocker(Path("/unused"), baseline, revision, read).code == "inputs-changed"
+
+
+def portable_worker_versions(_):
+    instance = runpy.run_path(str(Path(__file__).with_name("herd-job")))
+    worker = instance["portable_worker_blocker"]
+    pin = {"baselinePolicy": "reviewed"}
+    reply = dict(pin, revisionPolicy=1)
+    worker.__globals__["rpc"] = lambda *args, **kwargs: reply
+    assert worker(pin).code == "worker-outdated"
+    reply["revisionPolicy"] = instance["PORTABLE_REVISION_POLICY"]
+    assert worker(pin) is None
+    reply["baselinePolicy"] = "different"
+    assert worker(pin).code == "worker-review-mismatch"
+
+
+def linux_request(case):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        def instance(role):
+            h = runpy.run_path(str(Path(__file__).with_name("herd-job")))
+            conf = root / role / "config"
+            conf.mkdir(parents=True)
+            h["coordinator"].__globals__.update(ROOT=conf.parent / "state", CONF=conf)
+            return h, conf
+
+        linux, _ = instance("linux")
+        mini, config = instance("mini")
+        project = "little-herd" if case == "herd-approved" else "keypath"
+        agent = "codex" if project == "little-herd" else "claude"
+        origin = linux["branch_recipe"](dict(project=project, checkType="mac-test")).origin
+        request = dict(id="e" * 32, project=project, checkType="mac-test",
+                       branch="pilot/swift-test", sha="c" * 40, agent=agent)
+        launched = []
+        calls = []
+        linux_root = root / "linux" / "state"
+        mini_root = root / "mini" / "state"
+        ref = "refs/heads/" + request["branch"]
+        def read(work, *args, **kwargs):
+            assert work == root / "checkout"
+            result = {
+                ("remote", "get-url", "origin"): origin,
+                ("status", "--porcelain", "--ignore-submodules=none"): " M Swift.swift" if case == "dirty" else "",
+                ("branch", "--show-current"): request["branch"],
+                ("rev-parse", "HEAD"): request["sha"],
+                ("ls-remote", origin, ref): (
+                    "d" * 40 if case == "unpushed" else request["sha"]
+                ) + "\t" + ref,
+            }
+            return result[args]
+
+        linux["submit_branch"].__globals__["git"] = read
+        submit = linux["submit_branch"]
+        if case in ("dirty", "unpushed"):
+            reject(lambda: submit(project, "mac-test", agent, root / "checkout"))
+            assert not linux["branch_inbox"]({"action": "pull"})
+            return
+
+        first = submit(project, "mac-test", agent, root / "checkout")
+        rid = request["id"] = first["id"]
+        assert first == submit(project, "mac-test", agent, root / "checkout")
+        assert first["state"] == "submitted"
+        reject(lambda: mini["validate_submission"](dict(request, argv=["sh"])))
+        reject(lambda: mini["validate_submission"](dict(request, branch="pilot/../payload")))
+        reject(lambda: mini["validate_submission"](dict(request, project="any-repository")))
+
+        pin = dict(sha="a" * 40, implemented=1)
+        availability = ["CI reserve"]
+        def source(item):
+            assert item == request
+            if case == "unapproved":
+                return None, mini["PortableSourceBlock"]("branch-unapproved", "Branch needs review")
+            return mini["branch_manifest"](pin, item["sha"], 2, item), None
+
+        def exchange(host, endpoint, message, timeout):
+            assert host == "linux-watchdog" and endpoint == "inbox"
+            calls.append(message["action"])
+            return linux["branch_inbox"](message)
+
+        def start(path, job_id, operation):
+            assert path == mini_root and job_id == rid and operation == "start"
+            row = json.loads((mini_root / "queue.json").read_text())[rid]
+            launched.append(row)
+            return row
+
+        mini["coordinator"].__globals__.update(
+            manifest=lambda _: pin, rpc=exchange, plan_branch_source=source,
+            readiness=lambda _: (availability[0], 100, {}), sync=start,
+        )
+        assert mini["collect_requests"]() == {"enabled": False, "imported": 0}
+        assert calls == []
+        (config / "linux-requests.json").write_text(json.dumps({project: ["pilot/"]}))
+        assert mini["collect_requests"]()["imported"] == 1
+        assert not launched
+        stored = json.loads((mini_root / "queue.json").read_text())[rid]
+        assert (stored["owner"], stored["host"], stored["agent"]) == ("linux", "mini", agent)
+        assert stored["state"] == "blocked" and stored["sha"] == request["sha"]
+        with linux["transaction"](linux_root, "inbox") as inbox:
+            assert inbox[rid]["result"]["state"] == "blocked"
+        if case == "unapproved":
+            assert stored["sourceBlocker"] == "branch-unapproved"
+            assert mini["coordinator"]("approve", rid, "mini") == stored
+            assert not launched and not linux["branch_inbox"]({"action": "pull"})
+            return
+
+        availability[0] = ""
+        assert mini["collect_requests"]()["imported"] == 0
+        with linux["transaction"](linux_root, "inbox") as inbox:
+            assert inbox[rid]["result"]["state"] == "planned"
+        if case == "policy-moved":
+            (config / "linux-requests.json").write_text(json.dumps({project: ["herd/"]}))
+            assert mini["coordinator"]("approve", rid, "mini")["state"] == "refused"
+            assert not launched
+            return
+        approved = mini["coordinator"]("approve", rid, "mini")
+        assert (approved["owner"], approved["approvedBy"], approved["sha"]) == ("linux", "mini", request["sha"])
+        assert len(launched) == 1 and approved["state"] == "starting"
+        if project == "little-herd":
+            assert approved["lane"] == "workload"
+            assert mini["request_manifest"](approved)["sha"] == request["sha"]
+            reject(lambda: mini["request_manifest"](dict(approved, host="air")))
+
+
+def little_herd_branch_source(case):
+    instance = runpy.run_path(str(Path(__file__).with_name("herd-job")))
+    g = instance["request_manifest"].__globals__
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "fixture"
+        repo.mkdir()
+        env = dict(os.environ, HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="file")
+        g.update(ENV=env, HERD_ORIGIN=str(repo))
+        recipe = g["BRANCH_RECIPES"]["little-herd", "mac-test"]
+        g["BRANCH_RECIPES"]["little-herd", "mac-test"] = recipe._replace(origin=str(repo))
+
+        def git(*args):
+            return instance["git"](repo, "-c", "user.name=Test", "-c",
+                                   "user.email=test@example.invalid", *args)
+
+        def commit(name, content):
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            git("add", "--", name)
+            git("commit", "-qm", "Fixture revision")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-qb", "main")
+        lock = instance["HERD_LOCK"]
+        baseline = commit(lock, "reviewed dependency")
+        g["HERD_PIN"] = dict(sha=baseline, implemented=1, lock=git("hash-object", lock), verifier=1)
+        conf = root / "config"
+        conf.mkdir()
+        (conf / "linux-requests.json").write_text('{"little-herd":["herd/little-herd/"]}')
+        g["CONF"] = conf
+        branch = "herd/little-herd/workload"
+        git("checkout", "-qb", branch)
+        path, body = {
+            "swift": ("LittleHerd/Workload.swift", "struct Fixture {}"),
+            "lockfile": (lock, "unreviewed dependency"),
+            "project": ("project.yml", "unreviewed build input"),
+        }[case]
+        sha = commit(path, body)
+        request = dict(id="a" * 32, project="little-herd", checkType="mac-test",
+                       agent="codex", branch=branch, sha=sha)
+        pin, blocker = instance["plan_branch_source"](request)
+        if case != "swift":
+            assert not pin
+            assert blocker.code == ("dependencies-changed" if case == "lockfile" else "checks-changed")
+            return
+
+        assert blocker is None and pin["sha"] == sha
+        tip = commit("LittleHerd/New.swift", "struct New {}")
+        assert instance["plan_branch_source"](request)[1].code == "branch-unavailable"
+        work = root / "job"
+        assert instance["herd_stage"](work, pin) is False
+        assert instance["git"](work, "rev-parse", "HEAD") == sha != tip
+        command = instance["herd_command"]("workload", work)
+        assert "-only-testing:LittleHerdTests/HerdWorkloadTests" in command
+        assert "CODE_SIGNING_ALLOWED=NO" in command
+
+        # A rewritten branch no longer vouches for the submitted commit.
+        git("reset", "--hard", baseline)
+        reject(lambda: instance["herd_stage"](root / "rewritten", pin))
+
+
 def portable_result(failing):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -491,6 +795,10 @@ if __name__ == "__main__":
     cases = [(test, i) for i in range(54)]
     cases += [(typed_plan, i) for i in range(2)]
     cases += [(portable_result, failing) for failing in (False, True)]
+    cases += [(portable_revisions, case) for case in ("mac-only", "lockfile", "toolchain", "script")]
+    cases += [(portable_file_types, None), (portable_worker_versions, None)]
+    cases += [(linux_request, case) for case in ("dirty", "unpushed", "unapproved", "policy-moved", "approved", "herd-approved")]
+    cases += [(little_herd_branch_source, case) for case in ("swift", "lockfile", "project")]
     random.shuffle(cases)
     with cf.ThreadPoolExecutor(6) as pool:
         list(pool.map(lambda case: case[0](case[1]), cases))

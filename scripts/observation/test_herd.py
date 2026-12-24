@@ -284,9 +284,95 @@ def check(i):
                 assert h["comparison"](rows, spec, 100, {})[0]["action"]
 
 
+
+def ci_checks(case):
+    sha = "a" * 40
+    alternate = "b" * 40
+    repository = "malpern-labs/KeyPath"
+
+    def workflow(number, status, conclusion=None, head=sha):
+        return dict(id=number, run_attempt=2, head_sha=head, head_branch="feature/watch",
+                    name="KeyPath\nCI", status=status, conclusion=conclusion,
+                    updated_at="2026-12-21T12:05:00Z", html_url="https://example.net")
+
+    def read(path):
+        if path.startswith("repos/malpern/little-herd/"):
+            raise subprocess.TimeoutExpired("fake", 7)
+        if "/jobs?" in path:
+            assert path.startswith(f"repos/{repository}/actions/runs/1/attempts/2/jobs?")
+            if case == "job unavailable":
+                raise OSError("fake")
+            return {"jobs": [
+                {"id": 4, "name": "Different job", "status": "queued"},
+                {"id": 5, "name": "Build and test", "status": "in_progress"},
+            ]}
+        suffix = f"&head_sha={sha}" if case == "exact revision" else ""
+        assert path == f"repos/{repository}/actions/runs?per_page=30" + suffix
+        return {"workflow_runs": [
+            workflow(1, "in_progress"),
+            workflow(2, "queued", head=alternate),
+            workflow(3, "completed", "success"),
+        ]}
+
+    projects = ["keypath"] if case == "exact revision" else ["keypath", "little-herd"]
+    feed = h["ci_snapshot"](projects, sha if case == "exact revision" else None,
+                            read=read, clock=lambda: 100)
+    assert feed["at"] == 100
+    project = feed["projects"][0]
+    assert project["available"] and project["running"] == 1
+    assert project["queued"] == (0 if case == "exact revision" else 1)
+    first, *others = project["runs"]
+    assert first["name"] == "KeyPath CI"
+    assert first["url"] == f"https://github.com/{repository}/actions/runs/1/attempts/2"
+    assert others[-1]["conclusion"] == "success"
+    if case == "job unavailable":
+        assert "job" not in first
+    else:
+        assert first["job"] == {"name": "Build and test",
+                                "url": f"https://github.com/{repository}/actions/runs/1/job/5"}
+    if case == "exact revision":
+        assert all(run["sha"] == sha for run in project["runs"])
+    else:
+        assert not feed["projects"][1]["available"]
+
+
+
+def portable_policy(project):
+    rows = {host: {"error": "unreachable"} for host in h["ROLES"]}
+    linux = dict.fromkeys(h["FIELDS"], 0)
+    linux.update(at=100, pressure=1, idlePct=80, freeGiB=100,
+                 tools={"at": 100, "rust": "1.100.1", "projects": {}})
+    rows["linux"] = linux
+    spec = dict(id=project, lanes=["full"], requires={"swift": "6.4.4"})
+
+    def decision(now=100, needs=None):
+        return h["plan"](rows, "portable", now, needs, spec)
+
+    assert decision()["inspectNext"] == "linux"
+    assert decision()["checkType"] == "portable"
+    assert decision(191)["inspectNext"] == "wait"
+    linux["freeGiB"] = 25
+    assert decision()["reasons"]["linux"] == ["disk reserve"]
+    linux["freeGiB"] = 100
+    linux["tools"]["rust"] = None
+    if project == "keypath":
+        assert decision()["reasons"]["linux"] == ["requires rust 1.100.1"]
+        assert decision(needs={"rust": "1.96.0"})["inspectNext"] == "wait"
+    else:
+        assert decision()["inspectNext"] == "linux"
+    rows["linux"] = {"error": "unreachable"}
+    assert decision()["inspectNext"] == "wait"
+
+
 if __name__ == "__main__":
     cases = list(range(41))
     random.shuffle(cases)
     with concurrent.futures.ThreadPoolExecutor(6) as executor:
         list(executor.map(check, cases))
-    print(len(cases), "observation checks passed")
+        ci_cases = ["exact revision", "job unavailable", "partial outage"]
+        random.shuffle(ci_cases)
+        list(executor.map(ci_checks, ci_cases))
+        projects = ["keypath", "little-herd"]
+        random.shuffle(projects)
+        list(executor.map(portable_policy, projects))
+    print(len(cases) + len(ci_cases) + len(projects), "observation checks passed")

@@ -1,5 +1,308 @@
 # Little Herd — handoff
 
+**Dec 24 · The update-signing key left the Mini's login keychain.** 0.1.100 was
+built there a day earlier; why the key went is not known. 0.1.101 stopped after
+notarization without saying why, because Sparkle's tool prints its errors where
+the script was reading the signature. It was finished by hand with
+`SPARKLE_PRIVATE_KEY` from the encrypted store, which reproduced 0.1.100's
+published signature exactly. `scripts/sparkle-sign` now tries the keychain, then
+the store, checks every signature against the key pinned in `Info.plist`, and is
+tried on a scrap file before a release starts. **Never run `generate_keys`**: a
+new key strands every installed copy.
+
+**Dec 24 · Work Placement answers first.** Shipped in
+0.1.101, on day four of the Dec 21 to 25 trial, so the Dec 26 review should read
+suggestions before and after it separately. Micah found the machine-first list still too much when little was
+happening: a person comes to learn how busy the machines are, why, and what to
+do about it. Every page now opens with a sentence and shows only what backs it.
+- **Live** is a headline, three machine cards, and the few things that explain a
+  machine in trouble, with **Move…** beside a session. Nothing is blamed under a
+  tenth of the machine, and the largest is called the reason only from half of
+  the load. Everything else a machine runs opens from its card. Busy starts at
+  75% and ends at 60%. Checks and lab guests appear only while there are some.
+- **A placement suggestion is played back** for about ten seconds when it is
+  under a minute old: each machine's verdict in turn, then the pick. It is the
+  planner's own answer slowed down, it says nothing has moved, and the same
+  answer is not shown again for ten minutes. A check a worker confirms, and a
+  session being moved, travel between the cards.
+- **Move…** uses the dashboard's transfer and its checks. It names what is
+  missing on each machine, and never offers Linux a Swift build.
+- **The sidebar is Live, Checks, VM Lab, History, Setup.** Activity, Handoffs,
+  Effectiveness and Machine Activity open from History; Updates, Toolchains and
+  the projects from Setup. Tags, links and launch arguments are unchanged
+  (`WorkPlacementView.section(for:)`).
+- `herd-handoff` keeps the planner's reasons for every choice, not only a wait.
+  A machine whose helper predates 0.1.101 sends none, and Live says "Not chosen".
+- **A real move started from Live has not been tried**, only its safety checks
+  and a render of its steps. VoiceOver was checked by reading the accessibility
+  tree, not by listening.
+- **A headline that may grow needs a scroll view around it.** On a page without
+  one the split view asked for its height at no width, and the whole window,
+  sidebar included, was laid out off screen.
+- **A relayed machine's hostname is the host it is read through.** The
+  Sandpiper Pi says `mini`, and Live drew it as the Mini, quiet, while the Mini
+  was swamped. A role now needs the right platform too.
+- **The planner sometimes waits because it could not read a machine**, mostly
+  the Mini under heavy load: 24 of 809 samples by midday. `herd collect` allows
+  three seconds a command. Not fixed; for the Dec 26 review.
+
+**Dec 24 · What each agent is using.** Also 0.1.101. Each working agent carries
+whatever it started, and every open VM Lab guest is measured with it; apps, CI
+jobs, other VMs and the system make up the rest of the machine's own CPU
+figure. The order is by CPU, and by memory only while the kernel reports
+pressure. An agent that ended its turn stays while it uses 2% or
+more. Codex is one row because its sessions share processes. `MachineUse.swift`
+holds the probe: one awk program over two readings two seconds apart, run by
+zsh on the Macs and bash on Linux, every 30 seconds.
+- **Agents a conversation starts write transcripts under its id**, in
+  `<session>/subagents/`. Read as sessions they were five rows with one name.
+  They are now a count on their conversation, which stays active for them.
+- **Programs hold more memory than a Mac has** once it compresses and swaps:
+  45 GB on the 24 GB Air. Shares are of what is held, never of what fits.
+- **An agent is known by its process name.** It was matched on `claude-code/`
+  in its path, and the `claude-code-fixed/` update left 15 of 17 sessions on
+  the Mini unmeasured without a word.
+- **`~/.claude/sessions/<pid>.json` ties a process to its session.** The
+  working directory is only the fallback; two sessions can share one.
+- **Resident memory counts shared pages again for every process.** The Macs
+  use `top`'s footprint and Linux uses `RssAnon`.
+- **A lab guest has a figure only when it is the one guest open and one
+  unexplained VM is running.** Otherwise it shows a dash. The lab and the process list share no identifier. The Mini's usual
+  one is the Claude app's own.
+
+**Dec 24 · Linux sees little KeyPath work. For the Dec 26 review.** From Dec 21
+the two ledgers held about 378 KeyPath suggestions, all in the full Mac lane.
+Linux advice is a sentence appended to a Mac suggestion and is not recorded, so
+its reach cannot be measured. The KeyPath portable check accepts only merged
+master, so it cannot verify work in progress. Two KeyPath checks passed on
+Linux and three were blocked. The Mini's receipts show 32 local KeyPath
+`cargo test` runs. Consider pushed-branch portable checks, then a counted Linux
+suggestion for Rust and script work.
+
+**Dec 24 · One identity for test builds.** The mini kept asking for permissions.
+Two causes were found. Five archives and release exports were registered under
+the installed app's identifier again, although `scripts/release` clears them
+when it exits; what registers them afterwards is not known. They were cleared
+with `scripts/unregister-stray-copies`. And 13 QA copies had each been given an
+identifier of their own, so each could ask separately, while plain debug builds
+are recognized only by their exact contents. `scripts/debug-app` now builds one
+identity, `com.malpern.LittleHerd.dev`, signed with the Developer ID, and
+unregisters other worktrees' debug builds unless they are running. Measured
+across a source change: the code hash changed and the signing requirement did
+not. The build's UUID changes too, so macOS may still ask a rebuilt debug app
+about the local network. Test builds are named Little Herd Dev, but Add Secret
+still finds the installed app's Local Network row ambiguous: macOS has saved
+allowed entries for old builds by path (two DerivedData folders and the
+`machine-first-live` worktree), all shown as Little Herd.
+
+**Dec 23 · Suggestion ledger contention.** Ubuntu CI found a SQLite lock
+while concurrent hooks wrote suggestions. The hook now waits briefly for the
+writer and commits coverage, suggestions and their session link together.
+If the ledger is unavailable, guidance still appears and carries no decision
+ID. A blocked writer and a forced transaction rollback are covered by isolated
+fixtures for both providers. The work-placement trial stays advisory.
+
+**Dec 22 · Memory warning explanations.** The Memory overview shows the
+existing explanation in a visible preview when the pointer rests on a warning
+column. Click the column to read the same explanation with memory usage details.
+The warning and meter still use the live system pressure reading.
+
+**Dec 22 · Portable placement advice.** KeyPath and Little Herd use the
+approved portable recipes and cached Linux capacity in `herd plan`, Work
+Placement, and Codex and Claude Code guidance. The advice is for independent
+portable checks. Planning reviews the source and execution still requires manual
+approval. Existing Mac suggestions keep their own IDs and trial accounting.
+Dec 26 still owns direct SSH attribution and replacing Little Herd’s fixed
+portable revision pin with an approval that follows everyday work.
+
+**Dec 22 · Clearer Live status.** Machine cards label Total CPU and summarize
+CI, VMs or other work from a fresh sampler reading. The machine inspector
+shows top processes. Live keeps ended conversations under Recent sessions.
+Ready for a message, Hold off, and Queued identify conversations,
+recommendations, and admitted checks. Future wait suggestions save the
+planner's reason with the event. Existing events retain their original
+evidence. The routing rules, hook settings, and trial counters are unchanged.
+
+**Dec 22 · KeyPath portable source review.** The Linux verifier scans
+ordinary Swift files under Sources and Tests as text. PNG fixtures under
+the Mac snapshot test directory may also change between reviewed revisions.
+The Linux coordinator and worker both require policy version 2. Keep the
+existing reviewed baseline and approve each exact commit in Checks. Scripts,
+dependencies, tool configuration, executable files and links still need
+review. The Mac branch submission rule and protocol stay at version 1.
+
+**iPhone Activity watcher.** A paired iPhone can read Live placement through
+the signed, read-only `/work-activity` route. It uses the same feed as Mac
+Live and keeps receipt timing distinct from worker-confirmed execution.
+The matching phone build is managed on the iPhone pilot branch.
+
+**Dec 21 · Little Herd 0.1.95.** Sparkle build 99 shipped from
+`48ed1d1` after #56. The signed app, automatic updates, bundled commands,
+and GitHub Actions and idle VM Lab feeds were verified on the Air and
+Mini. The exact PR Air suite and Mini release suite each passed 957 tests
+with five skips and zero failures. The seven Mac CLI suites and all three
+hosted checks passed.
+
+KeyPath PR #1806 at `d4e1d1429` exercised the usual GitHub queue, running
+and successful outcomes for a documentation-only change. The same exact
+signed revision passed a 21-second virtual remap in a fresh Mini guest.
+The feed showed preparation after guest readiness, idle readiness,
+remap milestones through reopen, and three open lanes after independently
+verified cleanup. These captured transitions verified the actual SwiftUI
+indicators rendered in light and dark mode. Desktop access to the QA app
+was unavailable. The optional standalone Work Placement pilot build has
+a pre-existing reference to a method outside its single-file target.
+
+**Dec 21 · Little Herd 0.1.94.** Sparkle build 98 shipped from
+`5c0040d` after #54 and #55. The Xcode release suite recorded 953 passes,
+five skips, and zero failures. Verified the notarized bundle, bundled CLI
+and three open VM Lab lanes on both Macs. Automatic updates are enabled
+on both. The Mini's installed app opened VM Lab in Work Placement, and
+the dark-mode QA build expanded and collapsed a Live group with the
+filled disclosure triangles. The Air's desktop was not inspected directly.
+
+**Native macOS disclosures.** Inline details use Finder-style filled triangles
+on the leading edge and native Mac buttons with accessible expanded and
+collapsed states. Work Placement, Settings, agent groups, and the storage
+browser use the same pattern. Folder scans start on demand.
+
+**Checks and VM Lab activity.** Work Placement keeps both status feeds
+fresh while Live or another page is selected. A red dot marks confirmed
+execution. GitHub Actions is read-only and initially covers KeyPath and
+Little Herd using the Mac's existing GitHub CLI login. Checks opens the
+recent workflow list and links to the running or failed job when available.
+A local check's inspector looks up the exact repository and commit.
+Use `herd ci --project keypath --sha <full-commit> --json` to inspect the
+same data from the CLI. VM Lab stays active through KeyPath setup after the
+guest reaches Ready. A queued request or an idle Ready guest has no dot.
+
+**VM Lab in Work Placement.** Live, Checks and VM Lab are adjacent pages
+in the Work Placement sidebar. Window → VM Lab selects the same page.
+The toolbar refreshes the lab when it is selected, and the lease inspector
+opens from its guest card.
+
+**Dec 21 · VM Lab timing rollout.** VM Lab is at `28e2696` on the Mini.
+Little Herd 0.1.93 build 97 shipped through Sparkle at `42d6be7` and was
+verified on both Macs after all 958 release tests passed. The deployed feed
+recorded 519 seconds for one fresh KeyPath preparation and 23 seconds for a
+passed virtual remap check. The first remap attempt failed at the Parallels
+guest connection before input. The verified SDK transport passed on the same
+lease, with the failed event retained in the rollout capture. The installed
+Mini view showed the confirmed reopening milestone. The disposable lease
+was destroyed and cleanup verified.
+
+Little Herd iPhone 0.1.0 build 6 comes from PR #53 at `5f06e16` with a
+build-number stamp. Apple processed it and it was assigned only to the
+Little Herd Internal group. The Mini watcher refused an unsigned lab read.
+The physical phone check still needs iPhone Mirroring to be unlocked or
+the pilot opened on the phone.
+
+**VM Lab timing and iPhone relay.** Mac guest cards keep setup and remap
+elapsed times separate from lease expiry. Typical ranges describe total
+duration for their own recipe. In the separate iPhone companion, VM Lab
+uses the paired watcher's signed, read-only `GET /vm-lab`; it never sends
+control requests to the lab. The watcher probes only when asked by a paired
+phone and shares briefly cached readings. Older watchers can still serve
+the original machine dashboard.
+
+**Dec 21 · KeyPath check milestones in VM Lab.** The ready guest card and
+lease inspector show the KeyPath virtual remap check when its harness reports
+one. The newest confirmed milestone follows the harness’s signed app,
+baseline, remap, and reopen checks. The CLI includes the same optional
+`check` field. The VM Lab window can still read snapshots from earlier
+controllers. The rollout verification is recorded above.
+
+**Dec 21 · VM Lab Mini CPU.** The installed 0.1.91 window read all three live
+lanes on the Mini but omitted its CPU meter. The local machine entry has
+hostname `localhost`. VM Lab and Live now share the configured machine
+matcher, which can identify the local Mini by name and remote Minis by
+their hostname.
+
+**Dec 21 · VM Lab board.** Work Placement → VM Lab and `herd lab --json` read
+VM Lab’s versioned snapshot through the Mini console account. The view shows
+real Parallels and Tart capacity, leases, visible admission waiters and the
+clone volume and console checks. A request with a stable ID moves from waiting
+through admission into its slot as the controller records the change. Reduce
+Motion disables the move. Work Placement → VM Lab shows stacked provider
+cards. Click a guest to open its lease details in a sheet.
+Older leases can lack a requester label. The lab returns capacity-busy rather
+than retaining calls in a durable job queue. Run the richer VM Lab doctor when
+investigating health. VM Lab PR #57 is installed on the Mini console account
+at `96330ba`. Its first production snapshot agreed with preflight and the
+lease inventory: two Parallels lanes, one Tart lane, all open, 100 GiB reserved
+and a live Parallels console. Little Herd PR #49 passed the full macOS suite
+and observation checks on macOS and Ubuntu before merging. The next ordinary
+lab run will verify transitions with real admission and setup events.
+
+**Dec 21 · Live emphasizes current machine load.** The Machines cards show
+sampled CPU on the dashboard’s vertical meter and call out memory pressure.
+Active agent rows describe the current task
+and, when sampled, show local process CPU in logical cores beside a four-core
+meter. Waiting and stopped
+sessions move into a disclosure. Completed checks stay in All activity and
+Checks. Recent plans and in-flight checks stay on the board, with its existing
+movement triggered by a worker-confirmed start.
+
+**Dec 21 · Little Herd is the second Linux-to-Mini recipe.** In a clean
+Little Herd checkout on Linux, submit a pushed branch with
+`herd job submit mac-test --project little-herd --agent codex` (or `claude`).
+The Mini must enable a dedicated Little Herd branch namespace in its
+Linux request policy. Live and `herd job list` surface the exact commit for
+approval. The worker uses the installed signed release as the reviewed
+baseline and runs the existing ten workload tests on the Mini. It checks
+Git ancestry, package lock, Xcode and SDK, and reports the verified count
+back to Linux. Use a branch based on the installed release. Changes outside
+ordinary Swift files and documentation need a project review. Standard Mac
+requests for Little Herd still use the usual Air or Mini placement.
+
+**Dec 21 · Linux requests a Mac check.** Candidate on
+`feature/linux-mac-check-requests`, stacked on PR #44. The isolated workflow
+submitted KeyPath d89dfad from Linux as request
+`b8af92871d5240dd8f6379847252f38c`. The Mini pulled the request through its
+existing worker SSH connection. A direct approval attempt on Linux was
+refused. The request waited for the lab reserve before the normal Mini
+approval. The pinned checkout passed all five profile tests, including the
+Linux-authored test, in 175.51 s from import, with 105.46 s execution, 0.165 s
+slot wait, and A/A grades. Linux read back the same request ID, SHA and
+verified count. The native QA inspector showed Linux as the source, the branch
+and commit, and confirmed execution on the Mini. Keep this job out of the
+ordinary-use timing baseline.
+
+The inbox, approval, queue and Live status are shared. The first reviewed
+recipe is the KeyPath focused Mac check. Other projects need an approved
+origin, check inputs and permitted runner, and can reuse the same transport.
+All seven CLI suites and nine focused native tests passed. A sandboxed Linux
+install upgraded the managed worker and refused an unrelated executable.
+Production opt-in requires matching helpers and a Mini namespace policy.
+
+**Dec 21 · Per-check KeyPath Linux revisions.** Candidate on
+`feature/keypath-portable-revisions`. The Mini resolves merged KeyPath master
+without checking it out. The private policy on the Mini and Linux records the
+reviewed baseline. Ordinary Mac source, test, translation and documentation
+changes can advance the check. Changed scripts, dependencies, toolchain
+requirements, links or other inputs block the request before approval. The
+worker verifies the policy, approved commit, branch ancestry and final inputs.
+Work Placement and the CLI show the same blocker. Existing KeyPath Mac and
+Little Herd check policies still apply to those lanes.
+
+An isolated Mini coordinator and Linux worker used the installed a4ffa48
+review and ran 8b6c321 from the real merged branch. Linux verified 525
+simulations plus the script checks in 42.98 s total (6.85 s setup, 35.58 s
+execution, zero queue, A/A). The next Mac-only tip c1b09c0 was ready for a
+separate approval. With the earlier reviewed 5794612 baseline, the real
+changed Kanata dependency at the same c1b09c0 tip blocked planning. An approval
+attempt preserved the blocked row and sent nothing to the worker. An isolated
+Git fixture advances master between plan and approval and confirms that
+staging still uses only the reviewed request revision. Reinstating the
+tip-only rule or ignoring a dependency change fails the new tests.
+
+The QA app showed the blocker and remedy in Live and the commit in the
+approval sheet. The full Mac suite passed 953 tests on the Air, and all seven
+CLI suites passed. Keep the pilot rows outside ordinary-work timing. Release
+the coordinator and Linux worker together before enabling this protocol in
+normal use. Restore the previous worker and matching coordinator after active
+jobs settle to roll back.
+
 **Dec 21 · Portable checks released (0.1.89, build 93).** PR #43 was merged
 and Sparkle published commit 89e66f3 at 09:11:56 Pacific. Both Macs installed
 build 93 with automatic updates on. The released Mac suite passed 952 tests
@@ -361,6 +664,18 @@ sign-in-lost alert, remote CPU measurement, and a Finder-style folder browser
 with a Full Disk Access flow.
 
 ## Hard-won facts
+
+**Some machines must never be logged in to; they report instead (`relay`).** The
+Sandpiper Pi is production: SSH there needs dev mode, and every login pages its
+owner, so a ten-second SSH sampler would fail all day or page all day. It pushes a
+`key=numbers` report outbound every 10 s (sandpiper `deploy/pi/herd-report`) to
+`herd-relay-receiver` on the mini (dotfiles), which keeps the latest at
+`~malpern/.local/state/herd-relay/<name>.txt`. A `.relay` machine's `hostname`/
+`sshUser` name the **relay host**, and `relayReport` names the file, so anything that
+would SSH to "the machine" (actions, folder scanning, resume commands) must refuse a
+relay machine or it lands on the mini. Rates come from the report's own
+`reported_at`, not our clock: reading an unchanged file twice must not read as idle
+CPU (`RelayMetricsSamplerTests` breaks if it does). Older than 60 s means "no report".
 
 **Read every field before trusting one.** This bit twice in a day.
 `raidType: single` does not mean "no redundancy" — it means one RAID group;
@@ -2142,6 +2457,19 @@ plist); and the name the target reaches the source by is not the name the
 command was invoked with, so running it with `--local` wrote a machine whose
 hostname was the literal string `--local`.
 
+- **Every copy of the app with the real bundle identifier competes for its
+  local network permission.** macOS keeps that permission by identifier plus
+  the binary's build UUID, and finds the UUID by asking LaunchServices for the
+  app with that identifier. On 2026-12-21 the mini had 90 copies registered as
+  `com.malpern.LittleHerd` (debug builds, archives, release exports, kept old
+  versions), and the installed app was asked "find devices on local networks?"
+  again and again while the setting stayed on. The log line is `Local network
+  allowed by preference ... but received prompt` from `nehelper`. Debug builds
+  are now `com.malpern.LittleHerd.dev`, so they have their own preferences and
+  their own prompt. `scripts/release` unregisters its archive and export on
+  exit. `scripts/unregister-stray-copies` clears a Mac that keeps asking; it
+  deletes nothing. Do not keep old versions as `.app` bundles: zip them.
+
 ## Method notes
 
 **Subagents in worktrees branch from what is pushed, not from what is in front
@@ -2590,15 +2918,13 @@ the hooks). The thread review is scheduled for 09:00 Pacific Dec 22
 and Dec 26. Flag generic-only activity by Mac and provider. The ledger
 cannot distinguish desktop from CLI. Leave the pilot advisory.
 
-**Linux as a client.** Read-only inspection confirmed a fresh local generic
-snapshot, portable planning, a KeyPath pin file and a worker-only herd-job.
-The installed CLI lacks hook support. Direct herd-job list returns client
-not enabled. Keep the Mini as the single coordinator. Before enabling Linux
-submissions, check worker protocol compatibility, add local cached guidance
-and a narrow authenticated request path with explicit Linux origin. The Mini
-can pull pending requests over its existing worker connection. Keep approval
-on a Mac and reconcile by ID. Never route development through the CI account.
-No Linux changes during the Mac trial.
+**Linux as a client.** The Linux-to-Mac candidate makes Linux a submission
+client without a reverse connection or a new service. The Mini pulls exact
+pushed branch requests over the existing worker link and mirrors receipts to
+Linux. The first recipe is KeyPath’s focused Mac profile test. Approval stays
+on a Mac. Opt in through the Mini’s private project and branch policy after
+deploying matching helpers. See [Linux requests](../scripts/observation/README.md#request-a-mac-check-from-linux).
+The normal Mac trial does not use the isolated qualification jobs.
 
 The weekly CLI report
 includes shared lane timing and local slot statistics. Air also reports

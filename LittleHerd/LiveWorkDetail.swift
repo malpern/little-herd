@@ -1,25 +1,5 @@
 import SwiftUI
 
-enum LiveWorkItem {
-    enum ID: Hashable {
-        case agent(String)
-        case check(String)
-        case machine(LiveWorkHost)
-    }
-
-    case agent(MachineAgentSession)
-    case check(LiveWork.Event)
-    case machine(LiveWorkHost)
-
-    var id: ID {
-        switch self {
-        case .agent(let row): .agent(row.id)
-        case .check(let event): .check(event.id)
-        case .machine(let host): .machine(host)
-        }
-    }
-}
-
 extension LiveWork.Event {
     var hasBoardFailure: Bool {
         state == "failed" || builds?.contains { $0.outcome == "failed" } == true
@@ -40,7 +20,7 @@ extension LiveWork.Event {
     }
 
     var suggestedDestination: String? {
-        if target == "wait" { return "Wait" }
+        if target == "wait" { return nil }
         return target.map { LiveWorkHost(rawValue: $0)?.name ?? $0.capitalized }
     }
 
@@ -63,10 +43,18 @@ extension AgentSession {
 
     var liveTitle: String { displayTitle.isEmpty ? liveProviderName : displayTitle }
 
+    var liveStateTitle: LocalizedStringResource {
+        switch state {
+        case .waiting: "Ready for a message"
+        case .stalled: "Stopped mid-task"
+        case .active, .completed: state.title
+        }
+    }
+
     var liveStateSymbol: String {
         switch state {
         case .active: "waveform"
-        case .waiting: "pause.circle"
+        case .waiting: "bubble.left"
         case .stalled: "exclamationmark.circle"
         case .completed: "checkmark.circle"
         }
@@ -80,205 +68,118 @@ extension AgentSession {
         case .completed: .green
         }
     }
+}
 
-    var liveCPU: String? {
-        guard let resource, let percent = resource.measuredCPUPercent ?? resource.cpuPercent,
-              percent.isFinite, percent >= 0
-        else { return nil }
-        return percent.formatted(.number.precision(.fractionLength(0))) + "%"
-    }
+private struct LiveDetailHeading<Icon: View>: View {
+    let title, subtitle: String
+    @ViewBuilder let icon: Icon
 
-    var liveMemory: String? {
-        guard let resource, resource.residentBytes > 0 else { return nil }
-        return resource.residentLabel
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            icon.accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                Text(subtitle).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// Both surfaces read the same sampled metadata. Only the inspector keeps
-/// workspace details and attempt history open.
-struct LiveWorkDetail: View {
-    let item: LiveWorkItem
-    let machine: MachineMonitorModel?
-    let isCurrent: Bool
-    let compact: Bool
+private struct LiveDetailSection<Content: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 9 : 14) {
-            switch item {
-            case .agent(let row): agentDetail(row)
-            case .check(let event): checkDetail(event)
-            case .machine(let host): machineDetail(host)
-            }
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .labeledContentStyle(LiveDetailRowStyle())
+        .textSelection(.enabled)
     }
+}
 
-    private func heading<Icon: View>(_ title: String, _ subtitle: String, @ViewBuilder icon: () -> Icon) -> some View {
-        HStack(alignment: .top, spacing: 9) {
-            icon().accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(compact ? .callout.weight(.semibold) : .headline).lineLimit(compact ? 2 : nil)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(compact ? 2 : nil)
-            }
+private struct LiveDetailRowStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            configuration.label.foregroundStyle(.secondary).layoutPriority(1)
+            Spacer(minLength: 0)
+            configuration.content.multilineTextAlignment(.trailing)
         }
-        .accessibilityAddTraits(.isHeader)
+        .accessibilityElement(children: .combine)
     }
+}
 
-    @ViewBuilder
-    private func agentDetail(_ row: MachineAgentSession) -> some View {
+struct LiveSessionDetail: View {
+    let row: MachineAgentSession
+    let use: LiveUseRow
+
+    var body: some View {
         let session = row.session
-        heading(session.liveTitle, [session.liveProviderName, session.projectName, row.machineName]
-            .filter { !$0.isEmpty }.joined(separator: " · ")) {
-            AgentProviderIcon(provider: session.provider, size: compact ? 20 : 24)
+        LiveDetailHeading(title: session.liveTitle, subtitle: "\(session.liveProviderName) on \(row.machineName)") {
+            AgentProviderIcon(provider: session.provider, size: 24)
         }
-        HStack(spacing: 6) {
-            Label {
-                if isCurrent { Text(session.state.title) } else { Text("Last seen") }
-            } icon: {
-                Image(systemName: isCurrent ? session.liveStateSymbol : "clock")
-            }
-            .foregroundStyle(isCurrent ? session.liveStateColor : Color.secondary)
-            Spacer(minLength: 6)
-            Text("Updated \(session.updatedAt, style: .relative) ago").foregroundStyle(.secondary)
+        Label {
+            Text(session.liveStateTitle)
+        } icon: {
+            Image(systemName: session.liveStateSymbol).foregroundStyle(session.liveStateColor)
         }
-        .font(.caption.weight(.medium))
-        if let activity = session.statusLine, !activity.isEmpty, activity != session.liveTitle {
-            Text(activity).font(.callout).lineLimit(compact ? 2 : nil)
+        if session.state == .active, let activity = session.statusLine, !activity.isEmpty, activity != session.liveTitle {
+            Text(activity).font(.callout).foregroundStyle(.secondary)
         }
-        if isCurrent {
-            resourceTiles(cpu: session.liveCPU, memory: session.liveMemory)
+        LiveDetailSection(title: "Using") {
+            LiveUseDetail(row: use)
+            Text("Includes everything the session started.").font(.callout).foregroundStyle(.secondary)
         }
-        if !compact {
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                if let model = session.model, !model.isEmpty {
-                    LabeledContent("Model", value: model)
-                }
+        if session.namedProject != nil || session.repo != nil {
+            LiveDetailSection(title: "Source") {
+                if let project = session.namedProject { LabeledContent("Project", value: project) }
                 if let repo = session.repo, !repo.branch.isEmpty {
                     LabeledContent("Branch", value: repo.branch)
                     if repo.uncommittedFileCount > 0 {
                         LabeledContent("Local edits", value: repo.uncommittedFileCount.formatted())
                     }
                 }
-                LabeledContent("Session", value: session.bareIdentifier)
             }
-            .font(.callout)
-            .textSelection(.enabled)
+        }
+        LiveDetailSection(title: "Timing") {
+            LabeledContent("Last activity") { Text(session.updatedAt, style: .relative) }
         }
     }
+}
 
-    @ViewBuilder
-    private func checkDetail(_ event: LiveWork.Event) -> some View {
-        let origin = LiveWorkHost(rawValue: event.source)?.name ?? event.source.capitalized
-        heading(event.boardCheckTitle, "\(event.title) · \(event.boardAgentName)") {
-            LiveProjectIcon(project: event.project, size: compact ? 20 : 24)
-        }
-        HStack(spacing: 5) {
-            Text(origin).fontWeight(.semibold)
-            if let destination = event.actualDestination ?? event.plannedDestination ?? event.suggestedDestination, origin != destination {
-                Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityHidden(true)
-                Text(destination).fontWeight(.semibold)
-                if event.actualDestination == nil {
-                    Text(event.plannedDestination != nil ? "Planned" : "Suggested").foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .font(.caption)
-        .accessibilityElement(children: .combine)
+struct LiveUseOnlyDetail: View {
+    let row: LiveUseRow
 
-        if !isCurrent {
-            Label("Last recorded", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+    var body: some View {
+        LiveDetailHeading(title: row.title, subtitle: [row.subtitle, "On \(row.host.name)"].compactMap { $0 }.joined(separator: " · ")) {
+            LiveUseIcon(row: row, size: 24)
         }
-        Text(event.boardCheckStatus).font(.callout.weight(.medium))
-            .foregroundStyle(event.hasBoardFailure ? Color.red : Color.primary)
-        let explanation = switch event.state {
-        case "blocked", "refused", "failed", "unknown": event.routingReason ?? event.executionEvidence
-        default: event.executionEvidence ?? event.route
-        }
+        LiveDetailSection(title: "Using") { LiveUseDetail(row: row) }
         if let explanation {
-            Text(explanation).font(.caption).foregroundStyle(.secondary).lineLimit(compact ? 2 : nil)
-        }
-        if !compact {
-            if let route = event.route, route != explanation {
-                Text(route).font(.caption).foregroundStyle(.secondary)
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                LabeledContent("Requested from", value: origin)
-                if let destination = event.suggestedDestination {
-                    LabeledContent("Suggestion", value: destination)
-                }
-                if let destination = event.plannedDestination, event.actualDestination == nil {
-                    LabeledContent("Planned for", value: destination)
-                }
-                if let destination = event.actualDestination {
-                    LabeledContent("Executed on", value: destination)
-                }
-                if let count = event.verifiedCount {
-                    if event.lane == "herd-portable" {
-                        LabeledContent("Verified suites", value: count.formatted())
-                    } else if event.lane == "portable" {
-                        LabeledContent("Verified simulations", value: count.formatted())
-                    }
-                }
-                if event.target != nil {
-                    LabeledContent("Agent response", value: event.response)
-                }
-                LabeledContent("Updated") {
-                    Text(Date(timeIntervalSince1970: event.at), format: .dateTime.hour().minute().second())
-                }
-            }.font(.callout)
-            if let builds = event.builds, !builds.isEmpty {
-                Divider()
-                Text("Attempts").font(.headline)
-                BuildResults(builds: builds)
+            LiveDetailSection(title: "How it’s known") {
+                Text(explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    @ViewBuilder
-    private func machineDetail(_ host: LiveWorkHost) -> some View {
-        let live = machine?.state == .live
-        let pressure = live && (machine?.memoryPressure == .warning || machine?.memoryPressure == .critical)
-        heading(host.name, pressure ? "Memory pressure" : live ? "Reporting" : machine?.state == .offline ? "Offline" : "Waiting for machine") {
-            MachineAvatarView(avatar: machine?.avatar ?? host.avatar, size: compact ? 22 : 27)
+    private var explanation: String? {
+        if row.guest != nil {
+            return row.use == nil
+                ? "The lab does not say which process a guest is, so its share cannot be told from another machine’s."
+                : "One lab guest is open and one unexplained virtual machine is running, so they are taken to be the same."
         }
-        if live {
-            resourceTiles(cpu: percentage(machine?.cpu.value), memory: percentage(machine?.memory.value))
+        return switch row.use?.kind {
+        case .claude: "This Claude Code process has no session Little Herd can read. It may belong to another account on the machine."
+        case .codex: "Codex runs its sessions in shared processes, so one session’s cost cannot be told from another’s."
+        case .vm: row.use?.detail == nil ? "The machine does not say which app opened it." : "Known from the disk it has open."
+        case .ci: "A GitHub Actions job with everything it started."
+        case .app, .rest, .system, nil: nil
         }
-        if let time = machine?.lastUpdated {
-            HStack(spacing: 4) {
-                Text("Sampled")
-                Text(time, style: .relative)
-            }.font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    @ViewBuilder
-    private func resourceTiles(cpu: String?, memory: String?) -> some View {
-        if cpu != nil || memory != nil {
-            HStack(spacing: 7) {
-                if let cpu { tile("CPU", value: cpu, symbol: "cpu") }
-                if let memory { tile("Memory", value: memory, symbol: "memorychip") }
-            }
-        }
-    }
-
-    private func tile(_ title: String, value: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Label(title, systemImage: symbol).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(.callout.weight(.semibold)).monospacedDigit()
-        }
-        .padding(7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
-        .accessibilityElement(children: .combine)
-    }
-
-    private func percentage(_ value: Double?) -> String? {
-        guard let value, value.isFinite else { return nil }
-        return value.formatted(.number.precision(.fractionLength(0))) + "%"
     }
 }

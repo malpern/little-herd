@@ -170,6 +170,87 @@ struct HerdServerTests {
         await server.stop()
     }
 
+    @MainActor @Test
+    func labReadUsesPairedAccessAndKeepsTheHerdReadIndependent() async throws {
+        let sample = LabSnapshot(
+            version: 1, at: 123, lanes: [.init(provider: "parallels", limit: 2, occupied: 1)],
+            guests: [], waiting: [], admitting: [],
+            health: .init(diskFreeGiB: 567, diskReserveGiB: 100, overdue: 0,
+                          cleanupFailed: 0, parallelsSession: true)
+        )
+        var reads = 0
+        let lab: HerdServer.LabProvider = { reads += 1; return sample }
+        let placeholder = HerdWire.Signing.signatureHeader.lowercased()
+        let writes = HerdWrites(
+            pair: { _ in throw CocoaError(.featureUnsupported) },
+            verify: { request in
+                request.headers[placeholder] == "verified fixture" ? .accepted(deviceID: "fixture") : .refused("bad signature")
+            },
+            move: { _ in fatalError("A lab read must not move anything") },
+            registerPush: { _, _ in fatalError("A lab read must not register push") }
+        )
+        func request(_ path: String, _ signature: String? = nil, method: String = "GET") async -> String {
+            var headers = ["authorization": "Bearer ABCDEFGH"]
+            headers[placeholder] = signature
+            let data = await HerdServer.response(
+                for: HerdRequest(method: method, path: path, headers: headers, isPrivateTransport: true),
+                pairingCode: "ABCDEFGH", snapshot: Self.snapshot, writes: writes, lab: lab
+            )
+            return String(decoding: data, as: UTF8.self)
+        }
+
+        #expect(await request("/vm-lab").hasPrefix("HTTP/1.1 403"))
+        #expect(await request("/vm-lab", "invalid").hasPrefix("HTTP/1.1 403"))
+        #expect(await request("/vm-lab", "verified fixture", method: "POST").hasPrefix("HTTP/1.1 404"))
+        #expect(await request("/herd", "verified fixture").hasPrefix("HTTP/1.1 200"))
+        #expect(reads == 0)
+
+        let response = await request("/vm-lab", "verified fixture")
+        #expect(response.hasPrefix("HTTP/1.1 200"))
+        let body = try #require(response.components(separatedBy: "\r\n\r\n").last)
+        #expect(try HerdWire.decoder().decode(LabSnapshot.self, from: Data(body.utf8)) == sample)
+        #expect(reads == 1)
+    }
+
+    @Test @MainActor
+    func workActivityRequiresAPairedPhoneBeforeReadingTheFeed() async throws {
+        var reads = 0
+        let sample = WorkActivitySnapshot(version: 1, at: 1234, unavailable: [], checks: [])
+        let writes = HerdWrites(
+            pair: { _ in throw CocoaError(.fileReadNoPermission) },
+            verify: { request in
+                request.headers[HerdWire.Signing.signatureHeader.lowercased()] == "verified fixture"
+                    ? .accepted(deviceID: "fixture") : .refused("invalid signature")
+            },
+            move: { _ in fatalError("Reading activity must not move anything") },
+            registerPush: { _, _ in }
+        )
+        func request(_ signature: String?, method: String = "GET", available: Bool = true) async -> String {
+            var headers = ["authorization": "Bearer ABCDEFGH"]
+            if let signature { headers[HerdWire.Signing.signatureHeader.lowercased()] = signature }
+            let provider: HerdServer.ActivityProvider = {
+                reads += 1
+                return available ? sample : nil
+            }
+            let data = await HerdServer.response(
+                for: HerdRequest(method: method, path: WorkActivitySnapshot.path, headers: headers),
+                pairingCode: "ABCDEFGH", snapshot: { Self.snapshot() }, writes: writes, activity: provider
+            )
+            return String(decoding: data, as: UTF8.self)
+        }
+        #expect(await request(nil).hasPrefix("HTTP/1.1 403"))
+        #expect(await request("forged").hasPrefix("HTTP/1.1 403"))
+        #expect(await request("verified fixture", method: "POST").hasPrefix("HTTP/1.1 404"))
+        #expect(reads == 0)
+
+        let accepted = await request("verified fixture")
+        #expect(accepted.hasPrefix("HTTP/1.1 200"))
+        let json = try #require(accepted.components(separatedBy: "\r\n\r\n").last)
+        #expect(try HerdWire.decoder().decode(WorkActivitySnapshot.self, from: Data(json.utf8)) == sample)
+        #expect(await request("verified fixture", available: false).hasPrefix("HTTP/1.1 503"))
+        #expect(reads == 2)
+    }
+
     // MARK: - Fixtures
 
     @MainActor

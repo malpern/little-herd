@@ -97,6 +97,17 @@ security find-identity -v -p codesigning | grep -q "Developer ID Application: .*
 [ -r "$key_path" ] || die "App Store Connect key not readable at $key_path"
 [ -x "$root/scripts/make-appcast" ] || die "scripts/make-appcast is missing or not executable"
 
+# 0.1.101 was tested, archived and notarized before its signing key turned out
+# to be missing. A scrap file settles that in seconds. On a new Mac the signing
+# tool only arrives with the build, so there it has to wait.
+signing=0
+"$root/scripts/sparkle-sign" --check || signing=$?
+case $signing in
+  0) print "  update signing works" ;;
+  3) print "  update signing not checked yet: its tool comes with the build" ;;
+  *) die "updates cannot be signed; see above" ;;
+esac
+
 print "  branch $branch · tag $tag · team $team"
 [ $dry_run -eq 1 ] && print "  dry run: nothing will be committed, pushed, or published"
 
@@ -142,6 +153,16 @@ print "  $previous_short (build $previous_build) → $version (build $build)"
 # ------------------------------------------------------------------- build
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/little-herd-release.XXXXXX")
+
+# The archive and the export are copies of the app under its real identifier.
+# Left registered, they compete with the installed app for its local network
+# permission; see scripts/unregister-stray-copies.
+unregister_copies() { "${0:A:h}/unregister-stray-copies" >/dev/null 2>&1 || true }
+if [ $dry_run -eq 1 ]; then
+  trap 'restore_plist; unregister_copies' EXIT
+else
+  trap unregister_copies EXIT
+fi
 
 step "Generating project and running tests"
 xcodegen generate >/dev/null
@@ -246,12 +267,9 @@ appcast_args=("$zip" "$tag" --output "$work/appcast.xml")
 
 # Catch a key mismatch here rather than after publishing: if the signature does
 # not match the pinned SUPublicEDKey, every client rejects the update.
-sign_update=$(find ~/Library/Developer/Xcode/DerivedData \
-  -path '*artifacts/sparkle/Sparkle/bin/sign_update' 2>/dev/null | head -n 1)
-[ -n "$sign_update" ] || die "sign_update not found; resolve the Sparkle package first"
 signature=$(grep -o 'sparkle:edSignature="[^"]*"' "$work/appcast.xml" | cut -d'"' -f2)
-"$sign_update" --verify "$zip" "$signature" \
-  || die "appcast signature does not verify against the signing key"
+"$root/scripts/sparkle-sign" --verify "$zip" "$signature" \
+  || die "installed copies would reject this appcast's signature"
 print "  signature verifies"
 
 if [ $dry_run -eq 1 ]; then
