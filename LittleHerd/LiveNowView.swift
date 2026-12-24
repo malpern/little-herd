@@ -473,7 +473,7 @@ struct LiveCauseRow: View {
     }
 
     private var detail: String {
-        let cost = basis == .memory ? "\(row.bytes.memorySize) of memory"
+        let cost = basis == .memory ? "\(row.bytes.memorySize) of \(row.host.name)’s memory"
             : row.share.map { "\($0.machineShare) of \(row.host.name)" } ?? "Not measured"
         let doing = row.activity.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? (row.guest == nil ? nil : row.subtitle)
         return [cost, doing].compactMap { $0 }.joined(separator: " · ")
@@ -600,7 +600,7 @@ struct LiveMoveProgress: View {
                     Label(phase.summary, systemImage: phase.tint == .landed ? "checkmark.circle.fill" : "exclamationmark.circle")
                         .foregroundStyle(phase.tint == .landed ? Color.green : .orange)
                     Spacer()
-                    Button("Done", action: dismiss)
+                    Button("Close", action: dismiss)
                 }
             } else {
                 HStack(alignment: .top) {

@@ -168,7 +168,13 @@ struct WorkPlacementView: View {
     }
 
     private func projectTitle(_ name: String) -> String {
-        name == "little-herd" ? "Little Herd" : name == "keypath" ? "KeyPath" : name
+        switch name {
+        case "little-herd": "Little Herd"
+        case "keypath": "KeyPath"
+        case "churn-tvos": "Churn Home for Apple TV"
+        case "churn-ios": "Churn Home for iPhone"
+        default: name.capitalizedFirst
+        }
     }
 
     /// Named only for a page that was opened from another one.
@@ -700,6 +706,18 @@ private struct SetupPage: View {
     let open: (String) -> Void
     @State private var status: PlacementUpdates.Status?
     @State private var updatesFailed = false
+    @SceneStorage("placementSetupExpanded") private var showsAll = false
+
+    private func project(_ name: String) -> some View {
+        let alerts = snapshot?.alerts[name] ?? []
+        return PageLink(title: projectTitle(name), detail: alerts.first?.capitalizedFirst ?? "Has the tools it needs",
+                        icon: "folder", needsAttention: !alerts.isEmpty) { open(name) }
+    }
+
+    private var updatesLink: some View {
+        PageLink(title: "Little Herd on each Mac", detail: updates.detail,
+                 icon: "arrow.down.circle", needsAttention: updates.needsAttention) { open(".updates") }
+    }
 
     private var troubled: [String] {
         (snapshot?.projects ?? []).filter { snapshot?.alerts[$0]?.isEmpty == false }
@@ -734,15 +752,22 @@ private struct SetupPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 PageVerdict(title: verdict.0, detail: verdict.1)
-                PageLinks {
-                    ForEach(snapshot?.projects ?? [], id: \.self) { name in
-                        let alerts = snapshot?.alerts[name] ?? []
-                        PageLink(title: projectTitle(name), detail: alerts.first?.capitalizedFirst ?? "Has the tools it needs",
-                                 icon: "folder", needsAttention: !alerts.isEmpty) { open(name) }
+                // What is wrong is on the page. What is fine is one click away.
+                if !troubled.isEmpty || updates.needsAttention {
+                    PageLinks {
+                        ForEach(troubled, id: \.self) { project($0) }
+                        if updates.needsAttention { updatesLink }
                     }
-                    PageLink(title: "Little Herd on each Mac", detail: updates.detail,
-                             icon: "arrow.down.circle", needsAttention: updates.needsAttention) { open(".updates") }
-                    PageLink(title: "All tools", detail: "Versions on every machine", icon: "wrench.and.screwdriver") { open(".fleet") }
+                }
+                if let snapshot {
+                    DisclosureGroup("Projects and tools", isExpanded: $showsAll) {
+                        PageLinks {
+                            ForEach(snapshot.projects.filter { !troubled.contains($0) }, id: \.self) { project($0) }
+                            if !updates.needsAttention { updatesLink }
+                            PageLink(title: "All tools", detail: "Versions on every machine", icon: "wrench.and.screwdriver") { open(".fleet") }
+                        }
+                        .padding(.top, 8)
+                    }
                 }
             }
             .padding(24).frame(maxWidth: 760).frame(maxWidth: .infinity)
@@ -903,6 +928,11 @@ private struct ProjectChecks: View {
             return (active.count == 1 ? "One check is running" : "\(active.count) checks are running",
                     "\(first.title), on \(first.destination).")
         }
+        #if !HERD_WORK
+            if !ciUnavailable, let running = ciActivity?.running, running > 0 {
+                return ("GitHub is running \(running == 1 ? "a check" : "\(running) checks")", "Little Herd isn’t running any of its own.")
+            }
+        #endif
         guard let last, let end = last.finished else { return ("Nothing is running", "No check has finished yet.") }
         let when = Date(timeIntervalSince1970: end).formatted(.relative(presentation: .named))
         return (last.state == "passed" ? "Nothing is running" : "The last check didn’t pass",
@@ -912,34 +942,20 @@ private struct ProjectChecks: View {
     private var newCheck: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Run a check").font(.headline)
-            HStack(spacing: 8) {
+            Form {
                 Picker("Project", selection: $project) {
                     Text("Little Herd").tag("little-herd")
                     Text("KeyPath").tag("keypath")
-                }.labelsHidden().fixedSize().onChange(of: project) { lane = lanes[0]; local = false }
+                }.onChange(of: project) { lane = lanes[0]; local = false }
                 Picker("Check", selection: $lane) {
                     ForEach(lanes, id: \.self) { Text(checkName($0)).tag($0) }
-                }.labelsHidden().fixedSize()
+                }
                 if project == "little-herd" && lane != "herd-portable" {
                     Picker("Run on", selection: $local) {
                         Text("Best Mac").tag(false)
                         Text("This Mac").tag(true)
-                    }.labelsHidden().fixedSize().help("Choose where the check runs")
+                    }.help("Choose where the check runs")
                 }
-                Spacer()
-                Button("Review…") {
-                    let type = switch lane {
-                    case "workload", "mac": "mac-test"
-                    case "suite": "mac-suite"
-                    case "ios", "tvos": "simulator"
-                    case "herd-portable": "portable"
-                    case "warm": "prepare-source"
-                    default: lane
-                    }
-                    showsNew = false
-                    send("plan", type)
-                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(busy || unavailable || loading || paused.contains(lane))
             }
             if project == "keypath" {
                 HStack {
@@ -962,7 +978,22 @@ private struct ProjectChecks: View {
             } else if lane == "warm" {
                 Text("Saves the approved source on an idle Mac for future checks.").foregroundStyle(.secondary)
             }
+            Button("Review…") {
+                let type = switch lane {
+                case "workload", "mac": "mac-test"
+                case "suite": "mac-suite"
+                case "ios", "tvos": "simulator"
+                case "herd-portable": "portable"
+                case "warm": "prepare-source"
+                default: lane
+                }
+                showsNew = false
+                send("plan", type)
+            }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .disabled(busy || unavailable || loading || paused.contains(lane))
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func followers(_ row: VerificationRequest) -> Int { jobs.filter { $0.sharedWith == row.id }.count }
@@ -1011,7 +1042,7 @@ private struct ProjectChecks: View {
                 Button("Run a Check…") { showsNew = true }
                     .keyboardShortcut("n", modifiers: [.command])
                     .disabled(unavailable || loading)
-                    .popover(isPresented: $showsNew, arrowEdge: .bottom) { newCheck.padding(16).frame(width: 470) }
+                    .popover(isPresented: $showsNew, arrowEdge: .bottom) { newCheck.padding(16).frame(width: 340) }
                 Menu {
                     Button("Review Mac and Linux Checks…") { send("plan-set", "portable,mac-test") }
                         .disabled(busy || loading || unavailable)

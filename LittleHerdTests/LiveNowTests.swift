@@ -55,6 +55,20 @@ struct LiveNowTests {
         #expect(LiveNow(machines: [machine]).explanation == "It’s many small things at once. Nothing stands out.")
     }
 
+    /// CI at a sixth of a full machine is the largest thing there, and not why.
+    @Test(arguments: [(160.0, "Dia is using the most, at 16%."), (600.0, "Dia is the main reason.")])
+    func theLargestIsCalledTheReasonOnlyWhenItIs(cpu: Double, sentence: String) {
+        let machine = machine(.busy, uses: [use(.app, pid: 1, cpu: cpu, name: "Dia")])
+        #expect(LiveNow(machines: [machine]).explanation == sentence)
+    }
+
+    @Test
+    func withTwoInTroubleTheReasonSaysWhoseItIs() {
+        let mini = machine(.busy, uses: [use(.app, pid: 1, cpu: 600, name: "Dia")])
+        let linux = LiveNow.Machine(host: .linux, percent: 95, load: .busy, isOffline: false, usage: nil)
+        #expect(LiveNow(machines: [mini, linux]).explanation == "On Mini, Dia is the main reason.")
+    }
+
     @Test
     func aMachineWithRoomHasNoCause() {
         #expect(machine(.room, uses: [use(.app, pid: 1, cpu: 400, name: "Dia")]).causes.isEmpty)

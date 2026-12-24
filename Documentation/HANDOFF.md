@@ -1,26 +1,43 @@
 # Little Herd — handoff
 
-**Dec 24 · Machine-first Live prototype.** On `claude/machine-first-live`,
-unreleased, presentation only. Live is a strip of the dashboard's animals and
-CPU meters, a native list grouped by machine, and a persistent inspector
-(⌥⌘I). A row carries one status: Waiting for approval, Queued for Mini,
-Running. Sessions that are Ready for a message sit in their machine's
-inspector, because on real data they outnumbered the work two to one. Advice
-nobody accepted sits there too. A failed or refused check stays on the list for
-20 minutes. Checks owns approval, and **Review in Checks…** opens the exact
-request. The raw feed is History → Activity. History and Setup start closed.
-A native list ignores the duration given to a row move, so a check whose worker
-confirms a start is tinted for 1.5 seconds where it lands. Reduce Motion gets a
-plain update. Routing, hooks and trial counters are unchanged.
+**Dec 24 · Work Placement answers first.** On `claude/machine-first-live`,
+unreleased. Micah found the machine-first list still too much when little was
+happening: a person comes to learn how busy the machines are, why, and what to
+do about it. Every page now opens with a sentence and shows only what backs it.
+- **Live** is a headline, three machine cards, and the few things that explain a
+  machine in trouble, with **Move…** beside a session. Nothing is blamed under a
+  tenth of the machine, and the largest is called the reason only from half of
+  the load. Everything else a machine runs opens from its card. Busy starts at
+  75% and ends at 60%. Checks and lab guests appear only while there are some.
+- **A placement suggestion is played back** for about ten seconds when it is
+  under a minute old: each machine's verdict in turn, then the pick. It is the
+  planner's own answer slowed down, it says nothing has moved, and the same
+  answer is not shown again for ten minutes. A check a worker confirms, and a
+  session being moved, travel between the cards.
+- **Move…** uses the dashboard's transfer and its checks. It names what is
+  missing on each machine, and never offers Linux a Swift build.
+- **The sidebar is Live, Checks, VM Lab, History, Setup.** Activity, Handoffs,
+  Effectiveness and Machine Activity open from History; Updates, Toolchains and
+  the projects from Setup. Tags, links and launch arguments are unchanged
+  (`WorkPlacementView.section(for:)`).
+- `herd-handoff` keeps the planner's reasons for every choice, not only a wait.
+  The installed helper does not send them until a release, and Live then says
+  "Not chosen".
+- **A headline that may grow needs a scroll view around it.** On a page without
+  one the split view asked for its height at no width, and the whole window,
+  sidebar included, was laid out off screen.
+- **A relayed machine's hostname is the host it is read through.** The
+  Sandpiper Pi says `mini`, and Live drew it as the Mini, quiet, while the Mini
+  was swamped. A role now needs the right platform too.
+- **The planner sometimes waits because it could not read a machine**, mostly
+  the Mini under heavy load: 24 of 809 samples by midday. `herd collect` allows
+  three seconds a command. Not fixed; for the Dec 26 review.
 
-**Dec 24 · Live says what each agent is using.** Same branch, and no longer
-presentation only: the agent probe changed. Each machine lists its working
-agents, with whatever they started, and every open VM Lab guest, each with its
-share of the machine and its memory. "Other activity" is one closed line for
-apps, CI jobs, other VMs and the system; the two add up to the machine's own
-CPU figure. A first version ranked all of it together, and Micah wanted the
-agents to be the subject. The order is by CPU, and by memory only while the
-kernel reports pressure. An agent that ended its turn stays while it uses 2% or
+**Dec 24 · What each agent is using.** Same branch. Each working agent carries
+whatever it started, and every open VM Lab guest is measured with it; apps, CI
+jobs, other VMs and the system make up the rest of the machine's own CPU
+figure. The order is by CPU, and by memory only while the kernel reports
+pressure. An agent that ended its turn stays while it uses 2% or
 more. Codex is one row because its sessions share processes. `MachineUse.swift`
 holds the probe: one awk program over two readings two seconds apart, run by
 zsh on the Macs and bash on Linux, every 30 seconds.

@@ -205,6 +205,24 @@ struct LiveWorkPlacementTests {
         #expect(LiveWorkHost(configuration: mini) == .mini)
     }
 
+    @Test
+    func aMachineReadThroughTheMiniIsNotTheMini() throws {
+        func configuration(_ connection: String, platform: String) throws -> MachineConfiguration {
+            var values = try #require(JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(MachineConfiguration.local(computerName: "Pi"))) as? [String: Any])
+            values["id"] = "sandpiper"
+            values["name"] = "Sandpiper Pi"
+            values["hostname"] = "mini"
+            values["platform"] = platform
+            values["connection"] = connection
+            return try JSONDecoder().decode(MachineConfiguration.self, from: JSONSerialization.data(withJSONObject: values))
+        }
+        #expect(LiveWorkHost(configuration: try configuration("relay", platform: "linux")) == nil)
+        #expect(LiveWorkHost(configuration: try configuration("relay", platform: "macOS")) == nil)
+        #expect(LiveWorkHost(configuration: try configuration("ssh", platform: "linux")) == nil)
+        #expect(LiveWorkHost(configuration: try configuration("ssh", platform: "macOS")) == .mini)
+    }
+
     @Test(arguments: [false, true])
     func labShowsOnlyKnownMilestonesInReadyGuests(suppliesCheck: Bool) throws {
         var guest: [String: Any] = [

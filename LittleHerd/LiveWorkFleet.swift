@@ -20,9 +20,13 @@ nonisolated enum LiveWorkHost: String, CaseIterable, Identifiable, Sendable {
     }
 
     init?(configuration: MachineConfiguration) {
+        // A relayed machine's hostname is the host its readings pass through.
+        // The Pi says `mini` there, and Live once drew it as the Mini.
+        let hostname = configuration.connection == .relay ? nil : configuration.hostname
         guard !configuration.isStorage,
-              let host = [configuration.hostname, configuration.id.rawValue, configuration.name]
-                  .lazy.compactMap(Self.init(machineName:)).first
+              let host = [hostname, configuration.id.rawValue, configuration.name]
+                  .lazy.compactMap({ $0 }).compactMap(Self.init(machineName:)).first,
+              (host == .linux) == (configuration.platform == .linux)
         else { return nil }
         self = host
     }

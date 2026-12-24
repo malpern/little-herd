@@ -59,6 +59,8 @@ struct LiveNow {
         machines.map(\.host.name).formatted(.list(type: .and, width: .standard))
     }
 
+    private func usageShare(of machine: Machine) -> Double { machine.percent ?? machine.usage?.total ?? 0 }
+
     var headline: String {
         let clauses = troubled.map { "\($0.host.name) is \($0.load == .busy ? "busy" : "short of memory")" }
         if !clauses.isEmpty { return clauses.formatted(.list(type: .and, width: .standard)) }
@@ -69,6 +71,12 @@ struct LiveNow {
     }
 
     var explanation: String {
+        // With two in trouble, the reason has to say whose it is.
+        guard troubled.count > 1, let first = troubled.first, !first.causes.isEmpty else { return reason }
+        return "On \(first.host.name), \(reason)"
+    }
+
+    private var reason: String {
         if let machine = troubled.first {
             guard let cause = machine.causes.first else {
                 return machine.usage?.measuredAt == nil
@@ -76,7 +84,12 @@ struct LiveNow {
                     : "It’s many small things at once. Nothing stands out."
             }
             if machine.load == .shortOfMemory { return "\(cause.named) is holding \(cause.bytes.memorySize)." }
-            return "\(cause.named) is \(cause.activity ?? "the main reason")."
+            if let activity = cause.activity { return "\(cause.named) is \(activity)." }
+            // The largest of several is not the reason for them all.
+            let share = cause.share ?? 0
+            return share >= usageShare(of: machine) / 2
+                ? "\(cause.named) is the main reason."
+                : "\(cause.named) is using the most, at \(share.machineShare)."
         }
         if known.isEmpty { return "None of them has answered." }
         if !unread.isEmpty {
@@ -160,7 +173,7 @@ struct LiveChoice: Equatable, Identifiable {
         self.pick = pick
         let portable = event.lane == "portable"
         verdicts = Dictionary(uniqueKeysWithValues: LiveWorkHost.allCases.map { host in
-            if host == pick { return (host, Verdict(isPick: true, reason: "Has room and the right tools")) }
+            if host == pick { return (host, Verdict(isPick: true, reason: "Ready, with the right tools")) }
             if portable, host != .linux { return (host, Verdict(isPick: false, reason: "This one is for Linux")) }
             if !portable, host == .linux { return (host, Verdict(isPick: false, reason: "Can’t build for the Mac")) }
             let reasons = event.waitReasons?[host.rawValue] ?? []
