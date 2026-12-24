@@ -1,5 +1,27 @@
 # Little Herd — handoff
 
+**Dec 24 · Machine-first Live prototype.** On `claude/machine-first-live`,
+unreleased, presentation only. Live is a strip of the dashboard's animals and
+CPU meters, a native list grouped by machine, and a persistent inspector
+(⌥⌘I). A row carries one status: Waiting for approval, Queued for Mini,
+Running. Sessions that are Ready for a message sit in their machine's
+inspector, because on real data they outnumbered the work two to one. Advice
+nobody accepted sits there too. A failed or refused check stays on the list for
+20 minutes. Checks owns approval, and **Review in Checks…** opens the exact
+request. The raw feed is History → Activity. History and Setup start closed.
+A native list ignores the duration given to a row move, so a check whose worker
+confirms a start is tinted for 1.5 seconds where it lands. Reduce Motion gets a
+plain update. Routing, hooks and trial counters are unchanged.
+
+**Dec 24 · Linux sees little KeyPath work. For the Dec 26 review.** From Dec 21
+the two ledgers held about 378 KeyPath suggestions, all in the full Mac lane.
+Linux advice is a sentence appended to a Mac suggestion and is not recorded, so
+its reach cannot be measured. The KeyPath portable check accepts only merged
+master, so it cannot verify work in progress. Two KeyPath checks passed on
+Linux and three were blocked. The Mini's receipts show 32 local KeyPath
+`cargo test` runs. Consider pushed-branch portable checks, then a counted Linux
+suggestion for Rust and script work.
+
 **Dec 23 · Suggestion ledger contention.** Ubuntu CI found a SQLite lock
 while concurrent hooks wrote suggestions. The hook now waits briefly for the
 writer and commits coverage, suggestions and their session link together.

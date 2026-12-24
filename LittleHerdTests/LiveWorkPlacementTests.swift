@@ -115,7 +115,8 @@ struct LiveWorkPlacementTests {
         let passed = try decode(state: "passed", executed: true, count: 7)
 
         #expect(planned.boardCheckTitle == "Observation CLI tests")
-        #expect(planned.boardCheckStatus == "Linux planned")
+        #expect(planned.boardCheckStatus == "Waiting for approval")
+        #expect(planned.plannedDestination == "Linux")
         #expect(planned.boardHost == .air)
         #expect(started.startedRemotely(since: planned))
         #expect(passed.boardHost == .linux)
@@ -165,6 +166,41 @@ struct LiveWorkPlacementTests {
         #expect(!staging.startedRemotely(since: planned))
         #expect(running.startedRemotely(since: staging))
         #expect(running.boardHost == .mini)
+    }
+
+    @Test
+    func theListPutsAttentionFirstAndLeavesAdviceOut() throws {
+        let sample = Date(timeIntervalSince1970: 123)
+        func session(_ title: String, _ state: AgentSessionState, age: TimeInterval = 0) -> MachineAgentSession {
+            MachineAgentSession(machine: MachineID(rawValue: "air"), session: AgentSession(
+                id: "claude:\(title)", provider: .claude, projectName: "keypath", state: state,
+                updatedAt: sample.addingTimeInterval(-age), progress: nil, title: title
+            ))
+        }
+        let sessions = [session("Build", .active), session("Stuck", .stalled)]
+        let planned = try event(id: "planned", state: "planned", executed: false)
+        let queued = try event(id: "queued", state: "queued", executed: false)
+        let moved = try event(id: "moved", state: "running", executed: true)
+        let advice = try event(id: "advice", state: nil, executed: nil, job: nil)
+
+        let groups = LiveWorkGroup.groups(sessions: [.air: sessions], events: [advice, queued, moved, planned], sampledAt: 123)
+        #expect(groups.map(\.host) == [.air, .mini])
+        #expect(groups.first?.rows.map(\.status) == [
+            "Waiting for approval", "Stopped mid-task", "Active", "Queued for Mini",
+        ])
+        #expect(LiveWorkRowModel(session("Reply", .waiting)).status == "Ready for a message")
+        #expect(groups.last?.rows.map(\.id) == [.check("moved")])
+        #expect(!LiveWorkGroup.isCurrent(session("Reply", .waiting).session, at: sample))
+        #expect(LiveWorkGroup.isCurrent(session("Stuck", .stalled).session, at: sample))
+        #expect(!LiveWorkGroup.isCurrent(session("Old", .stalled, age: 2_000).session, at: sample))
+        #expect(LiveWorkGroup.isCurrent(session("Long", .active, age: 2_000).session, at: sample))
+    }
+
+    @Test
+    func aRecentFailureStaysOnTheListUntilItIsHistory() throws {
+        let failed = try event(state: "failed", executed: true)
+        #expect(failed.belongsOnMachineBoard(at: failed.at + 20))
+        #expect(!failed.belongsOnMachineBoard(at: failed.at + 2_000))
     }
 
     @Test(arguments: [
