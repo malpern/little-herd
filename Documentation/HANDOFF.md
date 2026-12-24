@@ -1,7 +1,8 @@
 # Little Herd — handoff
 
-**Dec 24 · Work Placement answers first.** On `claude/machine-first-live`,
-unreleased. Micah found the machine-first list still too much when little was
+**Dec 24 · Work Placement answers first.** Shipped in
+0.1.101, on day four of the Dec 21 to 25 trial, so the Dec 26 review should read
+suggestions before and after it separately. Micah found the machine-first list still too much when little was
 happening: a person comes to learn how busy the machines are, why, and what to
 do about it. Every page now opens with a sentence and shows only what backs it.
 - **Live** is a headline, three machine cards, and the few things that explain a
@@ -21,8 +22,10 @@ do about it. Every page now opens with a sentence and shows only what backs it.
   the projects from Setup. Tags, links and launch arguments are unchanged
   (`WorkPlacementView.section(for:)`).
 - `herd-handoff` keeps the planner's reasons for every choice, not only a wait.
-  The installed helper does not send them until a release, and Live then says
-  "Not chosen".
+  A machine whose helper predates 0.1.101 sends none, and Live says "Not chosen".
+- **A real move started from Live has not been tried**, only its safety checks
+  and a render of its steps. VoiceOver was checked by reading the accessibility
+  tree, not by listening.
 - **A headline that may grow needs a scroll view around it.** On a page without
   one the split view asked for its height at no width, and the whole window,
   sidebar included, was laid out off screen.
@@ -33,7 +36,7 @@ do about it. Every page now opens with a sentence and shows only what backs it.
   the Mini under heavy load: 24 of 809 samples by midday. `herd collect` allows
   three seconds a command. Not fixed; for the Dec 26 review.
 
-**Dec 24 · What each agent is using.** Same branch. Each working agent carries
+**Dec 24 · What each agent is using.** Also 0.1.101. Each working agent carries
 whatever it started, and every open VM Lab guest is measured with it; apps, CI
 jobs, other VMs and the system make up the rest of the machine's own CPU
 figure. The order is by CPU, and by memory only while the kernel reports
@@ -65,6 +68,22 @@ master, so it cannot verify work in progress. Two KeyPath checks passed on
 Linux and three were blocked. The Mini's receipts show 32 local KeyPath
 `cargo test` runs. Consider pushed-branch portable checks, then a counted Linux
 suggestion for Rust and script work.
+
+**Dec 24 · One identity for test builds.** The mini kept asking for permissions.
+Two causes were found. Five archives and release exports were registered under
+the installed app's identifier again, although `scripts/release` clears them
+when it exits; what registers them afterwards is not known. They were cleared
+with `scripts/unregister-stray-copies`. And 13 QA copies had each been given an
+identifier of their own, so each could ask separately, while plain debug builds
+are recognized only by their exact contents. `scripts/debug-app` now builds one
+identity, `com.malpern.LittleHerd.dev`, signed with the Developer ID, and
+unregisters other worktrees' debug builds unless they are running. Measured
+across a source change: the code hash changed and the signing requirement did
+not. The build's UUID changes too, so macOS may still ask a rebuilt debug app
+about the local network. Test builds are named Little Herd Dev, but Add Secret
+still finds the installed app's Local Network row ambiguous: macOS has saved
+allowed entries for old builds by path (two DerivedData folders and the
+`machine-first-live` worktree), all shown as Little Herd.
 
 **Dec 23 · Suggestion ledger contention.** Ubuntu CI found a SQLite lock
 while concurrent hooks wrote suggestions. The hook now waits briefly for the
