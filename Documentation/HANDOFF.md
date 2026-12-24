@@ -1,5 +1,24 @@
 # Little Herd — handoff
 
+**Dec 24 · A move asks before it changes Claude account.** A moved session carries
+on under whatever account the destination is signed in to, and nothing said so.
+- **`AccountCrossing` compares organisation ids.** A machine's comes from
+  `~/.claude.json`, because `claude auth status` over ssh reports the Air as signed
+  out. A session's comes from its last `credential_org` record. Not
+  `ownerOrganizationUuid`: that named another account in 52 of the Mini's
+  transcripts, while `credential_org` agreed with the desktop app in all 95 it
+  could be checked against. No names or emails are read.
+- **Different accounts refuse in `TransferAssembly`**, so every route is covered.
+  A drag or Live asks first, the command line needs `--allow-account-change` as
+  well as `--yes`, and the phone is refused until its sheet can send
+  `allowsAccountChange` (not built).
+- **An account that cannot be read warns and goes ahead**, Micah's choice. Codex
+  accounts are not checked, and nothing claims they are.
+- Dry-run against the real Air and Linux with an invented account. No session was
+  really moved between two accounts.
+- **Found on the way:** Linux's Claude is now `/usr/bin/claude`, which the probe
+  does not look for, so it offers to install Claude there.
+
 **Dec 24 · The overload badge needs a busy processor, not only a queue.** The Mini
 showed 35 jobs a core with 48% of its processor idle, which the badge would call
 overloaded.

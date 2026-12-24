@@ -27,6 +27,8 @@ extension HerdCommand {
         let origin: MachineConfiguration
         let destination: MachineConfiguration
         let branch: String
+        var crossing = AccountCrossing.notChecked
+        var allowsAccountChange = false
     }
 
     /// Resolves a machine the way somebody would type it: its short name, its
@@ -134,6 +136,7 @@ extension HerdCommand {
                 "branch": plan.branch,
                 "carries_transcript": willCarry(plan) ? "true" : "false",
             ]
+            if let note = plan.crossing.shortNote { row["account"] = note }
             if case .offer(_, let command) = remedy { row["fix_command"] = command }
             return jsonArray([row])
         }
@@ -149,9 +152,21 @@ extension HerdCommand {
             closed once that copy is running, unless it is mid-turn. A one-shot
             move leaves it open, so the worst case is work sitting on a branch
             nobody merged.
-            \(carryNotice(for: plan))\(fixNotice(remedy))
-            Nothing has been changed. Re-run with --yes to do it.
+            \(accountNotice(for: plan))\(carryNotice(for: plan))\(fixNotice(remedy))
+            Nothing has been changed. Re-run with \(confirmation(for: plan)) to do it.
             """
+    }
+
+    /// Blank when both sides are the same account.
+    static func accountNotice(for plan: Plan) -> String {
+        guard let said = plan.crossing.explanation(destination: plan.destination.shortName)
+        else { return "" }
+        return "\n\(said)\n"
+    }
+
+    /// Everything it takes to say yes to this one.
+    static func confirmation(for plan: Plan) -> String {
+        plan.crossing == .crosses ? "--yes --allow-account-change" : "--yes"
     }
 
     /// What `--fix` would do first, when there is a gap it can close.
@@ -201,7 +216,8 @@ extension HerdCommand {
             from: plan.origin.id,
             to: plan.destination.id,
             in: herd,
-            check: TransferAssembly.check
+            check: TransferAssembly.check,
+            allowsAccountChange: plan.allowsAccountChange
         )
         guard case .success(let request) = assembled else {
             guard case .failure(let refusal) = assembled else {
@@ -446,11 +462,14 @@ extension HerdCommand {
             return ("little-herd: “\(destination.shortName)” is where it already is", 1)
         }
 
+        let herd = destinationAccounts(from: sampled)
         let plan = Plan(
             session: session,
             origin: origin,
             destination: destination,
-            branch: TransferAssembly.branch(for: session)
+            branch: TransferAssembly.branch(for: session),
+            crossing: AccountCrossing.between(session, and: destination.id, in: herd),
+            allowsAccountChange: arguments.contains("--allow-account-change")
         )
 
         // **`--fix` offers to close a gap on the destination first.** A
@@ -459,7 +478,6 @@ extension HerdCommand {
         // machine, and only then does the move go ahead. Without `--fix` a gap
         // is still just a refusal, as before.
         let fixing = arguments.contains("--fix")
-        let herd = destinationAccounts(from: sampled)
         let remedy = fixing
             ? destinationRemedy(for: plan, in: herd, sampled: sampled)
             : .none
@@ -469,8 +487,13 @@ extension HerdCommand {
         // asked and declined and nothing on any machine was touched. A caller
         // that cannot tell those apart will eventually retry a write that
         // already happened.
-        guard confirmed else {
+        // A crossing without its own flag is answered the same way, before
+        // `--fix` changes anything on the other machine.
+        guard confirmed, plan.crossing != .crosses || plan.allowsAccountChange else {
             return (plannedChange(plan, remedy: remedy, json: json), 2)
+        }
+        if let warning = plan.crossing.explanation(destination: destination.shortName) {
+            FileHandle.standardError.write(Data(("  " + warning + "\n").utf8))
         }
 
         // Progress goes to stderr as it happens, so a slow step is visibly a
@@ -616,7 +639,8 @@ extension HerdCommand {
             session: plan.session.id,
             from: plan.origin.id.rawValue,
             to: plan.destination.id.rawValue,
-            dryRun: false
+            dryRun: false,
+            allowsAccountChange: plan.allowsAccountChange
         )
         guard let body = try? HerdWire.encoder().encode(move),
               let url = URL(string: "\(base)/move")

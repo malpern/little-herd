@@ -252,8 +252,11 @@ struct LiveMoveOption: Identifiable, Equatable {
                     in: herd, requiresApproval: requiresApproval
                 )
                 let fit: Fit = disposition == .ready ? .ready : disposition == .fixable ? .needsSetup : .no
+                let said = reason(eligibility, load: candidate.load, provider: session.session.liveProviderName)
+                let account = fit == .no ? nil
+                    : AccountCrossing.between(session.session, and: candidate.machine, in: herd).shortNote
                 return LiveMoveOption(host: host, machine: candidate.machine, fit: fit,
-                                      reason: reason(eligibility, load: candidate.load, provider: session.session.liveProviderName))
+                                      reason: account.map { "\(said) · \($0)" } ?? said)
             }
             return options.first { $0.fit == .ready } ?? options.first { $0.fit == .needsSetup } ?? options.first
                 ?? LiveMoveOption(host: host, machine: nil, fit: .no, reason: "Not set up in Little Herd")

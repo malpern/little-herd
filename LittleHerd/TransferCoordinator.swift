@@ -25,6 +25,9 @@ final class TransferCoordinator {
     /// this is all stored under, and a value that changes half way through is
     /// a key that changes half way through.
     private(set) var departures: [Transfer: String] = [:]
+    /// What to know about a move that went ahead anyway, such as an account
+    /// that could not be checked.
+    private(set) var warnings: [Transfer: String] = [:]
     private var rehearsalCount = 0
 
     /// Finished transfers the strip has let go of, for the phone.
@@ -72,6 +75,10 @@ final class TransferCoordinator {
 
     func record(departure commit: String, for transfer: Transfer) {
         departures[transfer] = commit
+    }
+
+    func warn(_ warning: String, about transfer: Transfer) {
+        warnings[transfer] = warning
     }
 
     /// - Parameter steps: what to run, already decided. The coordinator does
@@ -230,6 +237,7 @@ final class TransferCoordinator {
         ended.removeAll { $0.transfer == transfer || now.timeIntervalSince($0.at) >= Self.reportsEndedFor }
         ended.insert((transfer: transfer, phase: phase, at: now), at: 0)
         transfers[transfer] = nil
+        warnings[transfer] = nil
         order.removeAll { $0 == transfer }
     }
 
