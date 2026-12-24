@@ -14,6 +14,19 @@ nonisolated struct HerdColumns: Equatable, Sendable {
     /// Column width plus the gap between columns.
     let stride: CGFloat
 
+    /// Where the first column begins.
+    ///
+    /// The row is centred, and a column stops growing at its widest, so a short
+    /// row leaves room on both sides. This was taken to be the window's padding,
+    /// which is only true of a herd of four: with one Mac the agents' icons sat
+    /// at the edge of the window, a hand's width from their animal.
+    static func leadingInset(
+        count: Int, columnWidth: CGFloat, spacing: CGFloat, inWindowOfWidth width: CGFloat
+    ) -> CGFloat {
+        let row = CGFloat(count) * columnWidth + CGFloat(max(count - 1, 0)) * spacing
+        return (width - row) / 2
+    }
+
     /// Which machine's column a point falls in, measured from the window's
     /// leading edge.
     ///
