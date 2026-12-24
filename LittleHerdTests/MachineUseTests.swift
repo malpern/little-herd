@@ -101,6 +101,17 @@ struct MachineUseTests {
         #expect(abs(list.rows[3].share - 49) < 0.5)
     }
 
+    /// The Mini said 57% beside the chart and 70% under the list, both right.
+    @Test
+    func theListAndTheLiveFigureEachSayWhenTheyAreFrom() throws {
+        let measured = Date(timeIntervalSince1970: 1_798_149_048)
+        let usage = MachineUsage(uses: [use(.app, 420, pid: 1, session: nil), use(.app, 280, pid: 2, session: nil)], measuredAt: measured)
+        let list = try #require(CPUBreakdown(usage: usage, cores: 10, sessions: []))
+        #expect(list.caption.hasPrefix(70.0.machineShare))
+        #expect(list.caption.contains(measured.formatted(.dateTime.hour().minute().second())))
+        #expect(CPUBreakdown.now(57.4) == "\(57.0.machineShare) now")
+    }
+
     /// A row called "unknown" at 4% told nobody anything.
     @Test(arguments: [["T 50 4"], []])
     func aProgramGoneBeforeItsNameWasReadIsShortLived(whole: [String]) throws {

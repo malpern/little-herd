@@ -1,5 +1,13 @@
 # Little Herd — handoff
 
+**Dec 24 · The CPU page says when each of its two totals is from.** The Mini showed
+57% beside the chart and "Adds up to 70%" under the list. Both were right: the
+first moves every few seconds and the list every thirty.
+- The chart's figure now reads "57% now", and "70% at 1:50:48 PM, made up of:"
+  sits above the list instead of below it, where it had to be scrolled to.
+- They still differ. Making them match would mean showing an old figure as the
+  current one, or scaling rows to a total nobody measured.
+
 **Dec 24 · Linux can take Claude sessions again.** Its Claude moved from mise to a
 system package, `/usr/bin/claude`. The probe did not look there, so Linux read as
 having no agent. The path is now in the probe, the running-session lookup, the
