@@ -321,8 +321,7 @@ def suggestions(payload, profiles, rows, now, plan):
 
 
 def wait_reasons(decision, lane):
-    if decision["inspectNext"] != "wait":
-        return {}
+    # Kept for every choice, so Live can say why the others were passed over.
     candidates = ("linux",) if lane == "portable" else ("air", "mini")
     reasons = decision.get("reasons", {})
     return {host: reasons[host] for host in candidates if reasons.get(host)}

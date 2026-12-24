@@ -333,7 +333,6 @@ struct LiveUseRowView: View {
 /// The part of the inspector that says what a row costs.
 struct LiveUseDetail: View {
     let row: LiveUseRow
-    let startedBy: String?
 
     var body: some View {
         if let use = row.use {
@@ -341,7 +340,6 @@ struct LiveUseDetail: View {
             if use.bytes > 0 { LabeledContent("Memory", value: use.bytes.memorySize) }
             if use.kind == .app, row.title != use.name { LabeledContent("Program", value: use.name) }
             if let busiest = use.mostly { LabeledContent("Busiest program", value: busiest) }
-            if let startedBy { LabeledContent("Started by", value: startedBy) }
         } else {
             Text("Its share could not be measured.").foregroundStyle(.secondary)
         }

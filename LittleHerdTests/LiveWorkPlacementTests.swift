@@ -169,31 +169,16 @@ struct LiveWorkPlacementTests {
     }
 
     @Test
-    func theListPutsAttentionFirstAndLeavesAdviceOut() throws {
-        let sample = Date(timeIntervalSince1970: 123)
-        func session(_ title: String, _ state: AgentSessionState, age: TimeInterval = 0) -> MachineAgentSession {
-            MachineAgentSession(machine: MachineID(rawValue: "air"), session: AgentSession(
-                id: "claude:\(title)", provider: .claude, projectName: "keypath", state: state,
-                updatedAt: sample.addingTimeInterval(-age), progress: nil, title: title
-            ))
-        }
-        let sessions = [session("Build", .active), session("Stuck", .stalled)]
+    func checksPutWhatNeedsAPersonFirstAndLeaveAdviceOut() throws {
         let planned = try event(id: "planned", state: "planned", executed: false)
         let queued = try event(id: "queued", state: "queued", executed: false)
         let moved = try event(id: "moved", state: "running", executed: true)
         let advice = try event(id: "advice", state: nil, executed: nil, job: nil)
 
-        let groups = LiveWorkGroup.groups(sessions: [.air: sessions], events: [advice, queued, moved, planned], sampledAt: 123)
-        #expect(groups.map(\.host) == [.air, .mini])
-        #expect(groups.first?.rows.map(\.status) == [
-            "Waiting for approval", "Stopped mid-task", "Active", "Queued for Mini",
-        ])
-        #expect(LiveWorkRowModel(session("Reply", .waiting)).status == "Ready for a message")
-        #expect(groups.last?.rows.map(\.id) == [.check("moved")])
-        #expect(!LiveWorkGroup.isCurrent(session("Reply", .waiting).session, at: sample))
-        #expect(LiveWorkGroup.isCurrent(session("Stuck", .stalled).session, at: sample))
-        #expect(!LiveWorkGroup.isCurrent(session("Old", .stalled, age: 2_000).session, at: sample))
-        #expect(LiveWorkGroup.isCurrent(session("Long", .active, age: 2_000).session, at: sample))
+        let rows = LiveWorkRowModel.checks(in: [advice, queued, moved, planned], sampledAt: 123)
+        #expect(rows.map(\.id) == ["planned", "moved", "queued"])
+        #expect(rows.map(\.status) == ["Waiting for approval", "Running", "Queued for Mini"])
+        #expect(rows.map(\.needsApproval) == [true, false, false])
     }
 
     @Test

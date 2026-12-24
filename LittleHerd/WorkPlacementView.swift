@@ -97,6 +97,18 @@ enum WorkReader {
 struct WorkPlacementView: View {
     static let labSelection = ".lab"
     static let activitySelection = ".activity"
+    static let historySelection = ".past"
+    static let setupSelection = ".setup"
+
+    /// The sidebar holds what a person comes here to ask. The older pages are
+    /// opened from History and Setup, and links to them still work.
+    static func section(for selection: String?) -> String? {
+        switch selection {
+        case nil, ".live", ".jobs", labSelection, historySelection, setupSelection: selection
+        case activitySelection, ".moves", ".impact", ".history": historySelection
+        default: setupSelection
+        }
+    }
 
     static var initialSelection: String {
         if CommandLine.arguments.contains("--effectiveness") { return ".impact" }
@@ -122,8 +134,6 @@ struct WorkPlacementView: View {
         @State private var labUnavailable = false
     #endif
     @State private var openingCheck: String?
-    @SceneStorage("placementHistoryExpanded") private var showsHistory = false
-    @SceneStorage("placementSetupExpanded") private var showsSetup = false
     @State private var chosenMove: String?
     @State private var moves: HandoffFeed?
     @State private var offline = false
@@ -147,7 +157,8 @@ struct WorkPlacementView: View {
                           "full": "Full build", "focused": "Focused check", "simulator": "Simulator", "portable": "Portable check"]
     private var history: Bool { selection == ".history" }
     private var query: [String] {
-        if selection == ".live" || selection == ".updates" || selection == Self.labSelection || selection == Self.activitySelection { return [] }
+        if selection == ".live" || selection == ".updates" || selection == Self.labSelection || selection == Self.activitySelection || selection == Self.historySelection { return [] }
+        if selection == Self.setupSelection { return ["dashboard", "--fleet"] }
         if selection == ".impact" || selection == ".moves" || selection == ".jobs" { return ["dashboard", "--fleet"] }
         if history { return ["report"] }
         var args = ["dashboard"]
@@ -156,14 +167,27 @@ struct WorkPlacementView: View {
         return args
     }
 
-    /// A link or a button can open a page whose group is closed. Never leave the
-    /// sidebar without a visible selection.
-    private func revealSelection() {
-        switch selection {
-        case nil, ".live", ".jobs", Self.labSelection: break
-        case Self.activitySelection, ".moves", ".impact", ".history": showsHistory = true
-        default: showsSetup = true
+    private func projectTitle(_ name: String) -> String {
+        name == "little-herd" ? "Little Herd" : name == "keypath" ? "KeyPath" : name
+    }
+
+    /// Named only for a page that was opened from another one.
+    private var pageTitle: String {
+        guard let selection, Self.section(for: selection) != selection else { return "Work Placement" }
+        return switch selection {
+        case Self.activitySelection: "What Happened"
+        case ".moves": "Handed Between Macs"
+        case ".impact": "Is It Helping?"
+        case ".history": "Machine Readings"
+        case ".updates": "Little Herd on Each Mac"
+        case ".fleet": "All Tools"
+        default: projectTitle(selection)
         }
+    }
+
+    private var parentPage: (tag: String, title: String)? {
+        guard let section = Self.section(for: selection), section != selection else { return nil }
+        return (section, section == Self.historySelection ? "History" : "Setup")
     }
 
     private func checkTools() {
@@ -182,115 +206,59 @@ struct WorkPlacementView: View {
         }
     }
 
-    var body: some View {
-        NavigationSplitView {
-            List(selection: $selection) {
-                Section {
-                    Label("Live", systemImage: "waveform.path.ecg").tag(".live")
-                    #if !HERD_WORK
-                        TimelineView(.periodic(from: .now, by: 5)) { context in
-                            let now = context.date.timeIntervalSince1970
-                            let building = !checksUnavailable && checkActivity?.isRunning(at: now) == true
-                            let ciRunning = ciActivity.map {
-                                !ciUnavailable && PlacementActivity.isFresh($0.at, at: now, within: 55) && $0.running > 0
-                            } ?? false
-                            SidebarActivityLabel(title: "Checks", icon: "checkmark.circle", running: building || ciRunning)
-                        }.tag(".jobs")
-                        TimelineView(.periodic(from: .now, by: 5)) { context in
-                            let running = !labUnavailable && labActivity?.isWorking(at: context.date.timeIntervalSince1970) == true
-                            SidebarActivityLabel(title: "VM Lab", icon: "macwindow.on.rectangle", running: running)
-                        }.tag(Self.labSelection)
-                    #else
-                        Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
-                    #endif
-                }
-                Section("History", isExpanded: $showsHistory) {
-                    Label("Activity", systemImage: "list.bullet").tag(Self.activitySelection)
-                    Label("Handoffs", systemImage: "arrow.right.arrow.left").badge(incoming == nil ? 0 : 1).tag(".moves")
-                    Label("Effectiveness", systemImage: "chart.line.uptrend.xyaxis").tag(".impact")
-                    Label("Machine Activity", systemImage: "chart.bar").tag(".history")
-                }
-                Section("Setup", isExpanded: $showsSetup) {
-                    Label("Updates", systemImage: "arrow.down.circle").tag(".updates")
-                    Label("Toolchains", systemImage: "wrench.and.screwdriver").tag(".fleet")
-                    ForEach(snapshot?.projects ?? [], id: \.self) { name in
-                        Label(name == "little-herd" ? "Little Herd" : name == "keypath" ? "KeyPath" : name, systemImage: "folder")
-                            .badge(snapshot?.alerts[name]?.count ?? 0).tag(name)
-                    }
+    private var sidebar: some View {
+        List(selection: Binding(get: { Self.section(for: selection) }, set: { selection = $0 })) {
+            Section {
+                Label("Live", systemImage: "waveform.path.ecg").tag(".live")
+                #if !HERD_WORK
+                    TimelineView(.periodic(from: .now, by: 5)) { context in
+                        let now = context.date.timeIntervalSince1970
+                        let building = !checksUnavailable && checkActivity?.isRunning(at: now) == true
+                        let ciRunning = ciActivity.map {
+                            !ciUnavailable && PlacementActivity.isFresh($0.at, at: now, within: 55) && $0.running > 0
+                        } ?? false
+                        SidebarActivityLabel(title: "Checks", icon: "checkmark.circle", running: building || ciRunning)
+                    }.tag(".jobs")
+                    TimelineView(.periodic(from: .now, by: 5)) { context in
+                        let running = !labUnavailable && labActivity?.isWorking(at: context.date.timeIntervalSince1970) == true
+                        SidebarActivityLabel(title: "VM Lab", icon: "macwindow.on.rectangle", running: running)
+                    }.tag(Self.labSelection)
+                #else
+                    Label("Checks", systemImage: "checkmark.circle").tag(".jobs")
+                #endif
+            }
+            Section {
+                Label("History", systemImage: "clock").badge(incoming == nil ? 0 : 1).tag(Self.historySelection)
+                Label("Setup", systemImage: "wrench.and.screwdriver")
+                    .badge(snapshot?.alerts.values.count { !$0.isEmpty } ?? 0).tag(Self.setupSelection)
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 250)
+    }
+
+    private var detail: some View {
+        page
+        #if !HERD_WORK
+            .disclosureGroupStyle(MacDisclosureGroupStyle())
+        #endif
+        .navigationTitle(pageTitle)
+        .toolbar {
+            if let parentPage {
+                ToolbarItem(placement: .navigation) {
+                    Button { selection = parentPage.tag } label: { Label(parentPage.title, systemImage: "chevron.left") }
+                        .keyboardShortcut("[").help("Back to \(parentPage.title)")
                 }
             }
-            .listStyle(.sidebar)
-            .onChange(of: selection, initial: true) { revealSelection() }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 250)
-        } detail: {
-            Group {
-                if selection == Self.labSelection {
-                    #if !HERD_WORK
-                        LabBoard(monitor: monitor, reading: labActivity, unavailable: labUnavailable)
-                    #endif
-                } else if selection == ".updates" {
-                    PlacementUpdates(revision: revision)
-                } else if selection == ".live" {
-                    #if HERD_WORK
-                        LiveWorkPane(revision: revision)
-                    #else
-                        LiveWorkPane(revision: revision, monitor: monitor, checkRecords: checkActivity?.liveRecords ?? [:],
-                                     labGuests: labUnavailable ? [] : labActivity?.guests ?? []) {
-                            openingCheck = $0
-                            selection = ".jobs"
-                        }
-                    #endif
-                } else if selection == Self.activitySelection {
-                    LiveWorkPane(revision: revision, history: true)
-                } else if selection == ".impact" {
-                    EffectivenessPane(revision: revision)
-                } else if selection == ".moves" {
-                    if offline {
-                        ContentUnavailableView("Can’t reach Handoffs", systemImage: "wifi.slash", description: Text("Check the Mac mini connection and the handoff installation on both Macs."))
-                    } else if let moves {
-                        HandoffPane(feed: moves, chosen: $chosenMove) { reloadMoves += 1 }
-                    } else { ProgressView() }
-                } else if selection == ".jobs" {
-                    VStack(spacing: 0) {
-                        #if !HERD_WORK
-                            if let monitor {
-                                ForEach(monitor.transfers.order.prefix(2), id: \.self) { transfer in
-                                    if let phase = monitor.transfers.phase(for: transfer) {
-                                        VStack(alignment: .leading) {
-                                            Label("Agent handoff   \(transfer.origin.rawValue) → \(transfer.destination.rawValue)", systemImage: "arrow.right.arrow.left")
-                                            ProgressView(value: phase.progress)
-                                            Text(phase.summary).font(.callout)
-                                        }.padding(.horizontal).padding(.top, 8)
-                                    }
-                                }
-                            }
-                        #endif
-                        #if !HERD_WORK
-                            ProjectChecks(activity: checkActivity, unavailable: checksUnavailable, refresh: { refreshChecks += 1 },
-                                          ciActivity: ciActivity, ciUnavailable: ciUnavailable, opening: $openingCheck)
-                        #else
-                            ProjectChecks(activity: checkActivity, unavailable: checksUnavailable, refresh: { refreshChecks += 1 },
-                                          opening: $openingCheck)
-                        #endif
-                    }
-                } else if failed {
-                    ContentUnavailableView("Observation unavailable", systemImage: "antenna.radiowaves.left.and.right.slash",
-                                           description: Text("Check ~/.local/bin/herd and the local mirror, then refresh."))
-                } else if history, let report {
-                    historyView(report)
-                } else if !history, let snapshot, selection == (snapshot.project ?? ".fleet"), runtime.isEmpty || runtime == snapshot.runtime {
-                    placement(snapshot)
-                } else { ProgressView() }
-            }
-            #if !HERD_WORK
-                .disclosureGroupStyle(MacDisclosureGroupStyle())
-            #endif
-            .navigationTitle("Work Placement")
-            .toolbar {
+            ToolbarItem {
                 Button { revision += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     .keyboardShortcut("r").help("Refresh the current view")
             }
         }
+    }
+
+    var body: some View {
+        NavigationSplitView { sidebar } detail: { detail }
         .frame(minWidth: 840, minHeight: 620)
         .onOpenURL { url in
             if url.scheme == "littleherd-work", url.host == "live" { selection = ".live"; return }
@@ -397,6 +365,64 @@ struct WorkPlacementView: View {
                 try? await Task.sleep(for: .seconds(history ? 60 : 15))
             }
         }
+    }
+
+    /// What the sidebar opens.
+    @ViewBuilder
+    private var page: some View {
+        if selection == Self.labSelection {
+            #if !HERD_WORK
+                LabBoard(monitor: monitor, reading: labActivity, unavailable: labUnavailable)
+            #endif
+        } else if selection == ".updates" {
+            PlacementUpdates(revision: revision)
+        } else if selection == ".live" {
+            #if HERD_WORK
+                LiveWorkPane(revision: revision)
+            #else
+                LiveWorkPane(revision: revision, monitor: monitor,
+                             labGuests: labUnavailable ? [] : labActivity?.guests ?? [],
+                             openLab: { selection = Self.labSelection }) {
+                    openingCheck = $0
+                    selection = ".jobs"
+                }
+            #endif
+        } else if selection == Self.historySelection {
+            HistoryPage(revision: revision, incoming: incoming != nil, sessions: moves?.rows.count) { selection = $0 }
+        } else if selection == Self.setupSelection {
+            SetupPage(revision: revision, snapshot: snapshot, failed: failed, projectTitle: projectTitle) { selection = $0 }
+        } else if selection == ".jobs" {
+            #if !HERD_WORK
+                ProjectChecks(activity: checkActivity, unavailable: checksUnavailable, refresh: { refreshChecks += 1 },
+                              ciActivity: ciActivity, ciUnavailable: ciUnavailable, opening: $openingCheck)
+            #else
+                ProjectChecks(activity: checkActivity, unavailable: checksUnavailable, refresh: { refreshChecks += 1 },
+                              opening: $openingCheck)
+            #endif
+        } else { openedPage }
+    }
+
+    /// What History and Setup open.
+    @ViewBuilder
+    private var openedPage: some View {
+        if selection == Self.activitySelection {
+            LiveWorkPane(revision: revision, history: true)
+        } else if selection == ".impact" {
+            EffectivenessPane(revision: revision)
+        } else if selection == ".moves" {
+            if offline {
+                ContentUnavailableView("Can’t reach Handoffs", systemImage: "wifi.slash", description: Text("Check the Mac mini connection and the handoff installation on both Macs."))
+            } else if let moves {
+                HandoffPane(feed: moves, chosen: $chosenMove) { reloadMoves += 1 }
+            } else { ProgressView() }
+        } else if failed {
+            ContentUnavailableView("Observation unavailable", systemImage: "antenna.radiowaves.left.and.right.slash",
+                                   description: Text("Check ~/.local/bin/herd and the local mirror, then refresh."))
+        } else if history, let report {
+            historyView(report)
+        } else if !history, let snapshot, selection == (snapshot.project ?? ".fleet"), runtime.isEmpty || runtime == snapshot.runtime {
+            placement(snapshot)
+        } else { ProgressView() }
     }
 
     private func placement(_ data: WorkSnapshot) -> some View {
@@ -554,6 +580,184 @@ struct WorkPlacementView: View {
     }
 }
 
+/// What a page has to say, before anything it could show.
+struct PageVerdict: View {
+    let title, detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.title.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            Text(detail).font(.title3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct PageLink: View {
+    let title, detail, icon: String
+    var needsAttention = false
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.title3).foregroundStyle(needsAttention ? Color.orange : .secondary)
+                    .frame(width: 26).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).fontWeight(.medium)
+                    Text(detail).font(.callout).foregroundStyle(needsAttention ? Color.orange : .secondary).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct PageLinks<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group(subviews: content) { rows in
+                ForEach(rows) { row in
+                    if row.id != rows.first?.id { Divider().padding(.leading, 52) }
+                    row
+                }
+            }
+        }
+        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct HistoryPage: View {
+    let revision: Int
+    let incoming: Bool
+    let sessions: Int?
+    let open: (String) -> Void
+    @State private var week: Impact?
+    @State private var failed = false
+
+    private var title: String {
+        guard let week else { return failed ? "Can’t read this week’s record" : "This week" }
+        guard let away = week.offloaded else { return "Can’t reach the shared queue" }
+        return switch away {
+        case 0: "No checks ran away from the Air this week"
+        case 1: "One check ran away from the Air this week"
+        default: "\(away) checks ran away from the Air this week"
+        }
+    }
+
+    private var detail: String {
+        guard let week else { return failed ? "Refresh to try again." : "Reading the record…" }
+        let total = week.decisions.values.reduce(0, +)
+        if total == 0 { return "Little Herd made no suggestions on this Mac." }
+        return "On this Mac, agents reported following \(week.decisions["followed"] ?? 0) of \(total) suggestions."
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                PageVerdict(title: title, detail: detail)
+                PageLinks {
+                    PageLink(title: "What happened", detail: "Suggestions, builds and checks, newest first",
+                             icon: "list.bullet") { open(WorkPlacementView.activitySelection) }
+                    PageLink(title: "Handed between Macs",
+                             detail: incoming ? "A session is waiting for you"
+                                 : (sessions ?? 0) == 0 ? "Start a session here and pick it up on the other Mac"
+                                 : "\(sessions ?? 0) recent \(sessions == 1 ? "session" : "sessions")",
+                             icon: "arrow.right.arrow.left", needsAttention: incoming) { open(".moves") }
+                    PageLink(title: "Is it helping?", detail: "What was suggested, what was followed, and how the builds went",
+                             icon: "chart.line.uptrend.xyaxis") { open(".impact") }
+                    PageLink(title: "Machine readings", detail: "The last 24 hours, and any gaps in them",
+                             icon: "chart.bar") { open(".history") }
+                }
+            }
+            .padding(24).frame(maxWidth: 760).frame(maxWidth: .infinity)
+        }
+        .task(id: revision) {
+            failed = false
+            do {
+                let bytes = try await Task.detached(priority: .utility) { try WorkReader.read(["effectiveness"]) }.value
+                try Task.checkCancellation()
+                week = try JSONDecoder().decode(Impact.self, from: bytes)
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+}
+
+private struct SetupPage: View {
+    let revision: Int
+    let snapshot: WorkSnapshot?
+    let failed: Bool
+    let projectTitle: (String) -> String
+    let open: (String) -> Void
+    @State private var status: PlacementUpdates.Status?
+    @State private var updatesFailed = false
+
+    private var troubled: [String] {
+        (snapshot?.projects ?? []).filter { snapshot?.alerts[$0]?.isEmpty == false }
+    }
+
+    private var updates: (detail: String, needsAttention: Bool) {
+        guard let status else {
+            return updatesFailed ? ("Couldn’t read the installed versions", true) : ("Checking both Macs…", false)
+        }
+        return switch status.aligned {
+        case true?: ("Both Macs are in sync", false)
+        case false?: ("The Macs differ", true)
+        case nil: ("One Mac is unavailable", true)
+        }
+    }
+
+    private var verdict: (String, String) {
+        guard snapshot != nil else {
+            return failed ? ("Can’t check the setup", "Refresh to try again.") : ("Checking the setup", "Reading each machine’s tools…")
+        }
+        if !troubled.isEmpty {
+            let names = troubled.map(projectTitle).formatted(.list(type: .and))
+            return ("\(names) \(troubled.count == 1 ? "needs" : "need") attention", "Open it to see what’s missing and where.")
+        }
+        // Ready is a claim about both halves, so it waits for both.
+        if status == nil, !updatesFailed { return ("Checking the setup", "Reading each Mac’s version…") }
+        if updates.needsAttention { return ("Little Herd needs a look", updates.detail + ".") }
+        return ("Everything is ready", "Every project has the tools it needs, and both Macs match.")
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                PageVerdict(title: verdict.0, detail: verdict.1)
+                PageLinks {
+                    ForEach(snapshot?.projects ?? [], id: \.self) { name in
+                        let alerts = snapshot?.alerts[name] ?? []
+                        PageLink(title: projectTitle(name), detail: alerts.first?.capitalizedFirst ?? "Has the tools it needs",
+                                 icon: "folder", needsAttention: !alerts.isEmpty) { open(name) }
+                    }
+                    PageLink(title: "Little Herd on each Mac", detail: updates.detail,
+                             icon: "arrow.down.circle", needsAttention: updates.needsAttention) { open(".updates") }
+                    PageLink(title: "All tools", detail: "Versions on every machine", icon: "wrench.and.screwdriver") { open(".fleet") }
+                }
+            }
+            .padding(24).frame(maxWidth: 760).frame(maxWidth: .infinity)
+        }
+        .task(id: revision) {
+            updatesFailed = false
+            do {
+                let data = try await Task.detached(priority: .utility) { try WorkReader.read(["updates", "status"]) }.value
+                try Task.checkCancellation()
+                status = try JSONDecoder().decode(PlacementUpdates.Status.self, from: data)
+            } catch { if !Task.isCancelled { updatesFailed = true } }
+        }
+    }
+}
+
 private extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
@@ -667,6 +871,100 @@ private struct ProjectChecks: View {
     @State private var metrics: [String: VerificationSummary] = [:]
     @State private var showReport = false
 
+    @State private var showsNew = false
+    @State private var showsRecent = false
+
+    /// A plan nobody approved is only a question for as long as Live asks it.
+    private func isAsking(_ row: VerificationRequest) -> Bool {
+        row.state == "planned" && Date.now.timeIntervalSince1970 - row.requested < 1_200
+    }
+
+    private var last: VerificationRequest? {
+        jobs.filter { $0.finished != nil && $0.sent != nil }.max { ($0.finished ?? 0) < ($1.finished ?? 0) }
+    }
+
+    /// The one check worth drawing: what is asking, what is running, or what
+    /// went wrong last. One that passed has nothing left to say.
+    private var current: VerificationRequest? {
+        jobs.first(where: isAsking) ?? jobs.first(where: \.active) ?? last.flatMap { $0.state == "passed" ? nil : $0 }
+    }
+
+    private var verdict: (String, String) {
+        if jobs.isEmpty {
+            if unavailable { return ("Can’t reach the Mac mini", "It keeps the list of checks.") }
+            return loading ? ("Checks", "Reading the list…") : ("No checks yet", "Run one to see where it can go.")
+        }
+        let asking = jobs.filter(isAsking), active = jobs.filter(\.active)
+        if let first = asking.first {
+            return (asking.count == 1 ? "One check is waiting for you" : "\(asking.count) checks are waiting for you",
+                    "\(first.title), planned for \(first.destination).")
+        }
+        if let first = active.first {
+            return (active.count == 1 ? "One check is running" : "\(active.count) checks are running",
+                    "\(first.title), on \(first.destination).")
+        }
+        guard let last, let end = last.finished else { return ("Nothing is running", "No check has finished yet.") }
+        let when = Date(timeIntervalSince1970: end).formatted(.relative(presentation: .named))
+        return (last.state == "passed" ? "Nothing is running" : "The last check didn’t pass",
+                "\(last.title) \(last.state == "passed" ? "passed" : "stopped") on \(last.destination) \(when).")
+    }
+
+    private var newCheck: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Run a check").font(.headline)
+            HStack(spacing: 8) {
+                Picker("Project", selection: $project) {
+                    Text("Little Herd").tag("little-herd")
+                    Text("KeyPath").tag("keypath")
+                }.labelsHidden().fixedSize().onChange(of: project) { lane = lanes[0]; local = false }
+                Picker("Check", selection: $lane) {
+                    ForEach(lanes, id: \.self) { Text(checkName($0)).tag($0) }
+                }.labelsHidden().fixedSize()
+                if project == "little-herd" && lane != "herd-portable" {
+                    Picker("Run on", selection: $local) {
+                        Text("Best Mac").tag(false)
+                        Text("This Mac").tag(true)
+                    }.labelsHidden().fixedSize().help("Choose where the check runs")
+                }
+                Spacer()
+                Button("Review…") {
+                    let type = switch lane {
+                    case "workload", "mac": "mac-test"
+                    case "suite": "mac-suite"
+                    case "ios", "tvos": "simulator"
+                    case "herd-portable": "portable"
+                    case "warm": "prepare-source"
+                    default: lane
+                    }
+                    showsNew = false
+                    send("plan", type)
+                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(busy || unavailable || loading || paused.contains(lane))
+            }
+            if project == "keypath" {
+                HStack {
+                    Button("Copy Full Verification Command") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("python3 -B Scripts/fleet/fleet.py verify", forType: .string)
+                    }
+                    Text("Run on the Air from a clean, pushed KeyPath checkout.").foregroundStyle(.secondary)
+                }
+            } else if lane == "suite" {
+                Text("Checks pinned main only. Review the revision before running.").foregroundStyle(.secondary)
+            } else if lane == "herd-portable" {
+                Text("Runs the Python command-line suites on Linux.").foregroundStyle(.secondary)
+            }
+            if paused.contains(lane) {
+                Label("Check paused", systemImage: "pause.circle")
+                Button("Resume") { send("enable", lane) }
+            } else if lane == "ios" || lane == "tvos" {
+                Text("Builds shared Swift code for the simulator. No device starts.").foregroundStyle(.secondary)
+            } else if lane == "warm" {
+                Text("Saves the approved source on an idle Mac for future checks.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private func followers(_ row: VerificationRequest) -> Int { jobs.filter { $0.sharedWith == row.id }.count }
     private var item: VerificationRequest? { jobs.first { $0.id == selected } }
 
@@ -705,17 +1003,20 @@ private struct ProjectChecks: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Run a Check").font(.title.bold())
-                Spacer()
+        ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top) {
+                PageVerdict(title: verdict.0, detail: verdict.1)
                 if busy || loading { ProgressView().controlSize(.small) }
+                Button("Run a Check…") { showsNew = true }
+                    .keyboardShortcut("n", modifiers: [.command])
+                    .disabled(unavailable || loading)
+                    .popover(isPresented: $showsNew, arrowEdge: .bottom) { newCheck.padding(16).frame(width: 470) }
                 Menu {
                     Button("Review Mac and Linux Checks…") { send("plan-set", "portable,mac-test") }
                         .disabled(busy || loading || unavailable)
                     Divider()
                     Button("Compare Run Times…") { showReport = true }.disabled(metrics.isEmpty)
-                    Toggle("Show All Requests", isOn: $showHistory)
                     Divider()
                     ForEach(lanes, id: \.self) { code in
                         Button((paused.contains(code) ? "Resume " : "Pause ") + checkName(code)) {
@@ -724,55 +1025,6 @@ private struct ProjectChecks: View {
                     }
                 } label: { Image(systemName: "ellipsis.circle").font(.title2) }
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More check actions")
-            }
-            HStack(spacing: 8) {
-                Picker("Project", selection: $project) {
-                    Text("Little Herd").tag("little-herd")
-                    Text("KeyPath").tag("keypath")
-                }.labelsHidden().fixedSize().onChange(of: project) { lane = lanes[0]; local = false }
-                Picker("Check", selection: $lane) {
-                    ForEach(lanes, id: \.self) { Text(checkName($0)).tag($0) }
-                }.labelsHidden().fixedSize()
-                if project == "little-herd" && lane != "herd-portable" {
-                    Picker("Run on", selection: $local) {
-                        Text("Best Mac").tag(false)
-                        Text("This Mac").tag(true)
-                    }.labelsHidden().fixedSize().help("Choose where the check runs")
-                }
-                Spacer()
-                Button("Review…") {
-                    let type = switch lane {
-                    case "workload", "mac": "mac-test"
-                    case "suite": "mac-suite"
-                    case "ios", "tvos": "simulator"
-                    case "herd-portable": "portable"
-                    case "warm": "prepare-source"
-                    default: lane
-                    }
-                    send("plan", type)
-                }.buttonStyle(.borderedProminent).keyboardShortcut("n", modifiers: [.command])
-                    .disabled(busy || unavailable || loading || paused.contains(lane))
-            }
-            if project == "keypath" {
-                HStack {
-                    Button("Copy Full Verification Command") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString("python3 -B Scripts/fleet/fleet.py verify", forType: .string)
-                    }
-                    Text("Run on the Air from a clean, pushed KeyPath checkout.").foregroundStyle(.secondary)
-                }
-            } else if lane == "suite" {
-                Text("Checks pinned main only. Review the revision before running.").foregroundStyle(.secondary)
-            } else if lane == "herd-portable" {
-                Text("Runs the Python command-line suites on Linux.").foregroundStyle(.secondary)
-            }
-            if paused.contains(lane) {
-                Label("Check paused", systemImage: "pause.circle")
-                Button("Resume") { send("enable", lane) }
-            } else if lane == "ios" || lane == "tvos" {
-                Text("Builds shared Swift code for the simulator. No device starts.").foregroundStyle(.secondary)
-            } else if lane == "warm" {
-                Text("Saves the approved source on an idle Mac for future checks.").foregroundStyle(.secondary)
             }
             if let handoff {
                 HStack {
@@ -783,28 +1035,34 @@ private struct ProjectChecks: View {
                     Text(handoff.updatedAt, style: .time).foregroundStyle(.secondary)
                 }.padding(10).background(.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
             }
-            #if !HERD_WORK
-                GitHubActionsLink(snapshot: ciActivity, unavailable: ciUnavailable)
-            #endif
-            if let latest = jobs.first(where: { $0.active }) ?? jobs.first(where: { $0.sent != nil }) ?? jobs.first {
-                Text(latest.active ? "In Progress" : latest.sent == nil ? "For Review" : "Last Run").font(.headline).padding(.top, 8)
-                Button { selected = latest.id } label: { RouteDiagram(row: latest, offline: unavailable) }.buttonStyle(.plain)
-            }
+            if let current { Button { selected = current.id } label: { RouteDiagram(row: current, offline: unavailable) }.buttonStyle(.plain) }
             if unavailable {
                 Label("Can’t reach the Mac mini. Showing the last known results.", systemImage: "wifi.slash").foregroundStyle(.orange)
             }
             if !message.isEmpty, selected == nil { Text(message).foregroundStyle(.orange) }
+            #if !HERD_WORK
+                GitHubActionsLink(snapshot: ciActivity, unavailable: ciUnavailable)
+            #endif
             HStack {
-                Text(showHistory ? "All Requests" : "Recent Checks").font(.headline)
+                Button { showsRecent.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                            .rotationEffect(.degrees(showsRecent ? 90 : 0)).foregroundStyle(.secondary)
+                        Text("Earlier checks")
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityValue(showsRecent ? "Expanded" : "Collapsed")
                 Spacer()
-                Button(showHistory ? "Show Recent" : "Show All") { showHistory.toggle() }.buttonStyle(.link)
+                if showsRecent { Toggle("Include cancelled", isOn: $showHistory).toggleStyle(.checkbox) }
             }
-            if jobs.isEmpty && (loading || unavailable) {
-                Spacer()
+            if !showsRecent || jobs.isEmpty && (loading || unavailable) {
+                EmptyView()
             } else if recent.isEmpty {
-                ContentUnavailableView("No requests", systemImage: "tray", description: Text("Choose a check and click Review to see where it can run."))
+                ContentUnavailableView("No requests", systemImage: "tray", description: Text("Choose Run a Check to see where one can run."))
             } else {
-                List(recent) { row in
+                LazyVStack(spacing: 0) {
+                ForEach(recent) { row in
+                    Divider()
                     Button { message = ""; selected = row.id } label: {
                         HStack {
                             Image(systemName: row.state == "passed" ? "checkmark.circle.fill" : row.active ? "clock" : "doc.text")
@@ -826,9 +1084,11 @@ private struct ProjectChecks: View {
                             Image(systemName: "chevron.right").foregroundStyle(.secondary)
                         }.padding(.vertical, 6).contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                }.listStyle(.inset)
+                }
+                }
             }
-        }.padding(20)
+        }.padding(24).frame(maxWidth: 760).frame(maxWidth: .infinity)
+        }
             .onChange(of: activity?.at, initial: true) {
                 guard !busy, let activity else { return }
                 jobs = activity.jobs
@@ -1066,16 +1326,6 @@ private struct JobActivity: Decodable {
     let metrics: [String: VerificationSummary]
 
     #if !HERD_WORK
-        var liveRecords: [String: LiveCheckRecord] {
-            Dictionary(jobs.map { job in
-                (job.id, LiveCheckRecord(
-                    revision: job.sha, requested: job.requested, started: job.executionStart,
-                    finished: job.executionEnd ?? job.finished, expectedFinish: job.expectedFinish, reason: job.reason,
-                    capacity: (job.admission ?? job.evidence)?.summary, approvedBy: job.approvedBy
-                ))
-            }, uniquingKeysWith: { first, _ in first })
-        }
-
         func isRunning(at now: Double) -> Bool {
             guard let at, PlacementActivity.isFresh(at, at: now, within: 25) else { return false }
             return jobs.contains {
@@ -1657,16 +1907,15 @@ private struct BuildTotals: View {
     }
 }
 
-/// The `herd live` feed, as the machine-first board or as the raw log behind it.
+/// The `herd live` feed, as Live or as the raw log behind it.
 private struct LiveWorkPane: View {
     let revision: Int
     #if !HERD_WORK
         var monitor: MonitorModel?
-        var checkRecords: [String: LiveCheckRecord] = [:]
         var labGuests: [LabSnapshot.Guest] = []
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        /// Checks whose worker confirmed a start a moment ago.
-        @State private var arrivals: Set<String> = []
+        var openLab: () -> Void = {}
+        /// A check whose worker confirmed a start on another machine a moment ago.
+        @State private var arrival: LiveWork.Event?
     #endif
     var history = false
     var openCheck: (String?) -> Void = { _ in }
@@ -1699,10 +1948,10 @@ private struct LiveWorkPane: View {
             }
             #if !HERD_WORK
                 if history { historyList } else {
-                    LiveWorkFleet(machines: monitor?.machines ?? [], events: feed?.events ?? [],
-                                  sampledAt: feed?.at, machineActivity: failed ? [:] : feed?.machineActivity ?? [:],
-                                  unavailableSources: feed?.missing ?? [], feedPaused: failed,
-                                  checkRecords: checkRecords, arrivals: arrivals, labGuests: labGuests, openCheck: openCheck)
+                    LiveNowView(machines: monitor?.machines ?? [], events: feed?.events ?? [], sampledAt: feed?.at,
+                                feedPaused: failed, labGuests: labGuests, arrival: arrival, transfers: monitor?.transfers,
+                                move: { monitor?.beginTransfer(of: $0, from: $1, to: $2) },
+                                openCheck: openCheck, openLab: openLab)
                         .onAppear { monitor?.activate(.workPlacement) }
                         .onDisappear { monitor?.deactivate(.workPlacement) }
                 }
@@ -1742,27 +1991,19 @@ private struct LiveWorkPane: View {
         }
     }
 
-    /// A check crosses to another machine only when its worker confirms the
-    /// start. A native list moves its rows at its own speed and ignores the
-    /// duration it is given, so the row is also tinted where it lands. Every
-    /// other change, and all of them under Reduce Motion, is a plain replacement.
+    /// A check crosses to another machine only when its worker confirms the start.
     private func update(_ fresh: LiveWork) {
         #if !HERD_WORK
-        if !history, !reduceMotion, let feed {
+        if !history, let feed {
             let previous = Dictionary(feed.events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let started = fresh.events.filter { event in
+            if let started = fresh.events.first(where: { event in
                 previous[event.id].map { event.startedRemotely(since: $0) } ?? false
-            }
-            if !started.isEmpty {
-                withAnimation {
-                    self.feed = fresh
-                    arrivals = Set(started.map(\.id))
-                }
+            }) {
+                arrival = started
                 Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    withAnimation { arrivals = [] }
+                    try? await Task.sleep(for: .seconds(8))
+                    if arrival?.id == started.id { arrival = nil }
                 }
-                return
             }
         }
         #endif
