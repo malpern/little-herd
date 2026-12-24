@@ -1,5 +1,18 @@
 # Little Herd — handoff
 
+**Dec 24 · Test copies keep their own history.** The mini lost three days of
+the Air, Linux and the NAS. A test copy left running since Dec 21 knew only its
+own Mac, but every copy used the same `history.json`, read once at launch and
+written back whole every minute, so the last to save won. The installed app
+loaded the test copy's version when it was next opened.
+- `AppDataDirectory` gives every bundle identifier its own folder, for the
+  history and the folder sizes. The installed app's is still `LittleHerd`;
+  `scripts/debug-app` builds use `LittleHerd-com.malpern.LittleHerd.dev` and
+  start empty there.
+- **A build made before this still writes to the shared file.** Quit old test
+  copies, wait two minutes, then reopen the installed app.
+- Two debug copies running together still share one folder, being the same app.
+
 **Dec 24 · A red menu bar item when this Mac is overloaded.** Micah wanted to
 know without clicking that the Mac in front of them has too much queued. The
 item now has three settings: Always, Only when this Mac is overloaded (the
