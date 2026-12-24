@@ -36,6 +36,9 @@ nonisolated enum TransferAssembly {
         /// destination can run one, and it used to be conflated with it.
         case originLacksAgent
         case originUnknown
+        /// It would continue under another Claude account, and nobody has
+        /// agreed to that.
+        case crossesAccounts
     }
 
     static func request(
@@ -43,7 +46,8 @@ nonisolated enum TransferAssembly {
         from origin: MachineID,
         to destination: MachineID,
         in herd: [DestinationAccount],
-        check: RepositoryCheck
+        check: RepositoryCheck,
+        allowsAccountChange: Bool = false
     ) -> Result<Request, Refusal> {
         guard let source = herd.first(where: { $0.machine == origin })?.report,
               let directory = session.workingDirectory,
@@ -78,6 +82,14 @@ nonisolated enum TransferAssembly {
         // path locally and reported it as a missing agent.
         guard let sourceInstallation = source.installation(for: session.provider) else {
             return .failure(.originLacksAgent)
+        }
+
+        // Last, so being asked about the account means it is the only thing in
+        // the way. Refused by default: a caller that has not asked anybody
+        // cannot cross accounts by forgetting to.
+        if !allowsAccountChange,
+           AccountCrossing.between(session, and: target) == .crosses {
+            return .failure(.crossesAccounts)
         }
 
         let branch = self.branch(for: session)

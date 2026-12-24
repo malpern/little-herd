@@ -345,7 +345,8 @@ actor RemoteMetricsSampler {
             )
             cachedDestination = DestinationReport(
                 installations: AgentInstallOutputParser.parse(output),
-                checkouts: CheckoutOutputParser.parse(output)
+                checkouts: CheckoutOutputParser.parse(output),
+                claudeOrganization: ClaudeAccountOutputParser.parse(output)
             )
             previousAgentTaskTimestamp = now
         }

@@ -13,7 +13,9 @@ extension MonitorModel {
     func beginTransfer(
         of session: AgentSession,
         from origin: MachineID,
-        to destination: MachineID
+        to destination: MachineID,
+        allowsAccountChange: Bool = false,
+        askingOn surface: PendingAccountChange.Surface = .dashboard
     ) {
         // See `DashboardChrome.startsTransfers`: wired, working, and not yet
         // allowed to surprise anybody.
@@ -35,6 +37,20 @@ extension MonitorModel {
             return
         }
 
+        // Before any setup, so nothing is cloned or installed for a move that
+        // is then turned down.
+        let herd = machines.map(\.destinationAccount)
+        let crossing = AccountCrossing.between(session, and: destination, in: herd)
+        let destinationName = machines.first { $0.machine == destination }?.shortName
+            ?? "the destination"
+        if crossing == .crosses, !allowsAccountChange {
+            pendingAccountChange = PendingAccountChange(
+                session: session, origin: origin, destination: destination,
+                destinationName: destinationName, surface: surface
+            )
+            return
+        }
+
         // **A machine with a fixable gap is prepared first, on screen.** A
         // drop can land on one that lacks the checkout or the agent — it lifted
         // to meet the drag for exactly this — and here the remedy runs before
@@ -46,10 +62,13 @@ extension MonitorModel {
             of: destination,
             carrying: MachineAgentActivity(provider: session.provider, sessions: [session]),
             from: origin,
-            in: machines.map(\.destinationAccount)
+            in: herd
         )
         if disposition == .fixable {
-            fixThenTransfer(session: session, from: origin, to: destination)
+            fixThenTransfer(
+                session: session, from: origin, to: destination,
+                allowsAccountChange: allowsAccountChange, askingOn: surface
+            )
             return
         }
 
@@ -57,8 +76,9 @@ extension MonitorModel {
             session: session,
             from: origin,
             to: destination,
-            in: machines.map(\.destinationAccount),
-            check: TransferAssembly.check
+            in: herd,
+            check: TransferAssembly.check,
+            allowsAccountChange: allowsAccountChange
         )
 
         guard case .success(let request) = assembled else {
@@ -69,6 +89,9 @@ extension MonitorModel {
         }
 
         transfers.prepare(request.transfer)
+        if let warning = crossing.explanation(destination: destinationName) {
+            transfers.warn(warning, about: request.transfer)
+        }
 
         Task {
             guard let source = machines.first(where: { $0.machine == origin })
@@ -222,7 +245,9 @@ extension MonitorModel {
     func fixThenTransfer(
         session: AgentSession,
         from origin: MachineID,
-        to destination: MachineID
+        to destination: MachineID,
+        allowsAccountChange: Bool,
+        askingOn surface: PendingAccountChange.Surface
     ) {
         let branch = TransferAssembly.branch(for: session)
         let destinationModel = machines.first { $0.machine == destination }
@@ -299,8 +324,20 @@ extension MonitorModel {
             // re-assembles against the refreshed herd and runs the transfer —
             // the fixing card it already put up carries straight into it.
             self.transfers.dismiss(placeholder)
-            self.beginTransfer(of: session, from: origin, to: destination)
+            self.beginTransfer(
+                of: session, from: origin, to: destination,
+                allowsAccountChange: allowsAccountChange, askingOn: surface
+            )
         }
+    }
+
+    /// Starts the move the person was asked about, now that they have agreed.
+    func confirmAccountChange(_ change: PendingAccountChange) {
+        pendingAccountChange = nil
+        beginTransfer(
+            of: change.session, from: change.origin, to: change.destination,
+            allowsAccountChange: true, askingOn: change.surface
+        )
     }
 
     /// The `origin` remote of the checkout a directory sits in, read on the

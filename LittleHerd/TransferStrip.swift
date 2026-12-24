@@ -58,6 +58,7 @@ struct TransferStrip: View {
     let transfers: [Transfer]
     let phase: (Transfer) -> TransferPhase?
     let name: (MachineID) -> String
+    var warning: (Transfer) -> String? = { _ in nil }
     var onStop: (Transfer) -> Void = { _ in }
     var onDismiss: (Transfer) -> Void = { _ in }
     var onOpen: (Transfer) -> Void = { _ in }
@@ -96,6 +97,13 @@ struct TransferStrip: View {
             }
 
             Spacer(minLength: 4)
+
+            if let warning = warning(transfer) {
+                Image(systemName: "person.crop.circle.badge.exclamationmark")
+                    .foregroundStyle(.orange)
+                    .help(Text(warning))
+                    .accessibilityLabel(Text(warning))
+            }
 
             // The count, when more than one is in flight. There is room for
             // one row here and no more; the rest are on the machine's own page.

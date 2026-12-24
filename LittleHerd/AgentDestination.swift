@@ -488,13 +488,18 @@ nonisolated struct DestinationReport: Equatable, Sendable {
     /// origin remote's slug because that is what identifies a repository —
     /// this herd has `keyboard-newswire` in a folder called `keyboard-wire`.
     let checkouts: [String: String]
+    /// The Claude organisation this account is signed in to. Nil when it
+    /// could not be read, which is never the same as matching.
+    let claudeOrganization: String?
 
     init(
         installations: [AgentInstallation],
-        checkouts: [String: String]
+        checkouts: [String: String],
+        claudeOrganization: String? = nil
     ) {
         self.installations = installations
         self.checkouts = checkouts
+        self.claudeOrganization = claudeOrganization
     }
 
     /// The newest agent here, which is the one a transfer would start.

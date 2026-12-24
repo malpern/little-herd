@@ -1000,6 +1000,15 @@ nonisolated enum AgentTaskProbe {
       done
     done
 
+    # Which Claude organisation this account is signed in to: the id alone.
+    # The file rather than `claude auth status`, which over ssh reports the Air
+    # as signed out. The organisation's name is left behind because it often
+    # contains an email address.
+    if command -v jq >/dev/null 2>&1 && [ -r "$HOME/.claude.json" ]; then
+      little_herd_org=$(jq -r '.oauthAccount.organizationUuid? // empty' "$HOME/.claude.json" 2>/dev/null)
+      [ -z "$little_herd_org" ] || printf "claude_account=%s\n" "$little_herd_org"
+    fi
+
     little_herd_agent_version claude "$HOME/.local/bin/claude"
     # linux has kept Claude under mise, whose `latest` symlink survives
     # upgrades, and now as a system package. Both measured over plain ssh.
@@ -1395,6 +1404,14 @@ nonisolated enum AgentTaskProbe {
             fi
             claude_title64=$(printf '%s' "$claude_title" | base64 | tr -d '\n')
 
+            # Whose login ran it, from the last time Claude Code said. Not the
+            # `ownerOrganizationUuid` on bridge records: that is who may see
+            # the session remotely, and it named another account in 52 of the
+            # Mini's transcripts.
+            claude_org=$(little_herd_lines '"type":"credential_org"' "$claude_file" | jq -r '
+              select(.attachment.type? == "credential_org") | .attachment.organizationUuid // empty
+            ' 2>/dev/null | tail -n 1)
+
             # What it is doing, from the most recent tool call. Deliberately the
             # human description a tool call carries rather than its arguments:
             # a raw shell command in a menu-bar window is unreadable at this
@@ -1417,11 +1434,11 @@ nonisolated enum AgentTaskProbe {
             ' 2>/dev/null | tail -n 1)
 
             claude_id64=$(printf '%s' "$claude_id" | base64 | tr -d '\n')
-            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
               "$claude_id64" "$claude_status" "$((claude_mtime * 1000))" "$claude_cwd64" \
               "$claude_completed" "$claude_total" "$claude_current" "$claude_step64" \
               "$claude_context" "$claude_title64" "$claude_tool" "$claude_detail64" \
-              "$claude_model" "" "$claude_helpers"
+              "$claude_model" "" "$claude_helpers" "$claude_org"
           fi
         fi
       done
@@ -1467,7 +1484,8 @@ nonisolated enum AgentTaskProbe {
             codexUsage: AgentUsageOutputParser.parse(output),
             destination: DestinationReport(
                 installations: AgentInstallOutputParser.parse(output),
-                checkouts: CheckoutOutputParser.parse(output)
+                checkouts: CheckoutOutputParser.parse(output),
+                claudeOrganization: ClaudeAccountOutputParser.parse(output)
             )
         )
         logger.debug(
