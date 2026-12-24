@@ -110,10 +110,12 @@ struct WorkPlacementView: View {
         }
     }
 
+    static let liveSelection = ".live"
+
     static var initialSelection: String {
         if CommandLine.arguments.contains("--effectiveness") { return ".impact" }
         if CommandLine.arguments.contains("--handoffs") { return ".moves" }
-        return ".live"
+        return liveSelection
     }
 
     #if !HERD_WORK
