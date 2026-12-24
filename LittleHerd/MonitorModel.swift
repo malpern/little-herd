@@ -6,6 +6,9 @@ nonisolated enum MonitorSurface: Hashable, Sendable {
     case workPlacement
     case vmLab
     case menuBar
+    /// The menu bar panel while it is open. The item itself may be up only to
+    /// say this Mac is overloaded, which is no time to start sampling a herd.
+    case menuBarPanel
     /// The install on alert duty: it keeps sampling with no window open.
     case watcher
     /// The watcher serving a phone. Not a screen, but it reads the herd the

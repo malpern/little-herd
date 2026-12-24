@@ -1,5 +1,50 @@
 # Little Herd — handoff
 
+**Dec 24 · Test copies keep their own history.** The mini lost three days of
+the Air, Linux and the NAS. A test copy left running since Dec 21 knew only its
+own Mac, but every copy used the same `history.json`, read once at launch and
+written back whole every minute, so the last to save won. The installed app
+loaded the test copy's version when it was next opened.
+- `AppDataDirectory` gives every bundle identifier its own folder, for the
+  history and the folder sizes. The installed app's is still `LittleHerd`;
+  `scripts/debug-app` builds use `LittleHerd-com.malpern.LittleHerd.dev` and
+  start empty there.
+- **A build made before this still writes to the shared file.** Quit old test
+  copies, wait two minutes, then reopen the installed app.
+- Two debug copies running together still share one folder, being the same app.
+
+**Dec 24 · A red menu bar item when this Mac is overloaded.** Micah wanted to
+know without clicking that the Mac in front of them has too much queued. The
+item now has three settings: Always, Only when this Mac is overloaded (the
+default for anyone who had it off), and Never.
+- **Overloaded is a queue, not a CPU percent**: four jobs running or waiting per
+  core for two minutes, or a memory warning that lasts two. It clears a minute
+  after load is under two per core and memory is normal. The numbers come from
+  replaying four days of `herd` history; see `OverloadDetector`.
+- **It watches from launch and samples only this Mac**, two kernel calls every
+  ten seconds. The herd's samplers do not start because the item appeared; they
+  start when its panel opens.
+- One notification per rough patch, at most every half hour, following "Notify
+  me when a machine needs attention". It ignores "Stay quiet when another Mac
+  is watching", stays on this Mac, and is withdrawn on recovery.
+- To see it without overloading anything, in a `scripts/debug-app` build:
+  `defaults write com.malpern.LittleHerd.dev debugQueuedPerCore -float 8`, wait
+  two minutes, then set it to 1. Delete the key afterwards.
+- **The menu bar draws a label in one colour**, so the item is a rendered image.
+- **`MenuBarExtra` writes `isInserted = false` when the item leaves by itself**,
+  not only when someone drags it out. Believing it turned the setting off after
+  the first recovery.
+
+**Dec 24 · The update-signing key left the Mini's login keychain.** 0.1.100 was
+built there a day earlier; why the key went is not known. 0.1.101 stopped after
+notarization without saying why, because Sparkle's tool prints its errors where
+the script was reading the signature. It was finished by hand with
+`SPARKLE_PRIVATE_KEY` from the encrypted store, which reproduced 0.1.100's
+published signature exactly. `scripts/sparkle-sign` now tries the keychain, then
+the store, checks every signature against the key pinned in `Info.plist`, and is
+tried on a scrap file before a release starts. **Never run `generate_keys`**: a
+new key strands every installed copy.
+
 **Dec 24 · Work Placement answers first.** Shipped in
 0.1.101, on day four of the Dec 21 to 25 trial, so the Dec 26 review should read
 suggestions before and after it separately. Micah found the machine-first list still too much when little was
@@ -349,6 +394,30 @@ CLI suites passed. Keep the pilot rows outside ordinary-work timing. Release
 the coordinator and Linux worker together before enabling this protocol in
 normal use. Restore the previous worker and matching coordinator after active
 jobs settle to roll back.
+
+**Dec 21 · Portable checks released (0.1.89, build 93).** PR #43 was merged
+and Sparkle published commit 89e66f3 at 09:11:56 Pacific. Both Macs installed
+build 93 with automatic updates on. The released Mac suite passed 952 tests
+locally and all three hosted jobs passed on the tagged revision. The PR's
+hosted app job was cancelled twice before allocation. It was merged with the
+approved exact-head Mini fallback and green hosted CLI jobs.
+
+The normal Linux worker runs matching release helpers. Updated source pins
+are private on the Mini and Linux. Qualification used the normal CLI and
+queue, with Manual attribution. Keep these IDs out of the working-week
+baseline. KeyPath `8c1a457f4ebe4c3f9c0d109d02f4df96` at a4ffa48 passed 525
+simulations and script checks from the Mini. Its setup was 4.45 s and execution
+35.86 s. Little Herd `792bfc6501f84081beff84cc4eb52960` at 89e66f3 passed
+seven suites from the Air. Its setup was 2.80 s and execution 0.85 s. Both
+waited zero seconds in the queue and graded A/A. The CLI on both Macs and
+the installed Mini Live view showed both verified results under Linux.
+
+The first post-update plan waited for fresh fleet samples and launched no job.
+The collector recovered after two fresh readings. Future changes to either
+project's reviewed main require a matching source pin update before new runs
+can start. Keep the archived priors together with the previous coordinator
+release when rolling back. Existing receipts remain available after a pin
+change.
 
 **Dec 21 · Machine-first Live.** Machines opens with the Air, Mini and Linux.
 It uses the dashboard's active sessions, with provider icons, project icons,
@@ -1008,6 +1077,16 @@ download 65 ms later, `Autoupdate` at 06:24:14.8. The click had landed and the
 tool misreported it, most likely re-checking the frontmost app after the dialog
 closed and the app began relaunching. Do not trust that error against an app
 that is quitting; read the log.
+
+**A Linux host can answer ping while its SSH sample waits for a person.**
+On 21 December the dashboard showed Linux as unreachable when Tailscale SSH
+asked for browser approval. An interactive shell can mask this by renewing
+the approval. Check the unattended command first. If the local SSH config
+uses `Match command`, run `ssh -G` with the complete sampler both with and
+without the agent report after changing either script. Check that a plain
+shell still takes its usual route. Then run both samples in batch mode and
+confirm a fresh Linux point in the app’s history. A command match selects
+a connection. Only the server can limit what the key is allowed to run.
 
 **A warning for "Tailscale is not running" would be worse than nothing.** Linux
 showed a dash and "3 of 4 live" for about five minutes on 18 August. The box was
@@ -3160,6 +3239,57 @@ against real outcomes. Investigate simulator spikes. Coordinate both Mini
 accounts with CI and lab owners, reserve headroom, enforce fairness and
 avoid oscillation. Show why waiting or staying local wins. Require matched
 evidence of benefit without a CI or lab regression before changing defaults.
+
+##### Reviewed revisions for portable checks
+
+KeyPath master advanced twice during the 0.1.89 rollout. The normal worker
+verified a4ffa48, but an unrelated Mac merge made new launches ineligible.
+The Little Herd portable lane has the same exact-tip requirement against main.
+
+Retain an immutable commit and verifier identity in each approved request
+and receipt. Investigate resolving the reviewed upstream ref at planning
+time and checking its eligibility against a maintained project policy.
+Require trusted origin, evidence that the commit is on the permitted merged
+branch, a reviewed runner and dependency policy, and exact preflight and
+post-run input validation. The worker should independently check the same
+inputs and verifiable review evidence. Keep approval per job and preserve
+existing signing boundaries. A branch update after approval should leave the
+verified result attributable to the approved revision. The UI and CLI should
+label the checked revision and a newer tip if either is relevant.
+
+Start with a read-only eligibility preview. Define precisely which executable
+inputs are part of the recipe before doing any automatic advancement. Keep
+review required for new tools, origins, submodules, dependency changes, or
+other policy changes. Test a branch advance, an unreviewed revision, a
+changed dependency, and an interrupted checkout before proposing rollout.
+
+##### Capacity planning
+
+Add **Capacity** in Work Placement and a matching `herd capacity` report after
+the working-week review. Start with one answer about current capacity and an
+estimate of what another eligible worker would save. An inspector shows the
+sample size, period, assumptions, and jobs behind the estimate.
+
+- Show the share of observed working time with an eligible worker ready,
+  reports missing, and all eligible workers busy. Define eligibility per
+  check using platform, toolchain, runtime, signing, and device requirements.
+- Show how often Mac-only checks waited and how long they waited. Use
+  timestamps from approvals and verified receipts. Separate time waiting
+  for a worker from human review, preparation, and missing prerequisites.
+  Show queue median and p95, minutes lost, and which projects or check types
+  contributed. Flag unmapped external work as incomplete coverage.
+- Replay the approved queue with one hypothetical worker. Allow a Mac with
+  selected tools and one build slot as the first scenario. Estimate its
+  runtime from matched measurements where available, with an explicit range
+  otherwise. Include setup, cold caches, CI and lab reserves, and independent
+  checks already eligible for Linux. Show time saved by check and per week.
+- Suggest making better use of existing workers, adding a specific eligible
+  worker, or gathering more evidence. Leave the recommendation uncertain
+  when samples are sparse, placement reasons are unknown, or plausible
+  runtimes give different answers. Keep the feature advisory.
+- Start with read-only summaries from the existing trial data. Verify the
+  replay on historical outcomes and a short shadow run before recommending
+  hardware. Exclude rollout verification jobs from ordinary-work baselines.
 
 #### Phase 8 — Verify continuity and integrate the Mac release
 

@@ -57,6 +57,10 @@ struct LittleHerdApp: App {
     @State private var herdWatcher: HerdWatcher
     @AppStorage(LittleHerdPreferences.menuBarEnabledKey)
     private var menuBarEnabled = false
+    @AppStorage(LittleHerdPreferences.showsOverloadKey)
+    private var showsOverload = true
+    @State private var overloadMonitor: MacOverloadMonitor
+    @State private var menuBarPanelIsOpen = false
 
     init() {
         UNUserNotificationCenter.current().delegate = pickupAlerts
@@ -95,6 +99,12 @@ struct LittleHerdApp: App {
         _model = State(initialValue: model)
         _herdWatcher = State(initialValue: HerdWatcher(model: model))
         model.updateWatcherFromPreferences()
+        let overloadMonitor = MacOverloadMonitor()
+        _overloadMonitor = State(initialValue: overloadMonitor)
+        // The suite runs inside this app, usually on a Mac busy building it.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            overloadMonitor.start()
+        }
 
         // Started here rather than from a view.
         //
@@ -164,10 +174,20 @@ struct LittleHerdApp: App {
         }
         .defaultSize(width: 720, height: 520)
 
-        MenuBarExtra(isInserted: $menuBarEnabled) {
-            MenuBarPanel(model: model)
+        MenuBarExtra(isInserted: menuBarIsInserted) {
+            MenuBarPanel(
+                model: model,
+                overload: overloadMonitor.overload,
+                placementSelection: $placementSelection
+            )
+            .onAppear { menuBarPanelIsOpen = true }
+            .onDisappear { menuBarPanelIsOpen = false }
         } label: {
-            MenuBarStatusLabel(model: model)
+            MenuBarStatusLabel(
+                model: model,
+                overload: menuBarVisibility.showsOverload ? overloadMonitor.overload : nil,
+                isAlwaysShown: menuBarEnabled
+            )
         }
         .menuBarExtraStyle(.window)
 
@@ -180,10 +200,42 @@ struct LittleHerdApp: App {
             )
         }
     }
+
+    private var menuBarVisibility: MenuBarVisibility {
+        MenuBarVisibility(alwaysShown: menuBarEnabled, showsOverload: showsOverload)
+    }
+
+    /// An item that left while its panel was open would leave the panel hanging
+    /// from nothing, so recovery waits for it to close.
+    private var menuBarShouldBeInserted: Bool {
+        menuBarVisibility.isInserted(
+            isOverloaded: overloadMonitor.overload != nil || menuBarPanelIsOpen
+        )
+    }
+
+    private var menuBarIsInserted: Binding<Bool> {
+        Binding {
+            menuBarShouldBeInserted
+        } set: { isInserted in
+            // Someone dragged the item out of the menu bar, which turns off
+            // whichever choice put it there. SwiftUI also writes false when the
+            // item leaves by itself; taking that for a drag switched the warning
+            // off for good the first time it cleared.
+            guard !isInserted, menuBarShouldBeInserted else { return }
+            if menuBarEnabled {
+                menuBarEnabled = false
+            } else {
+                showsOverload = false
+            }
+        }
+    }
 }
 
 enum LittleHerdPreferences {
     static let menuBarEnabledKey = "menuBarItemEnabled"
+    /// Whether the menu bar item appears by itself while this Mac is
+    /// overloaded. On by default: it shows nothing until something is wrong.
+    static let showsOverloadKey = "menuBarShowsOverload"
     static let machineConfigurationsKey = "machineConfigurationsV1"
     static let alertsEnabledKey = "alertsEnabled"
 
@@ -353,61 +405,77 @@ private extension MachineMonitorModel {
 
 private struct MenuBarStatusLabel: View {
     let model: MonitorModel
+    /// Comes before anything about the herd: it is the Mac being used.
+    let overload: MacOverload?
+    let isAlwaysShown: Bool
 
     var body: some View {
         Group {
-            switch headline {
-            case .connecting:
-                Label("Connecting", systemImage: "ellipsis.circle")
-
-            case let .normal(machine, cpuPercent, _, _):
-                HStack(spacing: 3) {
-                    Image(systemName: "waveform.path.ecg")
-                    if let machine, let cpuPercent {
-                        Text(model.shortName(for: machine))
-                        Text("\(cpuPercent)%")
-                    } else {
-                        Text("Live")
-                    }
-                }
-
-            case let .unavailable(live, total):
-                Label("\(live)/\(total)", systemImage: "network.slash")
-
-            case let .highCPU(machine, percent, critical):
-                HStack(spacing: 3) {
-                    Image(systemName: critical ? "exclamationmark.triangle.fill" : "cpu.fill")
-                    Text(model.shortName(for: machine))
-                    Text("\(percent)%")
-                }
-
-            case let .memoryPressure(machine, critical):
-                HStack(spacing: 3) {
-                    Image(systemName: critical ? "exclamationmark.triangle.fill" : "memorychip.fill")
-                    Text(model.shortName(for: machine))
-                    Text("RAM")
-                }
-
-            case let .lowDisk(machine, _, critical):
-                HStack(spacing: 3) {
-                    Image(systemName: critical ? "exclamationmark.triangle.fill" : "internaldrive.fill")
-                    Text(model.shortName(for: machine))
-                    Text("Disk")
-                }
-
-            case let .storageUnhealthy(machine, critical):
-                HStack(spacing: 3) {
-                    Image(systemName: critical ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                    Text(model.shortName(for: machine))
-                    Text("Drive")
-                }
+            if let overload {
+                OverloadMenuBarLabel(overload: overload)
+            } else {
+                herdStatus
             }
         }
-        .onAppear {
-            model.activate(.menuBar)
+        .onChange(of: isAlwaysShown, initial: true) {
+            if isAlwaysShown {
+                model.activate(.menuBar)
+            } else {
+                model.deactivate(.menuBar)
+            }
         }
         .onDisappear {
             model.deactivate(.menuBar)
+        }
+    }
+
+    @ViewBuilder
+    private var herdStatus: some View {
+        switch headline {
+        case .connecting:
+            Label("Connecting", systemImage: "ellipsis.circle")
+
+        case let .normal(machine, cpuPercent, _, _):
+            HStack(spacing: 3) {
+                Image(systemName: "waveform.path.ecg")
+                if let machine, let cpuPercent {
+                    Text(model.shortName(for: machine))
+                    Text("\(cpuPercent)%")
+                } else {
+                    Text("Live")
+                }
+            }
+
+        case let .unavailable(live, total):
+            Label("\(live)/\(total)", systemImage: "network.slash")
+
+        case let .highCPU(machine, percent, critical):
+            HStack(spacing: 3) {
+                Image(systemName: critical ? "exclamationmark.triangle.fill" : "cpu.fill")
+                Text(model.shortName(for: machine))
+                Text("\(percent)%")
+            }
+
+        case let .memoryPressure(machine, critical):
+            HStack(spacing: 3) {
+                Image(systemName: critical ? "exclamationmark.triangle.fill" : "memorychip.fill")
+                Text(model.shortName(for: machine))
+                Text("RAM")
+            }
+
+        case let .lowDisk(machine, _, critical):
+            HStack(spacing: 3) {
+                Image(systemName: critical ? "exclamationmark.triangle.fill" : "internaldrive.fill")
+                Text(model.shortName(for: machine))
+                Text("Disk")
+            }
+
+        case let .storageUnhealthy(machine, critical):
+            HStack(spacing: 3) {
+                Image(systemName: critical ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                Text(model.shortName(for: machine))
+                Text("Drive")
+            }
         }
     }
 
@@ -418,12 +486,23 @@ private struct MenuBarStatusLabel: View {
 
 private struct MenuBarPanel: View {
     let model: MonitorModel
+    let overload: MacOverload?
+    @Binding var placementSelection: String?
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 0) {
-            MenuBarHeadlineView(headline: headline, model: model)
-                .padding(16)
+            Group {
+                if let overload {
+                    OverloadPanelHeader(overload: overload) {
+                        placementSelection = WorkPlacementView.liveSelection
+                        showPlacement()
+                    }
+                } else {
+                    MenuBarHeadlineView(headline: headline, model: model)
+                }
+            }
+            .padding(16)
 
             Divider()
 
@@ -446,10 +525,7 @@ private struct MenuBarPanel: View {
 
                 Spacer(minLength: 8)
 
-                Button("Work") {
-                    NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: LittleHerdWindowID.placement)
-                }
+                Button("Work", action: showPlacement)
                 .buttonStyle(.plain)
                 .help("Work Placement")
 
@@ -459,8 +535,15 @@ private struct MenuBarPanel: View {
             .font(.callout)
             .padding(12)
         }
-        .frame(width: 292)
+        .frame(width: 320)
         .background(.background)
+        .onAppear { model.activate(.menuBarPanel) }
+        .onDisappear { model.deactivate(.menuBarPanel) }
+    }
+
+    private func showPlacement() {
+        NSApp.activate(ignoringOtherApps: true)
+        openWindow(id: LittleHerdWindowID.placement)
     }
 
     private var headline: MenuBarHeadline {
@@ -672,6 +755,8 @@ private struct LittleHerdSettingsView: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage(LittleHerdPreferences.menuBarEnabledKey)
     private var menuBarEnabled = false
+    @AppStorage(LittleHerdPreferences.showsOverloadKey)
+    private var showsOverload = true
     @AppStorage(LittleHerdPreferences.alertsEnabledKey)
     private var alertsEnabled = false
     @AppStorage(LittleHerdPreferences.watchesHerdKey)
@@ -754,13 +839,15 @@ private struct LittleHerdSettingsView: View {
     private var general: some View {
         Form {
             Section("Appearance") {
-                Toggle("Show status in menu bar", isOn: $menuBarEnabled)
-                    .help("Shows the busiest machine or the one that needs attention.")
+                Picker("Show in menu bar", selection: menuBarVisibility) {
+                    ForEach(MenuBarVisibility.allCases) { Text($0.title).tag($0) }
+                }
+                .help("Turns red when this Mac has too much work queued or is short of memory. Always also shows the busiest machine or the one that needs attention.")
             }
 
             Section("Notifications") {
                 Toggle("Notify me when a machine needs attention", isOn: $alertsEnabled)
-                    .help("Alerts for low disk space, critical memory pressure, and unreachable machines.")
+                    .help("Alerts for low disk space, critical memory pressure, unreachable machines, and this Mac being overloaded.")
                 if alertsEnabled {
                     Toggle("Stay quiet when another Mac is watching", isOn: $alertsSuppressed)
                         .help("Turn on for a Mac that should leave alerts to your designated watcher.")
@@ -773,6 +860,15 @@ private struct LittleHerdSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var menuBarVisibility: Binding<MenuBarVisibility> {
+        Binding {
+            MenuBarVisibility(alwaysShown: menuBarEnabled, showsOverload: showsOverload)
+        } set: {
+            menuBarEnabled = $0.alwaysShown
+            showsOverload = $0.showsOverload
+        }
     }
 
     private var machines: some View {

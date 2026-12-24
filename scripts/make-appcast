@@ -15,9 +15,9 @@
 # all, inside a small update panel, and would need a second network fetch to do
 # it. <sparkle:fullReleaseNotesLink> still points at GitHub for the full history.
 #
-# Signing uses the EdDSA private key in the login keychain, shared by all of
-# this account's Sparkle apps. The matching public key is pinned in Info.plist
-# as SUPublicEDKey; if the two disagree, clients reject the update.
+# scripts/sparkle-sign finds the private key and checks the signature against
+# the public key pinned in Info.plist. If the two disagree, clients reject the
+# update.
 
 set -eu
 
@@ -39,12 +39,6 @@ repo=malpern/little-herd
 app=${TMPDIR:-/tmp}/make-appcast-$$
 trap 'rm -rf "$app"' EXIT
 
-sign_update=$(find ~/Library/Developer/Xcode/DerivedData \
-  -path '*artifacts/sparkle/Sparkle/bin/sign_update' 2>/dev/null | head -n 1)
-if [ -z "$sign_update" ]; then
-  echo "make-appcast: sign_update not found; resolve the Sparkle package first" >&2
-  exit 1
-fi
 if [ -n "$notes_file" ] && ! command -v pandoc >/dev/null; then
   echo "make-appcast: pandoc is needed to render release notes (brew install pandoc)" >&2
   exit 1
@@ -64,7 +58,7 @@ short_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "
 build_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")
 minimum_system=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist" 2>/dev/null || echo 15.0)
 
-signature=$("$sign_update" "$archive")
+signature=$("${0:A:h}/sparkle-sign" "$archive")
 published=$(date -u '+%a, %d %b %Y %H:%M:%S +0000')
 
 # ---------------------------------------------------------------- description
