@@ -87,20 +87,11 @@ actor MetricHistoryStore {
         samples = Self.loadSamples(from: fileURL, retention: retention)
     }
 
-    /// The store used by the app, under Application Support.
-    static func makeDefault() -> MetricHistoryStore {
-        let directory = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first?.appendingPathComponent("LittleHerd", isDirectory: true)
-
-        if let directory {
-            try? FileManager.default.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true
-            )
-        }
-        return MetricHistoryStore(
+    /// The store used by the app, in this copy's own folder.
+    static func makeDefault(
+        in directory: URL? = AppDataDirectory.url()
+    ) -> MetricHistoryStore {
+        MetricHistoryStore(
             fileURL: directory?.appendingPathComponent("history.json")
         )
     }
