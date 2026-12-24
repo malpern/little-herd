@@ -9,6 +9,26 @@ struct HerdColumnsTests {
         stride: 72
     )
 
+    /// The row is centred, so a short one starts well inside the window. Taking
+    /// the window's padding for its start put one Mac's icons at the edge.
+    @Test(arguments: [1, 2, 3, 4])
+    func theRowIsCentredHoweverFewMachinesThereAre(count: Int) {
+        let width: CGFloat = 320, column: CGFloat = 68, spacing: CGFloat = 10
+        let inset = HerdColumns.leadingInset(
+            count: count, columnWidth: column, spacing: spacing, inWindowOfWidth: width
+        )
+        let end = inset + CGFloat(count) * column + CGFloat(count - 1) * spacing
+        #expect(inset == width - end)
+
+        let ids = (0..<count).map { MachineID("m\($0)") }
+        let row = HerdColumns(ids: ids, stride: column + spacing)
+        for (index, id) in ids.enumerated() {
+            let centre = inset + column / 2 + CGFloat(index) * (column + spacing)
+            #expect(row.machine(atX: centre, leadingInset: inset) == id)
+        }
+        #expect(row.machine(atX: inset - 1, leadingInset: inset) == nil)
+    }
+
     /// Held still, a token is over the machine it came from. The bug this
     /// replaces failed exactly here: it read a coordinate rather than a
     /// distance, so a motionless token was already over its neighbour.

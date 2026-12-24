@@ -455,10 +455,7 @@ struct CPUOverviewView: View {
             let paragraphs = explanation.components(separatedBy: "\n\n")
             GeometryReader { geometry in
                 let cardWidth = min(238, max(0, geometry.size.width - 16))
-                let columnsWidth = CGFloat(machines.count) * columnWidth
-                    + CGFloat(machines.count - 1) * columnSpacing
-                let center = (geometry.size.width - columnsWidth + columnWidth) / 2
-                    + CGFloat(index) * (columnWidth + columnSpacing)
+                let center = centreOfColumn(for: machine.machine)
                 let leading = min(max(8, center - cardWidth / 2), geometry.size.width - cardWidth - 8)
                 VStack(alignment: .leading, spacing: 6) {
                     Label {
@@ -666,7 +663,7 @@ struct CPUOverviewView: View {
                                 from: machine.machine,
                                 over: columns.machine(
                                     atX: x,
-                                    leadingInset: horizontalPadding
+                                    leadingInset: leadingInset
                                 )
                             )
                         },
@@ -836,7 +833,7 @@ struct CPUOverviewView: View {
         guard let index = machines.firstIndex(where: { $0.machine == machine })
         else { return width / 2 }
         let stride = columnWidth + columnSpacing
-        let firstCentre = horizontalPadding + columnWidth / 2
+        let firstCentre = leadingInset + columnWidth / 2
         return firstCentre + CGFloat(index) * stride
     }
 
@@ -1007,6 +1004,12 @@ struct CPUOverviewView: View {
         let available = width - horizontalPadding * 2
             - columnSpacing * CGFloat(max(machines.count - 1, 0))
         return min(68, max(40, available / machineCount))
+    }
+    private var leadingInset: CGFloat {
+        HerdColumns.leadingInset(
+            count: machines.count, columnWidth: columnWidth,
+            spacing: columnSpacing, inWindowOfWidth: width
+        )
     }
     /// The animal is the machine, and it is the primary mark on this screen.
     /// Grown a little now that a second, smaller mark sits under it: the
