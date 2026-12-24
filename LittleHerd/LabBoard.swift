@@ -94,7 +94,7 @@ struct LabBoard: View {
                 Label(lane.name, systemImage: lane.provider == "tart" ? "macwindow" : "macwindow.on.rectangle")
                     .font(.headline)
                 Spacer()
-                Text("\(lane.open) open")
+                Text("\(lane.open) free")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
