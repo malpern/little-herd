@@ -106,7 +106,7 @@ struct MachineUseTests {
     @Test
     func anAgentThatEndedItsTurnStaysWhileItIsUsingTheMachine() {
         let waiting = session("Left a server running", id: "claude:abc", state: .waiting)
-        #expect(live([use(.claude, 300, pid: 1, session: "abc")], sessions: [waiting]).work.count == 1)
+        #expect(live([use(.claude, 300, pid: 1, session: "abc")], sessions: [waiting]).work.map(\.title) == ["Left a server running"])
         let idle = live([use(.claude, 1, pid: 1, session: "abc")], sessions: [waiting])
         #expect(idle.work.isEmpty)
         #expect(idle.others.count == 1)
