@@ -57,6 +57,7 @@ struct CPUOverviewView: View {
     /// machines to deliver it would be the herd flinching every time work
     /// starts somewhere.
     @State private var fanned: MachineID?
+    @State private var hoveredMemoryReading: MachineID?
     /// Whether the raise answers a pointer or announces an arrival. They no
     /// longer look different — the herd used to dim for the first — but they
     /// still behave differently: an arrival takes itself away, and a pointer
@@ -387,6 +388,9 @@ struct CPUOverviewView: View {
         .padding(.bottom, 16)
         .overlay(alignment: .topLeading) { fanOverlay }
         .overlay(alignment: .topLeading) { transitOverlay }
+        .overlay(alignment: .top) { memoryWarningTargets }
+        .overlay(alignment: .topLeading) { memoryWarningHelp }
+        .onChange(of: metric) { _, _ in hoveredMemoryReading = nil }
         .onChange(of: sessionFingerprint) { _, _ in noticeArrivals() }
         // The moment the herd is being looked at is the moment an arrival can
         // be shown. Without this the announcement waits for a session change
@@ -399,6 +403,82 @@ struct CPUOverviewView: View {
         // state on a view that had already gone.
         .task(id: announcing?.session) { await holdAnnouncement() }
         .task(id: refusal) { await holdRefusal() }
+    }
+
+    // Put the warning's pointer target above the agent deck. The ordinary
+    // meter button still handles keyboard access and clicks below the warning.
+    @ViewBuilder
+    private var memoryWarningTargets: some View {
+        if metric == .memory, carrying == nil {
+            HStack(spacing: columnSpacing) {
+                ForEach(machines, id: \.id) { machine in
+                    if machine.state == .live,
+                       let pressure = machine.memoryPressure, pressure != .normal {
+                        Button {
+                            hoveredMemoryReading = nil
+                            onSelectMetric?(machine.machine)
+                        } label: {
+                            Color.clear
+                                .frame(width: columnWidth, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .pointerStyle(.link)
+                        .accessibilityLabel("\(machine.name) memory warning")
+                        .accessibilityHidden(true)
+                        .onHover { entered in
+                            if entered {
+                                hoveredMemoryReading = machine.machine
+                            } else if hoveredMemoryReading == machine.machine {
+                                hoveredMemoryReading = nil
+                            }
+                        }
+                    } else {
+                        Color.clear
+                            .frame(width: columnWidth, height: 32)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .padding(.top, 12)
+        }
+    }
+
+    @ViewBuilder
+    private var memoryWarningHelp: some View {
+        if metric == .memory, carrying == nil,
+           let index = machines.firstIndex(where: { $0.machine == hoveredMemoryReading }),
+           let pressure = machines[index].memoryPressure, pressure != .normal,
+           let explanation = machines[index].memoryPressureExplanation {
+            let machine = machines[index]
+            let paragraphs = explanation.components(separatedBy: "\n\n")
+            GeometryReader { geometry in
+                let cardWidth = min(238, max(0, geometry.size.width - 16))
+                let center = centreOfColumn(for: machine.machine)
+                let leading = min(max(8, center - cardWidth / 2), geometry.size.width - cardWidth - 8)
+                VStack(alignment: .leading, spacing: 6) {
+                    Label {
+                        Text("\(machine.name) · \(paragraphs.first ?? explanation)")
+                            .font(.callout.weight(.semibold))
+                    } icon: {
+                        Image(systemName: "memorychip").foregroundStyle(pressure.tint)
+                    }
+                    Text(paragraphs.dropFirst().joined(separator: "\n\n"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(width: cardWidth, alignment: .leading)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
+                .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
+                .offset(x: leading, y: 40)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 
     /// Something to watch that changes when the sessions do. `onChange` needs
@@ -583,7 +663,7 @@ struct CPUOverviewView: View {
                                 from: machine.machine,
                                 over: columns.machine(
                                     atX: x,
-                                    leadingInset: horizontalPadding
+                                    leadingInset: leadingInset
                                 )
                             )
                         },
@@ -753,7 +833,7 @@ struct CPUOverviewView: View {
         guard let index = machines.firstIndex(where: { $0.machine == machine })
         else { return width / 2 }
         let stride = columnWidth + columnSpacing
-        let firstCentre = horizontalPadding + columnWidth / 2
+        let firstCentre = leadingInset + columnWidth / 2
         return firstCentre + CGFloat(index) * stride
     }
 
@@ -924,6 +1004,12 @@ struct CPUOverviewView: View {
         let available = width - horizontalPadding * 2
             - columnSpacing * CGFloat(max(machines.count - 1, 0))
         return min(68, max(40, available / machineCount))
+    }
+    private var leadingInset: CGFloat {
+        HerdColumns.leadingInset(
+            count: machines.count, columnWidth: columnWidth,
+            spacing: columnSpacing, inWindowOfWidth: width
+        )
     }
     /// The animal is the machine, and it is the primary mark on this screen.
     /// Grown a little now that a second, smaller mark sits under it: the

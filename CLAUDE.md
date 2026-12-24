@@ -42,6 +42,13 @@ a cascade of TCC prompts because a spawned command inherits the app's identity.
 Do not add work that walks the filesystem, enumerates volumes, or reads the
 keychain without thinking about what macOS will ask the user.
 
+**Look at a build made by `scripts/debug-app`, and never invent a bundle
+identifier for a test copy.** To macOS each new identifier is a new app that asks
+for its permissions again, and a build without a real signature is a new app
+every time it is built. The script keeps one signed identity,
+`com.malpern.LittleHerd.dev`, shown as Little Herd Dev. If the installed app keeps asking about the local
+network, run `scripts/unregister-stray-copies`.
+
 **Commit early and push.** A worktree was once deleted mid-session with
 uncommitted work in it.
 
@@ -63,6 +70,7 @@ xcodegen generate                                                   # after edit
 xcodebuild test -scheme LittleHerd -destination 'platform=macOS'   # 861 tests
 xcodebuild test -scheme LittleHerdMobile \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro'         # the phone, 5 tests
+scripts/debug-app                                                  # signed build to look at; prints its path
 scripts/release <version> --notes-file <path>                      # from clean main
 ```
 

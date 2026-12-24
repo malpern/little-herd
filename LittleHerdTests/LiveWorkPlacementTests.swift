@@ -6,6 +6,23 @@ import Testing
 @Suite("Live check placement")
 struct LiveWorkPlacementTests {
     @Test
+    func aHoldOffRecommendationShowsItsCheckAndReasonWithoutAQueueState() throws {
+        let feed = try JSONDecoder().decode(LiveWork.self, from: Data("""
+        {"at":100,"missing":[],"machineActivity":{"mini":{"runners":1,"guests":1,"simulators":2,"compilers":1}},
+         "events":[{"id":"suggestion","at":99,"source":"mini","provider":"codex","project":"keypath",
+         "choice":"unknown","lane":"full","target":"wait","waitReasons":{"air":["memory pressure"],
+         "mini":["high normalized load","VM and CI overlap"]}}]}
+        """.utf8))
+        let recommendation = try #require(feed.events.first)
+        #expect(recommendation.boardCheckTitle == "KeyPath macOS check")
+        #expect(recommendation.boardCheckStatus == "Hold off")
+        #expect(recommendation.waitSummary == "Air memory pressure · Mini CI + VM")
+        #expect(recommendation.suggestedDestination == nil)
+        #expect(recommendation.state == nil)
+        #expect(feed.machineActivity?["mini"]?.labels.prefix(2).elementsEqual(["CI running", "1 VM open"]) == true)
+    }
+
+    @Test
     func aLinkedCheckMovesWhenItsWorkerBeginsExecution() throws {
         let staged = try event(state: "running", executed: false)
         let running = try event(state: "running", executed: true)
@@ -98,7 +115,8 @@ struct LiveWorkPlacementTests {
         let passed = try decode(state: "passed", executed: true, count: 7)
 
         #expect(planned.boardCheckTitle == "Observation CLI tests")
-        #expect(planned.boardCheckStatus == "Linux planned")
+        #expect(planned.boardCheckStatus == "Waiting for approval")
+        #expect(planned.plannedDestination == "Linux")
         #expect(planned.boardHost == .air)
         #expect(started.startedRemotely(since: planned))
         #expect(passed.boardHost == .linux)
@@ -150,6 +168,26 @@ struct LiveWorkPlacementTests {
         #expect(running.boardHost == .mini)
     }
 
+    @Test
+    func checksPutWhatNeedsAPersonFirstAndLeaveAdviceOut() throws {
+        let planned = try event(id: "planned", state: "planned", executed: false)
+        let queued = try event(id: "queued", state: "queued", executed: false)
+        let moved = try event(id: "moved", state: "running", executed: true)
+        let advice = try event(id: "advice", state: nil, executed: nil, job: nil)
+
+        let rows = LiveWorkRowModel.checks(in: [advice, queued, moved, planned], sampledAt: 123)
+        #expect(rows.map(\.id) == ["planned", "moved", "queued"])
+        #expect(rows.map(\.status) == ["Waiting for approval", "Running", "Queued for Mini"])
+        #expect(rows.map(\.needsApproval) == [true, false, false])
+    }
+
+    @Test
+    func aRecentFailureStaysOnTheListUntilItIsHistory() throws {
+        let failed = try event(state: "failed", executed: true)
+        #expect(failed.belongsOnMachineBoard(at: failed.at + 20))
+        #expect(!failed.belongsOnMachineBoard(at: failed.at + 2_000))
+    }
+
     @Test(arguments: [
         ("Micah’s MacBook Air", LiveWorkHost.air),
         ("micahs-macbook-air", .air),
@@ -165,6 +203,24 @@ struct LiveWorkPlacementTests {
     func localMiniUsesItsConfiguredNameWhenHostnameIsLocalhost() {
         let mini = MachineConfiguration.local(computerName: "Mac mini")
         #expect(LiveWorkHost(configuration: mini) == .mini)
+    }
+
+    @Test
+    func aMachineReadThroughTheMiniIsNotTheMini() throws {
+        func configuration(_ connection: String, platform: String) throws -> MachineConfiguration {
+            var values = try #require(JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(MachineConfiguration.local(computerName: "Pi"))) as? [String: Any])
+            values["id"] = "sandpiper"
+            values["name"] = "Sandpiper Pi"
+            values["hostname"] = "mini"
+            values["platform"] = platform
+            values["connection"] = connection
+            return try JSONDecoder().decode(MachineConfiguration.self, from: JSONSerialization.data(withJSONObject: values))
+        }
+        #expect(LiveWorkHost(configuration: try configuration("relay", platform: "linux")) == nil)
+        #expect(LiveWorkHost(configuration: try configuration("relay", platform: "macOS")) == nil)
+        #expect(LiveWorkHost(configuration: try configuration("ssh", platform: "linux")) == nil)
+        #expect(LiveWorkHost(configuration: try configuration("ssh", platform: "macOS")) == .mini)
     }
 
     @Test(arguments: [false, true])

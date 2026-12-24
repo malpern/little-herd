@@ -26,6 +26,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.LittleHerd
         PRODUCT_NAME: Little Herd
+        LITTLE_HERD_NAME: Little Herd
         PRODUCT_MODULE_NAME: LittleHerd
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
@@ -38,6 +39,9 @@ targets:
         # remembered UUID and the installed app was asked for permission again.
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: com.malpern.LittleHerd.dev
+          # And a name of its own, so its row in Privacy & Security can be told
+          # from the installed app's.
+          LITTLE_HERD_NAME: Little Herd Dev
     postBuildScripts:
       - name: Bundle the placement commands
         basedOnDependencyAnalysis: false

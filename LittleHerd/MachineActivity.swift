@@ -834,6 +834,7 @@ nonisolated enum AgentTaskProbe {
       little_herd_reg_entry=$(sed -n 's/.*"entrypoint"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$little_herd_reg" | head -n 1)
       printf "agent_live=%s\t%s\t%s\n" "$little_herd_reg_id" \
         "${little_herd_reg_kind:-unknown}" "${little_herd_reg_entry:-unknown}"
+      printf "agent_pid=%s\t%s\n" "$little_herd_reg_pid" "$little_herd_reg_id"
     done
     # Whether the list above is an answer. Without one, a finished turn has
     # to be guessed at by its age; with one, a session that is not on the list
@@ -863,6 +864,8 @@ nonisolated enum AgentTaskProbe {
         little_herd_live_ids="$little_herd_live_ids $(printf '%s' "$little_herd_agent_ids" | tr '\n' ' ')"
         printf '%s' "$little_herd_agents" | jq -r \
           '.[]? | select(.sessionId) | "agent_live=\(.sessionId)\t\(.kind // "unknown")\tunknown"' 2>/dev/null
+        printf '%s' "$little_herd_agents" | jq -r \
+          '.[]? | select(.sessionId and .pid) | "agent_pid=\(.pid)\t\(.sessionId)"' 2>/dev/null
         little_herd_liveness=known
         break
       done
@@ -1166,104 +1169,35 @@ nonisolated enum AgentTaskProbe {
       done
     fi
 
-    # What each session is costing the machine it is on.
+    # What everything on this machine is costing it, agents among the rest.
     #
-    # A Claude session is a process, and its working directory is the one thing
-    # that ties it back to a transcript — nothing in the process list names a
-    # session. One lsof call covers every session on the machine (measured at
-    # 42 ms), which is why this asks for all of them at once rather than once
-    # per session. Matched on the claude-code binary path rather than on the
-    # command name, or the desktop application answers to "claude" too and
-    # would be reported as a session that does not exist.
+    # A session is one process and whatever it started. Measured on this Mac
+    # with a burner child under an agent: the agent process read 1.0% of a core
+    # and its tree read 101.2%. An agent waits on a model; a build, a test run
+    # and a grep over a large tree are what cost the machine, and every one of
+    # them is a child.
     #
-    # CPU is summed across the agent's whole process tree, not taken from the
-    # agent alone. Measured on this Mac with a burner child under an agent:
-    # the agent process read 1.0% of a core and its tree read 101.2%. An agent
-    # waits on a model; a build, a test run and a grep over a large tree are
-    # what cost the machine, and every one of them is a child. The figure
-    # exists to answer which session is making this machine hot, and before
-    # this it could not.
+    # An agent is known by its process name and not by where it is installed.
+    # It used to be matched on `claude-code/` in its path, until an update moved
+    # it to `claude-code-fixed/` and 15 of 17 sessions on the mini stopped being
+    # measured, with nothing to say so.
     #
-    # One `ps` for the whole herd of processes, then every process walks up to
-    # its nearest agent ancestor. Nearest, so a session that starts a session
-    # is billed for its own work rather than its parent's.
-    #
-    # Resident size stays the agent's own, deliberately: summing it across a
-    # tree double-counts every shared page, and a memory figure that is wrong
-    # upward is worse than one that is narrow.
+    # Two readings two seconds apart, because a lifetime total is not a rate.
+    # What this cannot see is a child that starts and finishes between them.
+    \#(MachineUseProbe.shell)
     if command -v lsof >/dev/null 2>&1; then
-      # **Twice, two seconds apart, because a counter is not a rate.**
-      #
-      # `ps` reports CPU time as a lifetime total, so a session that ran hot an
-      # hour ago and is idle now still reads high. Differencing across probe runs
-      # was the previous answer and it has a hole: the total is a sum over
-      # *living* processes, so when a child finishes the sum goes DOWN, the
-      # difference is negative, and `AgentCPUTracker` discards the reading
-      # entirely. A session that ran a build to completion produced no figure at
-      # all — what this item calls "short-lived children contribute nothing" is
-      # really "the measurement is thrown away".
-      #
-      # Two samples a couple of seconds apart inside one probe run give a window
-      # short enough that the set of processes is usually stable, so the
-      # difference is usually real. What it still cannot see is a child that both
-      # starts and finishes between the two samples; no amount of `ps` will see
-      # that, and a figure measured over a window we can observe beats a lifetime
-      # average that answers a different question.
-      little_herd_tree() {
-        ps -Ao pid=,ppid=,rss=,time=,args= 2>/dev/null \
-        | awk '
-          {
-            little_herd_seconds = 0
-            little_herd_n = split($4, little_herd_parts, ":")
-            for (i = 1; i <= little_herd_n; i++) {
-              little_herd_seconds = little_herd_seconds * 60 + little_herd_parts[i]
-            }
-            parent[$1] = $2
-            resident[$1] = $3
-            own[$1] = little_herd_seconds
-            order[++seen] = $1
-            if ($0 ~ /claude-code\// && $3 > 20000) agent[$1] = 1
-          }
-          END {
-            for (i = 1; i <= seen; i++) {
-              pid = order[i]
-              up = pid
-              hops = 0
-              while (hops < 32) {
-                if (up in agent) { total[up] += own[pid]; break }
-                if (!(up in parent)) break
-                up = parent[up]
-                hops++
-              }
-            }
-            for (pid in agent) {
-              printf "%s\t%s\t%.2f\n", pid, resident[pid], total[pid]
-            }
-          }'
-      }
-      little_herd_before=$(little_herd_tree)
-      sleep 2
-      little_herd_agent_pids=$(little_herd_tree)
+      little_herd_agent_pids=$(printf '%s\n' "$little_herd_use" | sed -n 's/^agent_tree=//p')
       if [ -n "$little_herd_agent_pids" ]; then
         little_herd_pid_list=$(printf '%s\n' "$little_herd_agent_pids" \
           | cut -f1 | paste -sd, -)
-        little_herd_cwds=$(/usr/sbin/lsof -a -d cwd -p "$little_herd_pid_list" -Fpn 2>/dev/null \
+        little_herd_cwds=$(lsof -a -d cwd -p "$little_herd_pid_list" -Fpn 2>/dev/null \
           | awk '/^p/ {pid=substr($0,2)} /^n/ {print pid"\t"substr($0,2)}')
-        printf '%s\n' "$little_herd_agent_pids" | while IFS="$(printf '\t')" read -r pid rss cputime; do
+        printf '%s\n' "$little_herd_agent_pids" | while IFS="$(printf '\t')" read -r pid rss cputime little_herd_rate; do
           cwd=$(printf '%s\n' "$little_herd_cwds" | awk -F '\t' -v p="$pid" '$1 == p {print $2; exit}')
           [ -n "$cwd" ] || continue
           cwd64=$(printf '%s' "$cwd" | base64 | tr -d '\n')
-          # Percent of one core across the two-second window. Empty when this
-          # process was absent from the first sample — it started inside the
-          # window, so there is nothing to difference — or when its tree shrank.
-          # Both mean "no measurement", which a reader must not read as a
-          # measurement of nothing.
-          little_herd_was=$(printf '%s\n' "$little_herd_before" \
-            | awk -F '\t' -v p="$pid" '$1 == p {print $3; exit}')
-          little_herd_rate=$(awk -v a="$little_herd_was" -v b="$cputime" 'BEGIN {
-            if (a == "" || b - a < 0) exit
-            printf "%.2f", (b - a) / 2 * 100
-          }')
+          # Percent of one core. Empty when the agent itself was absent from the
+          # first reading, which a reader must not read as a measurement of nothing.
           printf "agent_process=%s\t%s\t%s\t%s\t%s\n" \
             "$pid" "$rss" "$cputime" "$little_herd_rate" "$cwd64"
         done
@@ -1304,11 +1238,14 @@ nonisolated enum AgentTaskProbe {
       fi
     fi
 
+    # An agent a conversation starts writes its own transcript under the
+    # conversation's id. Read as sessions they were five rows with one name and
+    # one id, and they used up the twelve places meant for conversations.
     if command -v jq >/dev/null 2>&1 && [ -d "$HOME/.claude/projects" ]; then
       if [ "$(uname -s)" = "Darwin" ]; then
-        claude_candidates=$(find "$HOME/.claude/projects" -type f -name '*.jsonl' -mtime -1 -exec stat -f '%m %N' {} \; 2>/dev/null | sort -nr | head -n 12)
+        claude_candidates=$(find "$HOME/.claude/projects" -type f -name '*.jsonl' ! -path '*/subagents/*' -mtime -1 -exec stat -f '%m %N' {} \; 2>/dev/null | sort -nr | head -n 12)
       else
-        claude_candidates=$(find "$HOME/.claude/projects" -type f -name '*.jsonl' -mtime -1 -exec stat -c '%Y %n' {} \; 2>/dev/null | sort -nr | head -n 12)
+        claude_candidates=$(find "$HOME/.claude/projects" -type f -name '*.jsonl' ! -path '*/subagents/*' -mtime -1 -exec stat -c '%Y %n' {} \; 2>/dev/null | sort -nr | head -n 12)
       fi
 
       printf '%s\n' "$claude_candidates" | while read -r claude_mtime claude_file; do
@@ -1327,6 +1264,10 @@ nonisolated enum AgentTaskProbe {
               else empty end
             ' 2>/dev/null | tail -n 1)
             claude_age_ms=$((little_herd_now_ms - claude_mtime * 1000))
+            claude_helpers=0
+            if [ -d "${claude_file%.jsonl}/subagents" ]; then
+              claude_helpers=$(find "${claude_file%.jsonl}/subagents" -type f -name '*.jsonl' -mmin -2 2>/dev/null | wc -l | tr -d ' ')
+            fi
             # A process that is running is running, whatever its transcript's
             # timestamp says. Checked before anything is inferred.
             case " $little_herd_live_ids " in
@@ -1334,6 +1275,9 @@ nonisolated enum AgentTaskProbe {
               *) claude_live=0 ;;
             esac
             if [ "$claude_live" = "1" ] && [ "$claude_signal" != "completed" ]; then
+              claude_status=active
+            elif [ "$claude_helpers" -gt 0 ] && { [ "$claude_live" = "1" ] || [ "$little_herd_liveness" != "known" ]; }; then
+              # It ended its own turn and is waiting on agents it started.
               claude_status=active
             elif [ "$claude_signal" = "completed" ] && [ "$little_herd_liveness" = "known" ] \
               && [ "$claude_live" = "0" ]; then
@@ -1459,11 +1403,11 @@ nonisolated enum AgentTaskProbe {
             ' 2>/dev/null | tail -n 1)
 
             claude_id64=$(printf '%s' "$claude_id" | base64 | tr -d '\n')
-            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
               "$claude_id64" "$claude_status" "$((claude_mtime * 1000))" "$claude_cwd64" \
               "$claude_completed" "$claude_total" "$claude_current" "$claude_step64" \
               "$claude_context" "$claude_title64" "$claude_tool" "$claude_detail64" \
-              "$claude_model" ""
+              "$claude_model" "" "$claude_helpers"
           fi
         fi
       done
@@ -1494,15 +1438,18 @@ nonisolated enum AgentTaskProbe {
             return .empty
         }
 
+        let usage = MachineUseOutputParser.parse(output, at: .now)
         let snapshot = AgentProbeSnapshot(
             tasksByProvider: AgentTaskOutputParser.parse(output),
             sessions: AgentResourceJoin.attach(
                 repoStates: AgentRepoStateOutputParser.parse(output),
                 to: AgentResourceJoin.attach(
                     processes: AgentProcessOutputParser.parse(output),
+                    usage: usage,
                     to: AgentSessionOutputParser.parse(output)
                 )
             ),
+            usage: usage,
             codexUsage: AgentUsageOutputParser.parse(output),
             destination: DestinationReport(
                 installations: AgentInstallOutputParser.parse(output),

@@ -315,17 +315,27 @@ def suggestions(payload, profiles, rows, now, plan):
             if lane == "simulator" and spec.get("runtime")
             else {}
         )
-        pick = plan(rows, lane, now, needs, dict(spec, id=key))["inspectNext"]
-        picks.append((key, lane, pick))
+        decision = plan(rows, lane, now, needs, dict(spec, id=key))
+        picks.append((key, lane, decision["inspectNext"], wait_reasons(decision, lane)))
     return picks
+
+
+def wait_reasons(decision, lane):
+    # Kept for every choice, so Live can say why the others were passed over.
+    candidates = ("linux",) if lane == "portable" else ("air", "mini")
+    reasons = decision.get("reasons", {})
+    return {host: reasons[host] for host in candidates if reasons.get(host)}
 
 
 @contextlib.contextmanager
 def ledger(root, now):
     root.mkdir(mode=0o700, exist_ok=True, parents=True)
     with contextlib.closing(
-        sqlite3.connect(root / "suggestions.sqlite", timeout=0.15)
+        sqlite3.connect(root / "suggestions.sqlite", timeout=0.5)
     ) as db, db:
+        # The ledger also prunes old rows. Wait for the writer lock before
+        # any schema or cleanup statements and stay within the hook deadline.
+        db.execute("BEGIN IMMEDIATE")
         db.execute(
             "CREATE TABLE IF NOT EXISTS hints(id TEXT PRIMARY KEY, at INTEGER, provider TEXT, project TEXT, lane TEXT, target TEXT, choice TEXT)"
         )
@@ -340,16 +350,19 @@ def ledger(root, now):
             "CREATE TABLE IF NOT EXISTS advice(at INTEGER, provider TEXT, kind TEXT, project TEXT, target TEXT, n INTEGER, PRIMARY KEY(at,provider,kind,project,target))"
         )
         db.execute("DELETE FROM advice WHERE at < ?", (now - 2 * WEEK,))
+        db.execute("CREATE TABLE IF NOT EXISTS hint_wait (hint TEXT PRIMARY KEY, reasons TEXT NOT NULL)")
+        db.execute("DELETE FROM hint_wait WHERE hint NOT IN (SELECT id FROM hints)")
         yield db
 
 
-def record_hint(root, provider, project, lane, target, now):
+def record_hint(db, provider, project, lane, target, now, reasons=None):
     token = uuid.uuid4().hex[:16]
-    with ledger(root, now) as db:
-        db.execute(
-            "INSERT INTO hints VALUES(?,?,?,?,?,?,'unknown')",
-            (token, now, provider, project, lane, target),
-        )
+    db.execute(
+        "INSERT INTO hints VALUES(?,?,?,?,?,?,'unknown')",
+        (token, now, provider, project, lane, target),
+    )
+    if reasons:
+        db.execute("INSERT INTO hint_wait VALUES (?,?)", (token, json.dumps(reasons)))
     return token
 
 
@@ -745,13 +758,15 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
         )
     )
     if not matched and (busy or build):
-        target = plan(rows, "full", now)["inspectNext"]
-        picks = [("capacity", "full", target)]
+        decision = plan(rows, "full", now)
+        picks = [("capacity", "full", decision["inspectNext"], wait_reasons(decision, "full"))]
     kind = (
         ("projectBuilds" if matched else "otherBuilds")
         if build
         else ("matched" if matched else "capacity" if picks else "quiet")
     )
+    session, _ = call_keys(payload, provider)
+    hint_ids = {}
     try:
         with ledger(root, now) as db:
             db.execute(
@@ -759,20 +774,27 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
                 (now, provider, kind),
             )
             if build:
-                for project, _, target in picks:
+                for project, _, target, _ in picks:
                     db.execute(
                         "INSERT INTO advice VALUES(?,?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1",
                         (now, provider, kind, project, target),
                     )
+            else:
+                if session:
+                    db.execute("DELETE FROM contexts WHERE session=?", (session,))
+                for project, lane, target, reasons in picks:
+                    hint_ids[project] = record_hint(db, provider, project, lane, target, now, reasons)
+                if session and len(hint_ids) == 1:
+                    db.execute(
+                        "INSERT INTO contexts VALUES(?,?,?)",
+                        (session, next(iter(hint_ids.values())), now),
+                    )
     except (OSError, sqlite3.Error):
-        pass
+        # A failed commit must not leave links to suggestions that were rolled back.
+        hint_ids.clear()
 
-    session, _ = call_keys(payload, provider)
-    if session and not build:
-        with ledger(root, now) as db:
-            db.execute("DELETE FROM contexts WHERE session=?", (session,))
     messages = []
-    for project, lane, target in picks:
+    for project, lane, target, _ in picks:
         if matched:
             msg = f"Little Herd suggests {target} for {project} {lane} checks. Recheck with herd plan {lane} --project {project}."
         else:
@@ -784,28 +806,26 @@ def guidance(payload, now, provider, root, profiles, rows, plan):
                 why
                 + f"Little Herd capacity only for heavy Mac work. {advice} Check herd status and project eligibility before placement."
             )
-        if not build and J["catalog"](project):
-            msg += (
-                f" For independent Linux and Mac checks, use herd job plan-set portable,mac-test "
-                f"--project {project} --agent {provider}. Review each plan before approval."
-            )
         if build:
             msg = (
                 "Build command detected. For subsequent work only, do not repeat or move this invocation. "
                 + msg
             )
-        else:
-            try:
-                key = record_hint(root, provider, project, lane, target, now)
-                if session and len(picks) == 1:
-                    with ledger(root, now) as db:
-                        db.execute(
-                            "INSERT OR REPLACE INTO contexts VALUES(?,?,?)",
-                            (session, key, now),
-                        )
-                msg += f" Only if making this placement decision, record once with herd decision {key} followed|declined|bypassed (choose one). If using a Herd check, append --job and its exact job ID to link execution."
-            except (OSError, sqlite3.Error):
-                pass
+        elif key := hint_ids.get(project):
+            msg += f" Only if making this placement decision, record once with herd decision {key} followed|declined|bypassed (choose one). If using a Herd check, append --job and its exact job ID to link execution."
+        if matched and lane != "portable" and any(
+            check["checkType"] == "portable" for check in J["catalog"](project)
+        ):
+            portable = plan(rows, "portable", now, {}, dict(profiles[project], id=project))
+            if portable["inspectNext"] == "linux":
+                msg += (
+                    f" For an independent {project} portable check, prefer Linux. "
+                    f"Use herd job plan portable --project {project} --agent {provider}. "
+                    "Review the exact revision and tools and ask for manual approval."
+                )
+                if not build:
+                    msg += (f" To plan both, use herd job plan-set portable,mac-test "
+                            f"--project {project} --agent {provider} and review each check separately.")
         messages.append(
             msg + " Advisory only. Keep build-slot, project rules and approval gates."
         )
@@ -1398,15 +1418,17 @@ def local_events(root, role, now):
     # Only send display metadata. No prompt, paths, commands or session identifiers.
     with ledger(root, now) as db:
         db.row_factory = sqlite3.Row
-        rows = [
-            dict(row, source=role)
-            for row in db.execute(
-                "SELECT id,coalesce(answered,at) AS at,provider,project,target,choice,job FROM hints "
-                "LEFT JOIN responses ON responses.hint=id "
-                "LEFT JOIN links ON links.hint=id WHERE hints.at>=? ORDER BY coalesce(answered,at) DESC LIMIT 100",
-                (now - WEEK,),
-            )
-        ]
+        rows = []
+        for row in db.execute(
+            "SELECT id,coalesce(answered,at) AS at,provider,project,lane,target,choice,job,reasons FROM hints "
+            "LEFT JOIN responses ON responses.hint=id "
+            "LEFT JOIN links ON links.hint=id LEFT JOIN hint_wait ON hint_wait.hint=id "
+            "WHERE hints.at>=? ORDER BY coalesce(answered,at) DESC LIMIT 100", (now - WEEK,),
+        ):
+            item = dict(row, source=role)
+            if reasons := item.pop("reasons"):
+                item["waitReasons"] = json.loads(reasons)
+            rows.append(item)
         rows.extend(observed_events(db, role, now - WEEK, now + 1))
         for row in db.execute(
             "SELECT at,provider,kind,coalesce(advice.n,coverage.n) AS n,project,target FROM coverage "
@@ -1544,7 +1566,21 @@ def check_status(job):
     return status
 
 
-def live(role, now, local, peer=peer_events, queue=queue_events, root=ROOT):
+def live_machine_activity(now, root=None):
+    try:
+        rows = H["decode"](((root or H["ROOT"]) / "latest.json").read_text())["hosts"]
+        keys = ("runners", "guests", "simulators", "compilers")
+        return {
+            host: {key: row[key] for key in keys}
+            for host, row in rows.items()
+            if "error" not in row and 0 <= now - row["at"] <= H["TTL"]
+        }
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def live(role, now, local, peer=peer_events, queue=queue_events, root=ROOT,
+         machine_activity=live_machine_activity):
     if local:
         return local_events(root, role, now)
     missing = []
@@ -1564,6 +1600,7 @@ def live(role, now, local, peer=peer_events, queue=queue_events, root=ROOT):
     return dict(
         at=now,
         missing=missing,
+        machineActivity=machine_activity(now),
         events=timeline(parts["air"] + parts["mini"], parts["checks"], now),
     )
 
