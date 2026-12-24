@@ -1,5 +1,19 @@
 # Little Herd — handoff
 
+**Dec 24 · The Codex limit no longer costs 41% of a core.** That is what the app
+averaged on the Mini over its first hour on 0.1.104. All but about 5% was one
+figure: once a minute it read the six newest Codex rollouts from first line to
+last, 500 MB between them, for an entry 8 KB from the end. The comment above the
+code said "read from the end"; it had never been true.
+- `CodexRolloutUsage.read` now works backwards and stops at the first whole
+  reading. There is no limit on how far back it looks. Old and new gave the same
+  answer on all 184 of the Mini's finished rollouts, and one check went from 13
+  seconds of CPU to 0.01.
+- **The cost grew with the files, so no test saw it.** `didRead` lets one hold the
+  reader to stopping early, since the answer is the same either way.
+- The probe's own search of the same rollouts was measured and left alone: 0.15
+  seconds on the Mini, 0.19 on Linux.
+
 **Dec 24 · The CPU page says when each of its two totals is from.** The Mini showed
 57% beside the chart and "Adds up to 70%" under the list. Both were right: the
 first moves every few seconds and the list every thirty.

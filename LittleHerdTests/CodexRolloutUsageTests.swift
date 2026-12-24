@@ -94,6 +94,85 @@ struct CodexRolloutUsageTests {
         #expect(reading.blocking?.usedPercent == 64)
     }
 
+    /// The whole point of reading from the end. Every other test here passes on
+    /// a reader that starts at the beginning, which is how one shipped and spent
+    /// 41% of a core finding an entry 8 KB from the end.
+    @Test
+    func aLongRolloutIsNotReadWhole() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let message = "{\"type\":\"response_item\",\"text\":\""
+            + String(repeating: "x", count: 1_000) + "\"}\n"
+        let file = directory.appending(path: "a.jsonl")
+        try (String(repeating: message, count: 2_000)
+            + entry(primary: block(used: 64, minutes: 300, resets: 2), at: "2026-08-19T11:00:00Z")
+            + "\n" + message
+        ).write(to: file, atomically: true, encoding: .utf8)
+
+        var bytesRead = 0
+        let reading = CodexRolloutUsage.read(file, chunkSize: 4_096) { bytesRead += $0 }
+        #expect(reading?.blocking?.usedPercent == 64)
+        #expect(bytesRead > 0 && bytesRead <= 8_192)
+    }
+
+    /// Entries do not line up with reads, and one can be longer than several of
+    /// them. Every size from one byte up puts the seams somewhere else.
+    @Test
+    func anEntrySplitAcrossReadsIsWhole() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "a.jsonl")
+        try [
+            entry(primary: block(used: 10, minutes: 300, resets: 1), at: "2026-08-19T10:00:00Z"),
+            entry(primary: block(used: 64, minutes: 300, resets: 2), at: "2026-08-19T11:00:00Z"),
+            entry(primary: nil, at: "2026-08-19T12:00:00Z"),
+            "{\"type\":\"response_item\",\"text\":\"naïve — ✓\"}",
+            "",
+        ].joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+
+        for size in Array(1 ... 200) + [512, 1_024, 65_536] {
+            let reading = CodexRolloutUsage.read(file, chunkSize: size)
+            #expect(reading?.blocking?.usedPercent == 64, "chunk size \(size)")
+        }
+    }
+
+    /// The only reading can be the very first line, and there is no newline
+    /// before that one to find it by.
+    @Test
+    func aReadingOnTheFirstLineIsFound() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "a.jsonl")
+        try (entry(primary: block(used: 7, minutes: 300, resets: 1), at: "2026-08-19T10:00:00Z")
+            + "\n" + String(repeating: "{\"type\":\"response_item\"}\n", count: 500)
+        ).write(to: file, atomically: true, encoding: .utf8)
+        #expect(CodexRolloutUsage.read(file, chunkSize: 64)?.blocking?.usedPercent == 7)
+    }
+
+    /// Codex appends while this reads, so the last line may be half there. The
+    /// newest whole entry is the answer, not nothing.
+    @Test
+    func aHalfWrittenLastLineIsPassedOver() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "a.jsonl")
+        let next = entry(primary: block(used: 90, minutes: 300, resets: 2), at: "2026-08-19T11:00:00Z")
+        try (entry(primary: block(used: 64, minutes: 300, resets: 1), at: "2026-08-19T10:00:00Z")
+            + "\n" + next.dropLast(6)
+        ).write(to: file, atomically: true, encoding: .utf8)
+        #expect(CodexRolloutUsage.read(file)?.blocking?.usedPercent == 64)
+    }
+
+    /// A rollout opened and not yet written to.
+    @Test
+    func anEmptyRolloutIsNotAReading() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "a.jsonl")
+        try Data().write(to: file)
+        #expect(CodexRolloutUsage.read(file) == nil)
+    }
+
     /// The window that stops you first, with the tie-break taken from the
     /// CodexBar path rather than reasoned out again.
     ///

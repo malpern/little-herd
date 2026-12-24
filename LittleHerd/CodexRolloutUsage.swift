@@ -73,7 +73,7 @@ nonisolated struct CodexRolloutUsage: Sendable {
     ) async -> Reading? {
         var best: Reading?
         for file in newestRollouts(in: directory, limit: fileLimit) {
-            guard let reading = await read(file) else { continue }
+            guard let reading = read(file) else { continue }
             if best == nil || reading.observedAt > best!.observedAt {
                 best = reading
             }
@@ -104,45 +104,91 @@ nonisolated struct CodexRolloutUsage: Sendable {
 
     /// The last populated block in one rollout.
     ///
-    /// Read from the end, because limits are appended and only the newest one
-    /// describes now. Lines are filtered by substring before any JSON is
-    /// parsed: a rollout is mostly messages and reasoning, and parsing all of
-    /// it to find a handful of entries is the whole cost.
-    static func read(_ url: URL) async -> Reading? {
+    /// Read backwards from the end, because limits are appended and only the
+    /// newest one describes now. This comment said "from the end" for four
+    /// months while the code read every line from the start, once a minute.
+    /// With a 170 MB and a 325 MB rollout among the newest six, that was 94% of
+    /// what the whole app cost: 41% of a core, to find an entry 8 KB from the
+    /// end of the file.
+    ///
+    /// Nothing caps how far back it looks. A rollout with no limits in it is
+    /// still read whole, so the answer does not depend on where the entry is.
+    ///
+    /// - Parameters:
+    ///   - chunkSize: how much is read at a time. A parameter so a test can make
+    ///     an entry straddle two reads.
+    ///   - didRead: told the size of each read, so a test can hold this to
+    ///     stopping early. The answer is the same either way, which is how
+    ///     reading the whole file went unnoticed.
+    static func read(
+        _ url: URL,
+        chunkSize: Int = 256 * 1024,
+        didRead: (Int) -> Void = { _ in }
+    ) -> Reading? {
         guard let handle = try? FileHandle(forReadingFrom: url) else {
             return nil
         }
         defer { try? handle.close() }
+        guard var offset = try? handle.seekToEnd() else { return nil }
 
-        var latest: Reading?
-        do {
-            for try await line in handle.bytes.lines {
-                guard line.contains("\"rate_limits\"") else { continue }
-                guard let entry = try? JSONSerialization.jsonObject(
-                    with: Data(line.utf8)
-                ) as? [String: Any],
-                    let payload = entry["payload"] as? [String: Any],
-                    let limits = payload["rate_limits"] as? [String: Any]
-                else {
-                    continue
-                }
+        // The pieces of the line that began before the chunk just read, last
+        // piece first. Joined only once its start is found: single entries run
+        // to megabytes, and joining at every chunk would copy them repeatedly.
+        var unfinished: [Data] = []
 
-                let windows = ["primary", "secondary"].compactMap {
-                    window(limits[$0])
-                }
-                guard !windows.isEmpty else { continue }
-                latest = Reading(
-                    windows: windows,
-                    observedAt: timestamp(entry) ?? .distantPast
-                )
+        while offset > 0, !Task.isCancelled {
+            let count = min(UInt64(max(chunkSize, 1)), offset)
+            offset -= count
+            // Drained each time, or a rollout that is read whole is also held
+            // whole.
+            guard let chunk = autoreleasepool(invoking: { () -> Data? in
+                guard (try? handle.seek(toOffset: offset)) != nil else { return nil }
+                return try? handle.read(upToCount: Int(count))
+            }), chunk.count == Int(count) else {
+                return nil
             }
-        } catch {
-            // A rollout being appended to while it is read is ordinary, and the
-            // reading taken before the failure is still the newest one seen.
-            return latest
+            didRead(chunk.count)
+
+            var end = chunk.endIndex
+            while let newline = chunk[..<end].lastIndex(of: 0x0A) {
+                unfinished.append(chunk[chunk.index(after: newline) ..< end])
+                if let found = reading(joining: unfinished) { return found }
+                unfinished.removeAll(keepingCapacity: true)
+                end = newline
+            }
+            unfinished.append(chunk[..<end])
         }
-        return latest
+        return Task.isCancelled ? nil : reading(joining: unfinished)
     }
+
+    /// One line's reading, from the pieces it was read in, last piece first.
+    ///
+    /// Filtered by a byte search before any JSON is parsed: a rollout is mostly
+    /// messages and reasoning, and parsing all of it to find a handful of
+    /// entries would be the whole cost. A line still being written does not
+    /// parse, and the search moves on to the one before it.
+    private static func reading(joining pieces: [Data]) -> Reading? {
+        let line = pieces.count == 1
+            ? pieces[0]
+            : pieces.reversed().reduce(into: Data()) { $0.append($1) }
+        guard line.range(of: marker) != nil,
+              let entry = try? JSONSerialization.jsonObject(with: line)
+                as? [String: Any],
+              let payload = entry["payload"] as? [String: Any],
+              let limits = payload["rate_limits"] as? [String: Any]
+        else {
+            return nil
+        }
+
+        let windows = ["primary", "secondary"].compactMap { window(limits[$0]) }
+        guard !windows.isEmpty else { return nil }
+        return Reading(
+            windows: windows,
+            observedAt: timestamp(entry) ?? .distantPast
+        )
+    }
+
+    private static let marker = Data("\"rate_limits\"".utf8)
 
     private static func window(_ raw: Any?) -> Window? {
         guard let block = raw as? [String: Any],
