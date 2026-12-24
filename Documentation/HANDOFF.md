@@ -325,6 +325,30 @@ the coordinator and Linux worker together before enabling this protocol in
 normal use. Restore the previous worker and matching coordinator after active
 jobs settle to roll back.
 
+**Dec 21 · Portable checks released (0.1.89, build 93).** PR #43 was merged
+and Sparkle published commit 89e66f3 at 09:11:56 Pacific. Both Macs installed
+build 93 with automatic updates on. The released Mac suite passed 952 tests
+locally and all three hosted jobs passed on the tagged revision. The PR's
+hosted app job was cancelled twice before allocation. It was merged with the
+approved exact-head Mini fallback and green hosted CLI jobs.
+
+The normal Linux worker runs matching release helpers. Updated source pins
+are private on the Mini and Linux. Qualification used the normal CLI and
+queue, with Manual attribution. Keep these IDs out of the working-week
+baseline. KeyPath `8c1a457f4ebe4c3f9c0d109d02f4df96` at a4ffa48 passed 525
+simulations and script checks from the Mini. Its setup was 4.45 s and execution
+35.86 s. Little Herd `792bfc6501f84081beff84cc4eb52960` at 89e66f3 passed
+seven suites from the Air. Its setup was 2.80 s and execution 0.85 s. Both
+waited zero seconds in the queue and graded A/A. The CLI on both Macs and
+the installed Mini Live view showed both verified results under Linux.
+
+The first post-update plan waited for fresh fleet samples and launched no job.
+The collector recovered after two fresh readings. Future changes to either
+project's reviewed main require a matching source pin update before new runs
+can start. Keep the archived priors together with the previous coordinator
+release when rolling back. Existing receipts remain available after a pin
+change.
+
 **Dec 21 · Machine-first Live.** Machines opens with the Air, Mini and Linux.
 It uses the dashboard's active sessions, with provider icons, project icons,
 session titles and short activity. The machine name and avatar lead each card.
@@ -2989,6 +3013,57 @@ against real outcomes. Investigate simulator spikes. Coordinate both Mini
 accounts with CI and lab owners, reserve headroom, enforce fairness and
 avoid oscillation. Show why waiting or staying local wins. Require matched
 evidence of benefit without a CI or lab regression before changing defaults.
+
+##### Reviewed revisions for portable checks
+
+KeyPath master advanced twice during the 0.1.89 rollout. The normal worker
+verified a4ffa48, but an unrelated Mac merge made new launches ineligible.
+The Little Herd portable lane has the same exact-tip requirement against main.
+
+Retain an immutable commit and verifier identity in each approved request
+and receipt. Investigate resolving the reviewed upstream ref at planning
+time and checking its eligibility against a maintained project policy.
+Require trusted origin, evidence that the commit is on the permitted merged
+branch, a reviewed runner and dependency policy, and exact preflight and
+post-run input validation. The worker should independently check the same
+inputs and verifiable review evidence. Keep approval per job and preserve
+existing signing boundaries. A branch update after approval should leave the
+verified result attributable to the approved revision. The UI and CLI should
+label the checked revision and a newer tip if either is relevant.
+
+Start with a read-only eligibility preview. Define precisely which executable
+inputs are part of the recipe before doing any automatic advancement. Keep
+review required for new tools, origins, submodules, dependency changes, or
+other policy changes. Test a branch advance, an unreviewed revision, a
+changed dependency, and an interrupted checkout before proposing rollout.
+
+##### Capacity planning
+
+Add **Capacity** in Work Placement and a matching `herd capacity` report after
+the working-week review. Start with one answer about current capacity and an
+estimate of what another eligible worker would save. An inspector shows the
+sample size, period, assumptions, and jobs behind the estimate.
+
+- Show the share of observed working time with an eligible worker ready,
+  reports missing, and all eligible workers busy. Define eligibility per
+  check using platform, toolchain, runtime, signing, and device requirements.
+- Show how often Mac-only checks waited and how long they waited. Use
+  timestamps from approvals and verified receipts. Separate time waiting
+  for a worker from human review, preparation, and missing prerequisites.
+  Show queue median and p95, minutes lost, and which projects or check types
+  contributed. Flag unmapped external work as incomplete coverage.
+- Replay the approved queue with one hypothetical worker. Allow a Mac with
+  selected tools and one build slot as the first scenario. Estimate its
+  runtime from matched measurements where available, with an explicit range
+  otherwise. Include setup, cold caches, CI and lab reserves, and independent
+  checks already eligible for Linux. Show time saved by check and per week.
+- Suggest making better use of existing workers, adding a specific eligible
+  worker, or gathering more evidence. Leave the recommendation uncertain
+  when samples are sparse, placement reasons are unknown, or plausible
+  runtimes give different answers. Keep the feature advisory.
+- Start with read-only summaries from the existing trial data. Verify the
+  replay on historical outcomes and a short shadow run before recommending
+  hardware. Exclude rollout verification jobs from ordinary-work baselines.
 
 #### Phase 8 — Verify continuity and integrate the Mac release
 
