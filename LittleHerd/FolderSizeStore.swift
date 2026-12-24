@@ -36,19 +36,10 @@ final class FolderSizeStore {
         scans = Self.load(from: fileURL)
     }
 
-    static func defaultFileURL() -> URL? {
-        let directory = try? FileManager.default.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        ).appendingPathComponent("LittleHerd", isDirectory: true)
-        guard let directory else { return nil }
-        try? FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true
-        )
-        return directory.appendingPathComponent("folder-sizes.json")
+    static func defaultFileURL(
+        in directory: URL? = AppDataDirectory.url()
+    ) -> URL? {
+        directory?.appendingPathComponent("folder-sizes.json")
     }
 
     /// Keyed by machine as well as path, because "/" means something different
