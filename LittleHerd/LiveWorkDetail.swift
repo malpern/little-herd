@@ -5,11 +5,14 @@ enum LiveWorkItem {
         case agent(String)
         case check(String)
         case machine(LiveWorkHost)
+        case use(String)
+        case others(LiveWorkHost)
+        case quiet(LiveWorkHost)
 
         var sortKey: String {
             switch self {
-            case .agent(let id), .check(let id): id
-            case .machine(let host): host.rawValue
+            case .agent(let id), .check(let id), .use(let id): id
+            case .machine(let host), .others(let host), .quiet(let host): host.rawValue
             }
         }
     }
@@ -17,12 +20,18 @@ enum LiveWorkItem {
     case agent(MachineAgentSession)
     case check(LiveWork.Event)
     case machine(LiveWorkHost)
+    case use(LiveUseRow)
+    case others(LiveWorkHost)
+    case quiet(LiveWorkHost)
 
     var id: ID {
         switch self {
         case .agent(let row): .agent(row.id)
         case .check(let event): .check(event.id)
         case .machine(let host): .machine(host)
+        case .use(let row): .use(row.id)
+        case .others(let host): .others(host)
+        case .quiet(let host): .quiet(host)
         }
     }
 }
@@ -95,22 +104,6 @@ extension AgentSession {
         case .completed: .green
         }
     }
-
-    var liveProcessCPUPercent: Double? {
-        guard let resource, let percent = resource.measuredCPUPercent ?? resource.cpuPercent,
-              percent.isFinite, percent >= 0
-        else { return nil }
-        return percent
-    }
-
-    var liveCPU: String? {
-        liveProcessCPUPercent.map { $0.formatted(.number.precision(.fractionLength(0))) + "%" }
-    }
-
-    var liveMemory: String? {
-        guard let resource, resource.residentBytes > 0 else { return nil }
-        return resource.residentLabel
-    }
 }
 
 /// What the shared queue recorded about a check. The Live feed carries only the
@@ -173,6 +166,7 @@ struct LiveSessionDetail: View {
     let row: MachineAgentSession
     let machine: MachineMonitorModel?
     let isCurrent: Bool
+    let use: LiveUseRow?
 
     var body: some View {
         let session = row.session
@@ -187,6 +181,12 @@ struct LiveSessionDetail: View {
         }
         if session.state == .active, let activity = session.statusLine, !activity.isEmpty, activity != session.liveTitle {
             Text(activity).font(.callout).foregroundStyle(.secondary)
+        }
+        if isCurrent, let use {
+            LiveDetailSection(title: "Using") {
+                LiveUseDetail(row: use, startedBy: nil)
+                Text("Includes everything the session started.").font(.callout).foregroundStyle(.secondary)
+            }
         }
         if !session.projectName.isEmpty || session.repo != nil {
             LiveDetailSection(title: "Source") {
@@ -205,8 +205,6 @@ struct LiveSessionDetail: View {
         LiveDetailSection(title: "Evidence") {
             Text("Read from the session on \(row.machineName). No placement decision is linked to it.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if isCurrent, let cpu = session.liveCPU { LabeledContent("Process CPU", value: cpu) }
-            if isCurrent, let memory = session.liveMemory { LabeledContent("Memory", value: memory) }
             if let model = session.model, !model.isEmpty { LabeledContent("Model", value: model) }
             LabeledContent("Session") {
                 Text(session.bareIdentifier).lineLimit(1).truncationMode(.middle).help(session.bareIdentifier)
@@ -319,9 +317,101 @@ struct LiveCheckDetail: View {
     }
 }
 
+/// A name and its figures, for the lists inside the inspector.
+struct LiveUseLine: View {
+    let row: LiveUseRow
+
+    var body: some View {
+        LabeledContent {
+            Text(row.bytes > 0 ? "\(row.cpuShare.machineShare) · \(row.bytes.memorySize)" : row.cpuShare.machineShare)
+                .monospacedDigit()
+        } label: { Text(row.title).lineLimit(1) }
+            .help(row.subtitle ?? row.title)
+    }
+}
+
+struct LiveUseOnlyDetail: View {
+    let row: LiveUseRow
+    let startedBy: String?
+    let isCurrent: Bool
+
+    var body: some View {
+        LiveDetailHeading(title: row.title, subtitle: [row.subtitle, "On \(row.host.name)"].compactMap { $0 }.joined(separator: " · ")) {
+            LiveUseIcon(row: row, size: 24)
+        }
+        if !isCurrent { Label("Last seen", systemImage: "clock").foregroundStyle(.secondary) }
+        LiveDetailSection(title: "Using") { LiveUseDetail(row: row, startedBy: startedBy) }
+        if let explanation {
+            LiveDetailSection(title: "Evidence") {
+                Text(explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var explanation: String? {
+        switch row.use.kind {
+        case .claude: "This Claude Code process has no session Little Herd can read. It may belong to another account on the machine."
+        case .codex: "Codex runs its sessions in shared processes, so one session’s cost cannot be told from another’s."
+        case .vm: row.title == "VM Lab" ? "One lab guest is open and one virtual machine is running, so they are taken to be the same."
+            : row.use.detail == nil ? "The machine does not say which app opened it." : "Known from the disk it has open."
+        case .ci: "A GitHub Actions job with everything it started."
+        case .app, .rest, .system: nil
+        }
+    }
+}
+
+struct LiveOthersDetail: View {
+    let host: LiveWorkHost
+    let usage: LiveUsage?
+
+    var body: some View {
+        LiveDetailHeading(title: "Everything else", subtitle: "On \(host.name)") {
+            Image(systemName: "ellipsis.circle").font(.title2).foregroundStyle(.secondary)
+        }
+        if let usage {
+            LiveDetailSection(title: "CPU and memory") {
+                ForEach(usage.others.prefix(15)) { LiveUseLine(row: $0) }
+            }
+            if usage.others.contains(where: { $0.use.kind == .system }) {
+                Text("“System and brief programs” is work the machine did that no listed program accounts for: the system itself, and anything that started and finished between two readings.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+struct LiveQuietDetail: View {
+    let host: LiveWorkHost
+    let sessions: [MachineAgentSession]
+    let select: (MachineAgentSession) -> Void
+
+    var body: some View {
+        LiveDetailHeading(title: "Working quietly", subtitle: "On \(host.name)") {
+            Image(systemName: "waveform").font(.title2).foregroundStyle(.secondary)
+        }
+        LiveDetailSection(title: "Sessions") {
+            ForEach(sessions) { row in
+                Button { select(row) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        AgentProviderIcon(provider: row.session.provider, size: 16)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(row.session.liveTitle).lineLimit(1)
+                            if let line = row.session.statusLine {
+                                Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 struct LiveMachineDetail: View {
     let host: LiveWorkHost
     let machine: MachineMonitorModel?
+    let usage: LiveUsage?
     let alsoRunning: [String]
     let advice: LiveWork.Event?
     let recent: [MachineAgentSession]
@@ -340,7 +430,12 @@ struct LiveMachineDetail: View {
                 }))
                 ForEach(alsoRunning, id: \.self) { Text($0).foregroundStyle(.secondary) }
             }
-            let processes = Array(machine.activities.prefix(3).enumerated())
+            let processes = usage == nil ? Array(machine.activities.prefix(3).enumerated()) : []
+            if let usage {
+                LiveDetailSection(title: usage.basis == .cpu ? "Most CPU" : "Most memory") {
+                    ForEach((usage.shown + usage.others).sorted { $0.share > $1.share }.prefix(8)) { LiveUseLine(row: $0) }
+                }
+            }
             if !processes.isEmpty {
                 LiveDetailSection(title: "Top processes") {
                     ForEach(processes, id: \.offset) { _, activity in

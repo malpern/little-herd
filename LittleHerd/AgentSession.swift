@@ -132,7 +132,8 @@ nonisolated enum AgentProcessOutputParser {
 
 /// Ties processes to the sessions they are running.
 nonisolated enum AgentResourceJoin {
-    /// Matched on the working directory, which is all the two have in common.
+    /// Matched on the session a process registered itself as, and on the working
+    /// directory for one that registered nothing.
     ///
     /// Two sessions started in the same directory cannot be told apart this
     /// way, and rather than attribute one session's cost to both, neither is
@@ -158,10 +159,17 @@ nonisolated enum AgentResourceJoin {
 
     static func attach(
         processes: [AgentProcessSample],
+        usage: MachineUsage? = nil,
         to sessions: [AgentSession]
     ) -> [AgentSession] {
+        let registered = Dictionary(
+            (usage?.uses ?? []).compactMap { use in use.sessionID.flatMap { id in use.pid.map { ($0, id) } } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        // One conversation can be open in two windows, each with its own process.
+        let byIdentifier = Dictionary(grouping: processes.filter { registered[$0.pid] != nil }) { registered[$0.pid]! }
         var byDirectory: [String: [AgentProcessSample]] = [:]
-        for process in processes {
+        for process in processes where registered[process.pid] == nil {
             byDirectory[process.workingDirectory, default: []].append(process)
         }
         var sessionsPerDirectory: [String: Int] = [:]
@@ -171,6 +179,16 @@ nonisolated enum AgentResourceJoin {
         }
 
         return sessions.map { session in
+            if let own = byIdentifier[session.bareIdentifier] {
+                let rates = own.compactMap(\.measuredCPUPercent)
+                return session.consuming(
+                    AgentResourceUsage(
+                        residentBytes: own.reduce(0) { $0 + $1.residentBytes },
+                        cpuSeconds: own.reduce(0) { $0 + $1.cpuSeconds },
+                        measuredCPUPercent: rates.isEmpty ? nil : rates.reduce(0, +)
+                    )
+                )
+            }
             guard let directory = session.workingDirectory,
                   let matches = byDirectory[directory],
                   matches.count == 1,
@@ -626,6 +644,7 @@ nonisolated enum MachineAgentSessionBuilder {
 nonisolated struct AgentProbeSnapshot: Equatable, Sendable {
     let tasksByProvider: [AgentTaskProvider: AgentTaskSummary]
     let sessions: [AgentSession]
+    let usage: MachineUsage?
     /// What this machine last saw of the Codex account's limits.
     let codexUsage: AIUsageLimit?
     /// What this account can run and which repositories it has. Nil when the
@@ -636,11 +655,13 @@ nonisolated struct AgentProbeSnapshot: Equatable, Sendable {
     init(
         tasksByProvider: [AgentTaskProvider: AgentTaskSummary],
         sessions: [AgentSession],
+        usage: MachineUsage? = nil,
         codexUsage: AIUsageLimit? = nil,
         destination: DestinationReport? = nil
     ) {
         self.tasksByProvider = tasksByProvider
         self.sessions = sessions
+        self.usage = usage
         self.codexUsage = codexUsage
         self.destination = destination
     }

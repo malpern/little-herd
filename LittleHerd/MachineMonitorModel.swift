@@ -31,6 +31,7 @@ final class MachineMonitorModel: Identifiable {
     private(set) var lastUpdated: Date?
     private(set) var activities: [MachineActivity] = []
     private(set) var agentSessions: [AgentSession] = []
+    private(set) var usage: MachineUsage?
     private(set) var storageVolumes: [StorageVolume] = []
     /// What this account last said it can run and which repositories it has.
     /// Nil until the probe has answered, which is why it is not an empty
@@ -124,6 +125,7 @@ final class MachineMonitorModel: Identifiable {
         }
         activities = snapshot.activities
         agentSessions = snapshot.agentSessions
+        usage = snapshot.usage
         storageVolumes = snapshot.storageVolumes
         // Kept across samples: the probe runs every thirty seconds and the
         // metrics every few, so most samples carry nothing here and blanking

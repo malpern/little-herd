@@ -239,6 +239,9 @@ nonisolated struct SystemSnapshot: Equatable, Sendable {
     let readings: [MetricKind: MetricReading]
     let activities: [MachineActivity]
     let agentSessions: [AgentSession]
+    /// What was using the machine when the agent probe last looked. Nil where no
+    /// probe runs or it did not answer, which is not an idle machine.
+    let usage: MachineUsage?
     let storageVolumes: [StorageVolume]
     let memoryPressure: MemoryPressureLevel?
     let memoryConsumers: [MemoryConsumer]
@@ -270,6 +273,7 @@ nonisolated struct SystemSnapshot: Equatable, Sendable {
         readings: [MetricKind: MetricReading],
         activities: [MachineActivity] = [],
         agentSessions: [AgentSession] = [],
+        usage: MachineUsage? = nil,
         storageVolumes: [StorageVolume] = [],
         memoryPressure: MemoryPressureLevel? = nil,
         memoryConsumers: [MemoryConsumer] = [],
@@ -282,6 +286,7 @@ nonisolated struct SystemSnapshot: Equatable, Sendable {
         self.timestamp = timestamp
         self.readings = readings
         self.activities = activities
+        self.usage = usage
         // **This app's own sign-in probe is not one of somebody's sessions.**
         // Asking an agent whether it can sign in creates a conversation, and a
         // conversation is something the herd draws — so the eligibility check
@@ -311,6 +316,7 @@ actor MetricsSampler {
         let activities: [MachineActivity]
         let memoryConsumers: [MemoryConsumer]
         let agentSessions: [AgentSession]
+        let usage: MachineUsage?
         var codexUsage: AIUsageLimit?
         var destination: DestinationReport?
     }
@@ -333,6 +339,7 @@ actor MetricsSampler {
     private var previousActivityTimestamp: ContinuousClock.Instant?
     private var cachedAgentTasks: [AgentTaskProvider: AgentTaskSummary] = [:]
     private var cachedAgentSessions: [AgentSession] = []
+    private var cachedUsage: MachineUsage?
     private var cachedCodexUsage: AIUsageLimit?
     private var cachedDestination: DestinationReport?
     private var previousAgentTaskTimestamp: ContinuousClock.Instant?
@@ -378,6 +385,7 @@ actor MetricsSampler {
             ],
             activities: processHighlights.activities,
             agentSessions: processHighlights.agentSessions,
+            usage: processHighlights.usage,
             storageVolumes: storageVolumes,
             memoryPressure: memoryPressure,
             memoryConsumers: processHighlights.memoryConsumers,
@@ -394,6 +402,7 @@ actor MetricsSampler {
             activities: cachedActivities,
             memoryConsumers: cachedMemoryConsumers,
             agentSessions: cachedAgentSessions,
+            usage: cachedUsage,
             codexUsage: cachedCodexUsage,
             destination: cachedDestination
         )
@@ -425,6 +434,7 @@ actor MetricsSampler {
             let agentSnapshot = await AgentTaskProbe.readLocalSnapshot()
             cachedAgentTasks = agentSnapshot.tasksByProvider
             cachedAgentSessions = agentSnapshot.sessions
+            cachedUsage = agentSnapshot.usage
             // Kept even when nil is returned, so a probe that ran while no
             // rollout carried a limit does not erase a reading taken earlier.
             if let usage = agentSnapshot.codexUsage { cachedCodexUsage = usage }
@@ -456,6 +466,7 @@ actor MetricsSampler {
             activities: cachedActivities,
             memoryConsumers: cachedMemoryConsumers,
             agentSessions: cachedAgentSessions,
+            usage: cachedUsage,
             codexUsage: cachedCodexUsage,
             destination: cachedDestination
         )

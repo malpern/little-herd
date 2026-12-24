@@ -234,7 +234,8 @@ struct WorkPlacementView: View {
                     #if HERD_WORK
                         LiveWorkPane(revision: revision)
                     #else
-                        LiveWorkPane(revision: revision, monitor: monitor, checkRecords: checkActivity?.liveRecords ?? [:]) {
+                        LiveWorkPane(revision: revision, monitor: monitor, checkRecords: checkActivity?.liveRecords ?? [:],
+                                     labGuests: labUnavailable ? [] : labActivity?.guests ?? []) {
                             openingCheck = $0
                             selection = ".jobs"
                         }
@@ -1662,6 +1663,7 @@ private struct LiveWorkPane: View {
     #if !HERD_WORK
         var monitor: MonitorModel?
         var checkRecords: [String: LiveCheckRecord] = [:]
+        var labGuests: [LabSnapshot.Guest] = []
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         /// Checks whose worker confirmed a start a moment ago.
         @State private var arrivals: Set<String> = []
@@ -1700,7 +1702,7 @@ private struct LiveWorkPane: View {
                     LiveWorkFleet(machines: monitor?.machines ?? [], events: feed?.events ?? [],
                                   sampledAt: feed?.at, machineActivity: failed ? [:] : feed?.machineActivity ?? [:],
                                   unavailableSources: feed?.missing ?? [], feedPaused: failed,
-                                  checkRecords: checkRecords, arrivals: arrivals, openCheck: openCheck)
+                                  checkRecords: checkRecords, arrivals: arrivals, labGuests: labGuests, openCheck: openCheck)
                         .onAppear { monitor?.activate(.workPlacement) }
                         .onDisappear { monitor?.deactivate(.workPlacement) }
                 }

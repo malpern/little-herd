@@ -225,6 +225,7 @@ struct LiveWorkFleet: View {
     let feedPaused: Bool
     let checkRecords: [String: LiveCheckRecord]
     let arrivals: Set<String>
+    var labGuests: [LabSnapshot.Guest] = []
     let openCheck: (String?) -> Void
 
     @State private var selection: LiveWorkItem?
@@ -260,28 +261,50 @@ struct LiveWorkFleet: View {
         }
     }
 
+    /// The freshest account answers for the machine, because the process list is
+    /// the whole machine's whoever asks. Only the account that owns a session
+    /// can say which process it is, so the others lend what they know.
+    private func usage(_ host: LiveWorkHost) -> LiveUsage? {
+        guard let machine = machine(host), machine.state == .live, let usage = machine.usage else { return nil }
+        let known = accounts(host).compactMap(\.usage).flatMap(\.uses).filter { $0.sessionID != nil }
+        let uses = usage.uses.map { use -> MachineUse in
+            guard use.kind == .claude, use.sessionID == nil,
+                  let match = known.first(where: { $0.pid == use.pid }) else { return use }
+            var use = use
+            use.sessionID = match.sessionID
+            return use
+        }
+        return LiveUsage(
+            host: host, usage: MachineUsage(uses: uses, measuredAt: usage.measuredAt),
+            cores: machine.coreCount, memoryBytes: machine.memory.capacity, pressure: machine.memoryPressure,
+            sessions: sessions(host, current: true) + sessions(host, current: false),
+            guests: host == .mini ? labGuests : []
+        )
+    }
+
     var body: some View {
         let groups = LiveWorkGroup.groups(
             sessions: Dictionary(uniqueKeysWithValues: LiveWorkHost.allCases.map { ($0, sessions($0, current: true)) }),
             events: events, sampledAt: sampledAt
         )
+        let usages = LiveWorkHost.allCases.compactMap(usage)
         VStack(spacing: 0) {
             LiveMachineStrip(machine: machine, groups: groups, selection: machineSelection)
             Divider()
             HSplitView {
-                list(groups)
+                list(groups, usages)
                     .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                     .layoutPriority(1)
                 if showsInspector {
-                    inspector
+                    inspector(usages)
                         .frame(minWidth: 240, idealWidth: 290, maxWidth: 380, maxHeight: .infinity)
                 }
             }
         }
         // The strip comes first in the window, so AppKit would hand it the
         // keyboard. The list gets it once, when there is first a list.
-        .onChange(of: groups.isEmpty, initial: true) {
-            guard !groups.isEmpty, !tookFocus else { return }
+        .onChange(of: groups.isEmpty && usages.isEmpty, initial: true) {
+            guard !(groups.isEmpty && usages.isEmpty), !tookFocus else { return }
             tookFocus = true
             Task { listFocused = true }
         }
@@ -304,12 +327,14 @@ struct LiveWorkFleet: View {
         }
     }
 
-    private func rowSelection(_ groups: [LiveWorkGroup]) -> Binding<LiveWorkItem.ID?> {
-        let rows = groups.flatMap(\.rows)
+    private func rowSelection(_ groups: [LiveWorkGroup], _ usages: [LiveUsage]) -> Binding<LiveWorkItem.ID?> {
+        let items = groups.flatMap(\.rows).map(\.item) + usages.flatMap { usage in
+            usage.shown.map(LiveWorkItem.use) + [.others(usage.host), .quiet(usage.host)]
+        }
         return Binding { selection?.id } set: { id in
             if let id {
-                selection = rows.first { $0.id == id }?.item
-            } else if let current = selection?.id, rows.contains(where: { $0.id == current }) {
+                selection = items.first { $0.id == id }
+            } else if let current = selection?.id, items.contains(where: { $0.id == current }) {
                 selection = nil
             }
             // Otherwise the row ended and the list let go of it. The inspector
@@ -318,26 +343,83 @@ struct LiveWorkFleet: View {
     }
 
     @ViewBuilder
-    private func list(_ groups: [LiveWorkGroup]) -> some View {
-        if groups.isEmpty, awaitsReadings {
+    private func list(_ groups: [LiveWorkGroup], _ usages: [LiveUsage]) -> some View {
+        if groups.isEmpty, usages.isEmpty, awaitsReadings {
             // An empty list is a claim about the machines. Wait until they answer.
             ProgressView("Reading the machines…").frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if groups.isEmpty {
+        } else if groups.isEmpty, usages.isEmpty {
             ContentUnavailableView("No active work", systemImage: "moon.zzz",
-                                   description: Text("Sessions and checks appear here when they start or need you."))
+                                   description: Text("What each machine is doing appears here when it answers."))
         } else {
-            List(selection: rowSelection(groups)) {
-                ForEach(groups) { group in
-                    Section(group.host.name) {
-                        ForEach(group.rows) { row in
-                            LiveWorkRowView(row: row, arrived: arrivals.contains(row.id.sortKey)).tag(row.id)
+            let attention = groups.flatMap { group in group.rows.filter { $0.tone == .attention }.map { (group.host, $0) } }
+            List(selection: rowSelection(groups, usages)) {
+                if !attention.isEmpty {
+                    Section("Needs you") {
+                        ForEach(attention, id: \.1.id) { host, row in
+                            LiveWorkRowView(row: row, arrived: arrivals.contains(row.id.sortKey), host: host).tag(row.id)
                         }
+                    }
+                }
+                ForEach(LiveWorkHost.allCases) { host in
+                    let usage = usages.first { $0.host == host }
+                    // A measured session is already a row with a figure, or one
+                    // of the quiet ones. Unmeasured, its state is all there is.
+                    let rows = (groups.first { $0.host == host }?.rows ?? []).filter {
+                        guard $0.tone != .attention else { return false }
+                        if usage != nil, case .agent = $0.item { return false }
+                        return true
+                    }
+                    if usage != nil || !rows.isEmpty {
+                        Section {
+                            if let usage { ranked(usage) }
+                            ForEach(rows) { row in
+                                LiveWorkRowView(row: row, arrived: arrivals.contains(row.id.sortKey)).tag(row.id)
+                            }
+                        } header: { header(host, usage) }
                     }
                 }
             }
             .listStyle(.inset)
             .focused($listFocused)
-            .accessibilityLabel("Active work")
+            .accessibilityLabel("What is using each machine")
+        }
+    }
+
+    private func header(_ host: LiveWorkHost, _ usage: LiveUsage?) -> some View {
+        HStack {
+            Text(host.name)
+            Spacer()
+            if let usage {
+                Text(usage.basis == .cpu ? "\(usage.total.machineShare) CPU" : "Low on memory · \(usage.total.machineShare) in use")
+                    .monospacedDigit()
+                    .help("Measured over two seconds at \(usage.measuredAt.formatted(date: .omitted, time: .standard)). The rows add up to this. The meter above is live.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func ranked(_ usage: LiveUsage) -> some View {
+        ForEach(usage.shown) { row in
+            LiveUseRowView(row: row, basis: usage.basis).tag(LiveWorkItem.ID.use(row.id))
+        }
+        HStack(spacing: 8) {
+            Image(systemName: "ellipsis.circle").foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
+            Text(usage.shown.isEmpty ? "Nothing stands out" : "Everything else")
+            Spacer(minLength: 8)
+            LiveUseFigures(share: usage.othersShare, bytes: usage.othersBytes, basis: usage.basis)
+        }
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .combine)
+        .tag(LiveWorkItem.ID.others(usage.host))
+        if !usage.quiet.isEmpty {
+            Label {
+                Text("\(usage.quiet.count) \(usage.quiet.count == 1 ? "agent" : "agents") working, using little \(usage.basis == .cpu ? "CPU" : "memory")")
+                    .foregroundStyle(.secondary)
+            } icon: {
+                Image(systemName: "waveform").foregroundStyle(.tint).frame(width: 20)
+            }
+            .padding(.vertical, 3)
+            .tag(LiveWorkItem.ID.quiet(usage.host))
         }
     }
 
@@ -357,21 +439,41 @@ struct LiveWorkFleet: View {
             let unavailable = unavailableSources.contains(current.source)
                 || (current.job != nil && unavailableSources.contains("checks"))
             return (.check(current), nil, recent != nil && !feedPaused && !unavailable)
-        case .machine(let host):
+        case .use(let row):
+            let fresh = usage(row.host).flatMap { ($0.shown + $0.others).first { $0.id == row.id } }
+            return (.use(fresh ?? row), machine(row.host), fresh != nil)
+        case .machine(let host), .others(let host), .quiet(let host):
             let machine = machine(host)
             return (item, machine, machine?.state == .live)
         }
     }
 
     @ViewBuilder
-    private var inspector: some View {
+    private func inspector(_ usages: [LiveUsage]) -> some View {
         if let selection {
             let detail = current(selection)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     switch detail.item {
                     case .agent(let row):
-                        LiveSessionDetail(row: row, machine: detail.machine, isCurrent: detail.isCurrent)
+                        let rows = usages.flatMap { $0.shown + $0.others }
+                        LiveSessionDetail(row: row, machine: detail.machine, isCurrent: detail.isCurrent,
+                                          use: rows.first { $0.session?.id == row.id })
+                    case .use(let row):
+                        let startedBy = usages.first { $0.host == row.host }.flatMap { usage in
+                            row.use.startedBy.flatMap { pid in (usage.shown + usage.others).first { $0.use.pid == pid } }
+                        }?.title
+                        if let session = row.session {
+                            LiveSessionDetail(row: session, machine: detail.machine, isCurrent: detail.isCurrent, use: row)
+                        } else {
+                            LiveUseOnlyDetail(row: row, startedBy: startedBy, isCurrent: detail.isCurrent)
+                        }
+                    case .others(let host):
+                        LiveOthersDetail(host: host, usage: usages.first { $0.host == host })
+                    case .quiet(let host):
+                        LiveQuietDetail(host: host, sessions: usages.first { $0.host == host }?.quiet ?? []) {
+                            self.selection = .agent($0)
+                        }
                     case .check(let event):
                         LiveCheckDetail(event: event, record: event.job.flatMap { checkRecords[$0] }, isCurrent: detail.isCurrent)
                         if let job = event.job {
@@ -379,7 +481,7 @@ struct LiveWorkFleet: View {
                         }
                     case .machine(let host):
                         LiveMachineDetail(
-                            host: host, machine: detail.machine,
+                            host: host, machine: detail.machine, usage: usages.first { $0.host == host },
                             alsoRunning: machineActivity[host.rawValue]?.labels ?? [],
                             advice: advice(for: host),
                             recent: sessions(host, current: false).sorted { $0.session.updatedAt > $1.session.updatedAt }
@@ -496,6 +598,8 @@ private struct LiveMachineStrip: View {
 private struct LiveWorkRowView: View {
     let row: LiveWorkRowModel
     let arrived: Bool
+    /// Given where the section does not already say which machine this is on.
+    var host: LiveWorkHost?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -510,7 +614,7 @@ private struct LiveWorkRowView: View {
             LiveProjectIcon(project: row.project, size: 18).frame(width: 20)
             Text(row.title).lineLimit(1)
             Spacer(minLength: 8)
-            Label(row.status, systemImage: row.symbol)
+            Label(host.map { "\(row.status) · \($0.name)" } ?? row.status, systemImage: row.symbol)
                 .labelStyle(LiveStatusLabelStyle(tint: tint))
                 .font(.callout)
                 // The title gives way first. A clipped status says nothing.
