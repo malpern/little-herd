@@ -1,5 +1,15 @@
 # Little Herd — handoff
 
+**Dec 24 · The overload badge needs a busy processor, not only a queue.** The Mini
+showed 35 jobs a core with 48% of its processor idle, which the badge would call
+overloaded.
+- **It now takes four jobs a core and 70% busy, for two minutes.** It clears a
+  minute after either drops: under two jobs a core, or under 50% busy. Memory is
+  unchanged.
+- Busy is averaged over the last minute, as load is. Replaying four days of `herd`
+  history cut the Mini from 161 marked minutes to 60 and the Air from 239 to 171.
+- `debugQueuedPerCore` counts as fully busy, so it still shows the item by itself.
+
 **Dec 24 · The CPU page adds up, and the session probe costs half as much.** Micah
 asked whether the list really showed what was using 100% of the Mini. It did not:
 twenty `ps` rows came to about a third.
