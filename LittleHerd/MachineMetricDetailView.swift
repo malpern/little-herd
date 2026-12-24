@@ -196,8 +196,10 @@ struct MachineProcessPane: View {
             title: "WHAT\u{2019}S RUNNING",
             series: machine.series(for: .cpu),
             summary: machine.state == .live
-                ? machine.cpu.value.map {
-                    Text($0 / 100, format: .percent.precision(.fractionLength(0)))
+                ? machine.cpu.value.map { value in
+                    breakdown == nil
+                        ? Text(value / 100, format: .percent.precision(.fractionLength(0)))
+                        : Text(CPUBreakdown.now(value))
                 }
                 : nil,
             emptyMessage: activities.isEmpty && breakdown == nil ? unavailableMessage(for: machine) : nil,
@@ -269,6 +271,9 @@ struct CPUBreakdownRows: View {
     let cores: Int
 
     var body: some View {
+        Text(breakdown.caption)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
         ForEach(breakdown.rows) { row in
             MetricDetailRow(
                 symbolName: row.symbolName,
@@ -280,13 +285,6 @@ struct CPUBreakdownRows: View {
             )
             .help(Text(row.explanation ?? row.subtitle ?? row.title))
         }
-        // The figure above moves every few seconds and this list every thirty,
-        // so they can differ. Saying when is what makes that two readings
-        // rather than a sum that does not work.
-        Text("Adds up to \(breakdown.total.machineShare), measured at \(breakdown.measuredAt, format: .dateTime.hour().minute().second())")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .padding(.top, 4)
     }
 
     private func detail(of row: CPUBreakdown.Row) -> String {

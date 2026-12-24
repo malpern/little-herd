@@ -1,5 +1,13 @@
 # Little Herd — handoff
 
+**Dec 24 · The CPU page says when each of its two totals is from.** The Mini showed
+57% beside the chart and "Adds up to 70%" under the list. Both were right: the
+first moves every few seconds and the list every thirty.
+- The chart's figure now reads "57% now", and "70% at 1:50:48 PM, made up of:"
+  sits above the list instead of below it, where it had to be scrolled to.
+- They still differ. Making them match would mean showing an old figure as the
+  current one, or scaling rows to a total nobody measured.
+
 **Dec 24 · A move asks before it changes Claude account.** A moved session carries
 on under whatever account the destination is signed in to, and nothing said so.
 - **`AccountCrossing` compares organisation ids.** A machine's comes from
