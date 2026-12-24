@@ -101,6 +101,19 @@ struct MachineUseTests {
         #expect(abs(list.rows[3].share - 49) < 0.5)
     }
 
+    /// A row called "unknown" at 4% told nobody anything.
+    @Test(arguments: [["T 50 4"], []])
+    func aProgramGoneBeforeItsNameWasReadIsShortLived(whole: [String]) throws {
+        let uses = try measure(["W 2"] + whole + [
+            "B 40 0:00.00", "B 50 0:00.00",
+            "A 40 1 1000 0:01.00 /Applications/Dia.app/Contents/MacOS/Dia", "A 50 1 1000 0:01.00 grep", "N 40 Dia",
+        ])
+        #expect(!uses.contains { $0.name == "unknown" })
+        #expect(uses.first { $0.kind == .app }?.cpuPercent == 50)
+        // 50 it was seen using, and whatever the machine did that nothing did.
+        #expect(uses.first { $0.kind == .system }?.cpuPercent == (whole.isEmpty ? 50 : 150))
+    }
+
     @Test
     func aConversationIsNamedOnTheCPUPageAndNoReadingIsNotAnIdleMachine() throws {
         let title = session("Fix the parser", id: "claude:abc").session
