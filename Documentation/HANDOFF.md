@@ -1,5 +1,15 @@
 # Little Herd — handoff
 
+**Dec 24 · The update-signing key left the Mini's login keychain.** 0.1.100 was
+built there a day earlier; why the key went is not known. 0.1.101 stopped after
+notarization without saying why, because Sparkle's tool prints its errors where
+the script was reading the signature. It was finished by hand with
+`SPARKLE_PRIVATE_KEY` from the encrypted store, which reproduced 0.1.100's
+published signature exactly. `scripts/sparkle-sign` now tries the keychain, then
+the store, checks every signature against the key pinned in `Info.plist`, and is
+tried on a scrap file before a release starts. **Never run `generate_keys`**: a
+new key strands every installed copy.
+
 **Dec 24 · Work Placement answers first.** Shipped in
 0.1.101, on day four of the Dec 21 to 25 trial, so the Dec 26 review should read
 suggestions before and after it separately. Micah found the machine-first list still too much when little was
