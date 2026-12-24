@@ -1,5 +1,23 @@
 # Little Herd — handoff
 
+**Dec 24 · The CPU page adds up, and the session probe costs half as much.** Micah
+asked whether the list really showed what was using 100% of the Mini. It did not:
+twenty `ps` rows came to about a third.
+- **The CPU page now uses the `machine_use` reading Live already had**
+  (`CPUBreakdown`): each agent with what it started, apps, then "Small processes"
+  and "System and short-lived processes", and a line saying what it adds up to
+  and when it was measured. A machine that sends no such reading keeps the old list.
+- **A program that starts and ends between the two readings cannot be charged to
+  whoever started it.** `ps` never sees it. It is in the last row, by design.
+- **The probe's cost was macOS `grep`**, about 150 MB a second over transcripts of
+  up to 100 MB. `little_herd_lines` uses perl, checked line for line against grep
+  on 18 real files. One pass on the Mini went from 14 to 6 seconds of CPU, so there
+  is no cache of unchanged files to keep right. `top`, for memory footprints, is
+  now the largest single piece at about one second.
+- **Two copies with the `.dev` identifier look like one app** to screen tools,
+  which show the older one's windows. Check which process owns the window before
+  believing what it shows.
+
 **Dec 24 · A red menu bar item when this Mac is overloaded.** Micah wanted to
 know without clicking that the Mac in front of them has too much queued. The
 item now has three settings: Always, Only when this Mac is overloaded (the

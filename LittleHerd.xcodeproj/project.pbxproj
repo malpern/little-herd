@@ -214,6 +214,7 @@
 		D8DFEA05123844483DAF9171 /* SynologyDSMTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF6E8B58BFECC711998639C6 /* SynologyDSMTests.swift */; };
 		D90265E7A563F6351F566FA4 /* RepositoryCheckTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9386B33F3E8A7D3276195B4 /* RepositoryCheckTests.swift */; };
 		D91CA4B85E7162E4DB2649A6 /* LittleHerdApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66BA172D3CC6CD4B8AEBC144 /* LittleHerdApp.swift */; };
+		DAA31643C5E7F8A2D4DD0269 /* CPUBreakdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD85797A63B5E4DC3592BFED /* CPUBreakdown.swift */; };
 		DBC33154702D72F57CE5703A /* MachineMetricDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1818CDEA86A48A63C3A209 /* MachineMetricDetailView.swift */; };
 		DC5192C2783981EBEFB48AFD /* RecedingBarsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AD8447725A42DFF2528EAF4 /* RecedingBarsTests.swift */; };
 		DD9FB7155E07ADB668E00B9E /* DevelopmentBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90A9EB91ECF9751CF2883E8 /* DevelopmentBanner.swift */; };
@@ -401,6 +402,7 @@
 		A777FBB6EC7730A980C2B3A3 /* TransferRemedyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferRemedyTests.swift; sourceTree = "<group>"; };
 		A806960679E41263728E465C /* OverloadMenuBarViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverloadMenuBarViews.swift; sourceTree = "<group>"; };
 		A8E7D7B96F3C77459C1DD141 /* MetricsSampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricsSampler.swift; sourceTree = "<group>"; };
+		AD85797A63B5E4DC3592BFED /* CPUBreakdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CPUBreakdown.swift; sourceTree = "<group>"; };
 		AE0C8992200961B65C6E1A14 /* MachineAccountTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachineAccountTests.swift; sourceTree = "<group>"; };
 		AF5116683456A747005BF658 /* SynologyMetricsSampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SynologyMetricsSampler.swift; sourceTree = "<group>"; };
 		B0A25D8E05197294CF85F80D /* TransferDepartureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferDepartureTests.swift; sourceTree = "<group>"; };
@@ -550,6 +552,7 @@
 				C46E8C156433D6B061659FCA /* CodexRolloutUsage.swift */,
 				EA5375CFAE79B5E5C9087378 /* CompactionThresholdSeeder.swift */,
 				F609256D1E307FFA9E715C45 /* ContainerAttribution.swift */,
+				AD85797A63B5E4DC3592BFED /* CPUBreakdown.swift */,
 				965A795B156AE46A3D239AFB /* CPUOverviewHeaderView.swift */,
 				133A808E3BA4EEA2AF234D6E /* CPUOverviewView.swift */,
 				75AEA2BD4FDDBC0DB466CF07 /* DashboardChrome.swift */,
@@ -938,6 +941,7 @@
 				682AF0CF7AAEA519E939642F /* AgentTransitCard.swift in Sources */,
 				09B3B199E27833D13BCE07D3 /* AppKitContextMenu.swift in Sources */,
 				58521A8BB8088855A0F9DA8D /* BonjourMachineDiscovery.swift in Sources */,
+				DAA31643C5E7F8A2D4DD0269 /* CPUBreakdown.swift in Sources */,
 				5D8BE1402757C64CF32D5855 /* CPUOverviewHeaderView.swift in Sources */,
 				231FCA9BBB2F8387C363203F /* CPUOverviewView.swift in Sources */,
 				E6AB3FC973950F84ED21CCF2 /* ChecksActivity.swift in Sources */,

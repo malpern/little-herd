@@ -779,6 +779,20 @@ nonisolated enum AgentTaskProbe {
     static let shellCommand = #"""
     little_herd_now_ms=$(($(date +%s) * 1000))
     little_herd_active_window_ms=120000
+
+    # The lines of a transcript that match, which is most of what this probe
+    # costs. Transcripts run to a hundred megabytes and the grep on a Mac reads
+    # them at about 150 MB a second, so one pass over a dozen conversations took
+    # ten seconds of a core, every thirty seconds, for each copy of the app.
+    # Perl returns the same lines from the same files in a tenth of the time.
+    # A machine without it still gets its answer from grep.
+    little_herd_lines() {
+      if command -v perl >/dev/null 2>&1; then
+        LC_ALL=C perl -ne 'BEGIN { $p = shift } print if /$p/o' "$1" "$2" 2>/dev/null
+      else
+        grep -E "$1" "$2" 2>/dev/null
+      fi
+    }
     # Sessions that are running *now*, taken from Claude Code's own registry
     # rather than inferred from a file's timestamp.
     #
@@ -899,7 +913,7 @@ nonisolated enum AgentTaskProbe {
       little_herd_rollouts=$(ls -t "$HOME"/.codex/sessions/*/*/*/*.jsonl 2>/dev/null | head -6)
       if [ -n "$little_herd_rollouts" ]; then
         printf '%s\n' "$little_herd_rollouts" | while IFS= read -r rollout; do
-          little_herd_limit_line=$(grep '"primary":{' "$rollout" 2>/dev/null | tail -n 1)
+          little_herd_limit_line=$(little_herd_lines '"primary":[{]' "$rollout" | tail -n 1)
           [ -n "$little_herd_limit_line" ] || continue
           printf '%s\n' "$little_herd_limit_line" | jq -r '
             .payload.rate_limits as $limits |
@@ -1309,9 +1323,8 @@ nonisolated enum AgentTaskProbe {
             # Every TaskCreate must be seen, not just recent ones. taskId is an
             # ordinal into creation order, so truncating the file to a tail drops
             # earlier creates and silently shifts every id onto the wrong task.
-            # grep keeps this cheap: it is a few milliseconds even on a 38 MB
-            # transcript, and only matching lines reach jq.
-            claude_progress=$(grep -E '"(TaskCreate|TaskUpdate)"' "$claude_file" 2>/dev/null | jq -r '
+            # Only matching lines reach jq, which is what keeps this cheap.
+            claude_progress=$(little_herd_lines '"(TaskCreate|TaskUpdate)"' "$claude_file" | jq -r '
               .message.content[]? |
               select(.type? == "tool_use") |
               if .name == "TaskCreate" then
@@ -1373,10 +1386,10 @@ nonisolated enum AgentTaskProbe {
             # shows: a title the user set, else the one the model wrote. Whole
             # file rather than the tail, because a title set early must not
             # expire out of view.
-            claude_title=$(grep -o '"customTitle":"[^"]*"' "$claude_file" 2>/dev/null \
+            claude_title=$(little_herd_lines '"customTitle":"[^"]*"' "$claude_file" | tail -n 1 | grep -o '"customTitle":"[^"]*"' \
               | tail -n 1 | sed 's/^"customTitle":"//; s/"$//')
             if [ -z "$claude_title" ]; then
-              claude_title=$(grep -o '"aiTitle":"[^"]*"' "$claude_file" 2>/dev/null \
+              claude_title=$(little_herd_lines '"aiTitle":"[^"]*"' "$claude_file" | tail -n 1 | grep -o '"aiTitle":"[^"]*"' \
                 | tail -n 1 | sed 's/^"aiTitle":"//; s/"$//')
             fi
             claude_title64=$(printf '%s' "$claude_title" | base64 | tr -d '\n')

@@ -80,6 +80,39 @@ struct MachineUseTests {
         #expect(abs(uses.reduce(0) { $0 + $1.cpuPercent } - 100) < 0.2)
     }
 
+    /// The defect: a Mac at 100% whose list came to a third of that.
+    @Test
+    func theCPUPageAccountsForTheWholeMachine() throws {
+        let uses = try measure([
+            "W 2", "T 90 4",
+            "B 11 0:05.00", "B 12 0:10.00", "B 40 0:00.00", "B 41 0:00.00", "B 42 0:00.00",
+            "A 11 1 1000 0:05.20 \(Self.claude)",
+            "A 12 11 1000 0:12.00 /usr/bin/swift-frontend -c",
+            "A 40 1 1000 0:01.00 /Applications/Dia.app/Contents/MacOS/Dia",
+            "A 41 1 1000 0:00.02 /usr/libexec/tiny", "A 42 1 300000 0:00.04 /usr/libexec/large",
+            "N 11 claude", "N 12 swift-frontend", "N 40 Dia", "N 41 tiny", "N 42 large",
+        ])
+        let list = try #require(CPUBreakdown(usage: MachineUsage(uses: uses, measuredAt: .now), cores: 4, sessions: []))
+        #expect(abs(list.total - 90) < 0.2)
+        #expect(list.rows.map(\.title) == ["Claude Code", "Dia", "Small processes", "System and short-lived processes"])
+        // The compiler is charged to the agent that started it.
+        #expect(abs(list.rows[0].cores - 1.1) < 0.01)
+        #expect(list.rows[0].subtitle == "Mostly swift-frontend")
+        #expect(abs(list.rows[3].share - 49) < 0.5)
+    }
+
+    @Test
+    func aConversationIsNamedOnTheCPUPageAndNoReadingIsNotAnIdleMachine() throws {
+        let title = session("Fix the parser", id: "claude:abc").session
+        let usage = MachineUsage(uses: [use(.claude, 140, pid: 1, session: "abc"), use(.claude, 60, pid: 2, session: "abc")],
+                                 measuredAt: .now)
+        let list = try #require(CPUBreakdown(usage: usage, cores: 10, sessions: [title]))
+        #expect(list.rows.map(\.title) == ["Fix the parser"])
+        #expect(list.rows.first?.share == 20)
+        #expect(CPUBreakdown(usage: nil, cores: 10, sessions: []) == nil)
+        #expect(CPUBreakdown(usage: usage, cores: nil, sessions: []) == nil)
+    }
+
     @Test
     func oneConversationInTwoWindowsIsOneRow() {
         let usage = live([use(.claude, 140, pid: 1, session: "abc"), use(.claude, 140, pid: 2, session: "abc")],

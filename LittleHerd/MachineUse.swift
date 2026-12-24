@@ -39,6 +39,18 @@ nonisolated struct MachineUse: Equatable, Identifiable, Sendable {
 nonisolated struct MachineUsage: Equatable, Sendable {
     let uses: [MachineUse]
     let measuredAt: Date
+
+    /// One conversation open in two windows is one thing to a person.
+    var byConversation: [MachineUse] {
+        var merged: [MachineUse] = []
+        for use in uses {
+            if use.sessionID != nil, let index = merged.firstIndex(where: { $0.id == use.id }) {
+                merged[index].cpuPercent += use.cpuPercent
+                merged[index].bytes += use.bytes
+            } else { merged.append(use) }
+        }
+        return merged
+    }
 }
 
 nonisolated enum MachineUseProbe {
@@ -156,7 +168,7 @@ nonisolated enum MachineUseProbe {
       # The kernel is in no process list, and neither is a program that came and
       # went between the readings. Together they are often a fifth of a busy Mac.
       unseen = whole - accounted * scale
-      if (unseen > 0.05) printf "machine_use=system\t\t\t%.1f\t\t\t0\t\tSystem and brief programs\n", unseen
+      if (unseen > 0.05) printf "machine_use=system\t\t\t%.1f\t\t\t0\t\tSystem and short-lived processes\n", unseen
     }
     """#
 

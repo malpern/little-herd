@@ -65,14 +65,7 @@ struct LiveUsage {
         let basis: Basis = short && capacity != nil ? .memory : .cpu
         self.basis = basis
 
-        // One conversation open in two windows is one thing to a person.
-        var uses: [MachineUse] = []
-        for use in usage?.uses ?? [] {
-            if use.sessionID != nil, let index = uses.firstIndex(where: { $0.id == use.id }) {
-                uses[index].cpuPercent += use.cpuPercent
-                uses[index].bytes += use.bytes
-            } else { uses.append(use) }
-        }
+        let uses = usage?.byConversation ?? []
 
         // Programs hold more than the machine has once the system compresses
         // and swaps, so a share is of whichever is larger.
@@ -170,7 +163,7 @@ struct LiveUsage {
         return line.isEmpty ? nil : line
     }
 
-    private static func naming(_ use: MachineUse) -> (title: String, subtitle: String?) {
+    static func naming(_ use: MachineUse) -> (title: String, subtitle: String?) {
         let mostly = use.mostly.map { "Mostly \($0)" }
         switch use.kind {
         case .claude:
@@ -253,16 +246,26 @@ struct LiveUseIcon: View {
             switch row.use?.kind {
             case .claude: AgentProviderIcon(provider: .claude, size: size)
             case .codex, nil: AgentProviderIcon(provider: .codex, size: size)
-            case .vm: symbol("macwindow.on.rectangle").foregroundStyle(.secondary)
-            case .ci: symbol("checklist").foregroundStyle(.secondary)
-            case .app: symbol(appSymbol).foregroundStyle(.secondary)
-            case .rest, .system: symbol("gearshape").foregroundStyle(.secondary)
+            case .vm, .ci, .app, .rest, .system:
+                symbol(row.use?.symbolName ?? "macwindow").foregroundStyle(.secondary)
             }
         }
     }
 
-    private var appSymbol: String {
-        switch row.title {
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name).accessibilityHidden(true)
+    }
+}
+
+extension MachineUse {
+    var symbolName: String {
+        switch kind {
+        case .vm: return "macwindow.on.rectangle"
+        case .ci: return "checklist"
+        case .rest, .system: return "gearshape"
+        case .claude, .codex, .app: break
+        }
+        return switch LiveUsage.plainName(name) {
         case "Spotlight indexing": "magnifyingglass"
         case "Screen drawing": "display"
         case "Screen sharing to another device": "rectangle.on.rectangle"
@@ -270,10 +273,6 @@ struct LiveUseIcon: View {
         case "Sound": "speaker.wave.2"
         default: "macwindow"
         }
-    }
-
-    private func symbol(_ name: String) -> some View {
-        Image(systemName: name).accessibilityHidden(true)
     }
 }
 
