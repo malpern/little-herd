@@ -30,12 +30,19 @@ derived=${derived:A}
 
 die() { print -u2 "debug-app: $1"; exit 1 }
 
-security find-identity -v -p codesigning | grep -q "Developer ID Application: .*($team)" \
+# Command output is read in full before it is searched. Under pipefail, `grep -q`
+# stops at its match and the command feeding it can then count as failed.
+identities=$(security find-identity -v -p codesigning)
+[[ $identities == *"Developer ID Application: "*"($team)"* ]] \
   || die "no Developer ID Application certificate for team $team; use plain xcodebuild"
 
 # One heavy build at a time per slot, where the machine has that tool.
 slot=()
 command -v build-slot >/dev/null && slot=(build-slot)
+
+app="$derived/Little Herd Dev.app"
+running=$(/bin/ps -axwwo comm=)
+[[ $running != *"$app/Contents/MacOS/"* ]] || die "quit the running $app first"
 
 cd "$root"
 mkdir -p "$derived"
@@ -48,9 +55,14 @@ $slot xcodebuild -project LittleHerd.xcodeproj -scheme LittleHerd -configuration
   build > "$log" 2>&1 \
   || { grep -E 'error:' "$log" | head -20 >&2 || true; die "build failed; see $log" }
 
-app="$derived/Build/Products/Debug/Little Herd.app"
+built="$derived/Build/Products/Debug/Little Herd.app"
+# macOS shows an app by its file name in places, so the copy to open is named
+# for what it is. The build product keeps its name because the tests look for it.
+rm -rf "$app"
+ditto "$built" "$app"
 codesign --verify --deep --strict "$app" || die "the built app's signature does not verify"
-codesign -dv "$app" 2>&1 | grep -q "^TeamIdentifier=$team$" \
+signature=$(codesign -dv "$app" 2>&1)
+[[ $signature == *"TeamIdentifier=$team"* ]] \
   || die "the built app is not signed by team $team"
 "$root/scripts/unregister-stray-copies" --debug "$app"
 print "$app"

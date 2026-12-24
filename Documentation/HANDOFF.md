@@ -11,7 +11,10 @@ identity, `com.malpern.LittleHerd.dev`, signed with the Developer ID, and
 unregisters other worktrees' debug builds unless they are running. Measured
 across a source change: the code hash changed and the signing requirement did
 not. The build's UUID changes too, so macOS may still ask a rebuilt debug app
-about the local network.
+about the local network. Test builds are named Little Herd Dev, but Add Secret
+still finds the installed app's Local Network row ambiguous: macOS has saved
+allowed entries for old builds by path (two DerivedData folders and the
+`machine-first-live` worktree), all shown as Little Herd.
 
 **Dec 23 · Suggestion ledger contention.** Ubuntu CI found a SQLite lock
 while concurrent hooks wrote suggestions. The hook now waits briefly for the

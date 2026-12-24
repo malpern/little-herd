@@ -38,7 +38,7 @@ keychain without thinking about what macOS will ask the user.
 identifier for a test copy.** To macOS each new identifier is a new app that asks
 for its permissions again, and a build without a real signature is a new app
 every time it is built. The script keeps one signed identity,
-`com.malpern.LittleHerd.dev`. If the installed app keeps asking about the local
+`com.malpern.LittleHerd.dev`, shown as Little Herd Dev. If the installed app keeps asking about the local
 network, run `scripts/unregister-stray-copies`.
 
 **Commit early and push.** A worktree was once deleted mid-session with
