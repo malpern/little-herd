@@ -44,7 +44,8 @@ struct MachineUseTests {
         // after the first reading.
         #expect(abs(agent.cpuPercent - 100) < 0.2)
         #expect(agent.mostly == "swift-frontend")
-        #expect(agent.bytes == 200 * 1_048_576 + 1_073_741_824 + 1000 * 1024)
+        let held: Double = [209_715_200, 1_073_741_824, 1_024_000].reduce(0, +)
+        #expect(agent.bytes == held)
         #expect(abs(uses.reduce(0) { $0 + $1.cpuPercent } - 200) < 0.5)
     }
 

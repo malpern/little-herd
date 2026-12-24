@@ -306,7 +306,7 @@ struct LiveNowView: View {
             HStack {
                 Text(machine.causes.isEmpty ? "Running on \(machine.host.name)" : "Also running on \(machine.host.name)").font(.headline)
                 Spacer()
-                Button("Done") { opened = nil }.buttonStyle(.link)
+                Button("Done") { opened = nil }.buttonStyle(.link).accessibilityLabel("Close \(machine.host.name)’s list")
             }
             LivePanel {
                 if let usage = machine.usage, usage.measuredAt != nil {
@@ -461,9 +461,10 @@ struct LiveCauseRow: View {
                 .padding(16).frame(width: 300)
             }
             switch action {
-            case .lab(let open): Button("Show", action: open)
+            case .lab(let open): Button("Show", action: open).accessibilityLabel("Show \(row.title)")
             case .move(let refusal, let options, let start):
                 Button("Move…") { showsMove = true }
+                    .accessibilityLabel("Move \(row.title)")
                     .popover(isPresented: $showsMove, arrowEdge: .bottom) {
                         LiveMovePopover(row: row, refusal: refusal, options: options) { showsMove = false; start($0) }
                     }
@@ -497,6 +498,7 @@ struct LiveMovePopover: View {
                         Image(systemName: option.fit == .ready ? "checkmark.circle.fill" : option.fit == .needsSetup ? "wrench.and.screwdriver" : "xmark.circle")
                             .foregroundStyle(option.fit == .ready ? Color.green : .secondary)
                             .frame(width: 18)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(option.host.name)
                             Text(option.reason).font(.callout).foregroundStyle(.secondary)
@@ -504,6 +506,7 @@ struct LiveMovePopover: View {
                         Spacer(minLength: 12)
                         if let machine = option.machine, option.fit != .no {
                             Button(option.fit == .ready ? "Move" : "Set Up and Move") { start(machine) }
+                                .accessibilityLabel(option.fit == .ready ? "Move to \(option.host.name)" : "Set up \(option.host.name) and move")
                         }
                     }
                 }
@@ -540,7 +543,7 @@ private struct LiveTaskRow<Icon: View>: View {
                 Text(detail).font(.callout).foregroundStyle(isTrouble ? Color.orange : .secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Button(button, action: action)
+            Button(button, action: action).accessibilityLabel("\(button) \(title)")
         }
         .accessibilityElement(children: .contain)
     }
