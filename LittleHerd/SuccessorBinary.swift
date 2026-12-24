@@ -36,7 +36,7 @@ nonisolated enum SuccessorBinary {
             "/.local/bin/claude",
             "/.claude/local/claude",
             "/claude.app/Contents/MacOS/claude",
-            // linux's only Claude, installed by mise. `latest` is mise's own
+            // linux's Claude when it was installed by mise. `latest` is mise's own
             // symlink to the newest version, so the path survives upgrades.
             // Run over plain ssh on linux, 15 November: 2.1.325 answered.
             "/.local/share/mise/installs/claude/latest/claude",
@@ -55,6 +55,10 @@ nonisolated enum SuccessorBinary {
     ) -> String? {
         guard reportedPath.hasPrefix("/"), !reportedPath.contains("..") else { return nil }
         if provider == .codex && CodexInstallationPaths.applicationBundles.contains(reportedPath) {
+            return reportedPath
+        }
+        // The whole path, not a suffix: `/tmp/usr/bin/claude` is not this.
+        if provider == .claude && reportedPath == ClaudeInstallationPaths.linuxPackage {
             return reportedPath
         }
         return allowedSuffixes[provider]?.contains(where: { reportedPath.hasSuffix($0) }) == true

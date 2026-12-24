@@ -102,7 +102,19 @@ struct SuccessorBinaryBundleTests {
         #expect(SuccessorBinary.accept(Self.mini, for: .codex) == nil)
     }
 
-    /// linux's only Claude is mise's, reached through mise's `latest` link.
+    /// linux's Claude is a system package now, run over plain ssh on
+    /// 24 December. Accepted as that exact path and nothing ending in it.
+    @Test
+    func linuxsPackagedClaudeIsFoundAndAcceptedExactly() {
+        let path = "/usr/bin/claude"
+        #expect(SuccessorBinary.accept(path, for: .claude) == path)
+        #expect(SuccessorBinary.accept("/tmp/usr/bin/claude", for: .claude) == nil)
+        #expect(SuccessorBinary.accept(path, for: .codex) == nil)
+        #expect(AgentTaskProbe.shellCommand.contains("little_herd_agent_version claude \"\(path)\""))
+        #expect(TransferDriver.retireCommand(sessionIdentifier: "x").contains("\"\(path)\""))
+    }
+
+    /// linux's Claude under mise, reached through mise's `latest` link.
     @Test
     func linuxsMiseClaudeIsAccepted() {
         let path = "/home/malpern/.local/share/mise/installs/claude/latest/claude"

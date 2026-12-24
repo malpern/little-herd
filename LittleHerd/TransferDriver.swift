@@ -599,7 +599,7 @@ nonisolated extension TransferDriver {
                 break
         claude = None
         for c in (home + "/.local/share/mise/installs/claude/latest/claude", "/opt/homebrew/bin/claude",
-                  "/usr/local/bin/claude", home + "/.local/bin/claude"):
+                  "/usr/local/bin/claude", "\(ClaudeInstallationPaths.linuxPackage)", home + "/.local/bin/claude"):
             if os.access(c, os.X_OK) and (not c.endswith("/.local/bin/claude") or os.path.islink(c)):
                 claude = c
                 break
