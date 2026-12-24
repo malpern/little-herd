@@ -48,52 +48,42 @@ struct LabBoard: View {
 
     private func labContent(_ reading: LabSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            header(reading)
-            ForEach(reading.lanes) { lane in
+            PageVerdict(title: verdict(reading).0, detail: verdict(reading).1)
+            ForEach(reading.lanes.filter { isUsed($0, in: reading) }) { lane in
                 laneCard(lane, in: reading)
             }
-            admission(reading)
-            health(reading.health)
-        }
-        .padding(18)
-        .frame(maxWidth: 460)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func header(_ reading: LabSnapshot) -> some View {
-        let open = reading.lanes.reduce(0) { $0 + $1.open }
-        let total = reading.lanes.reduce(0) { $0 + $1.limit }
-        return HStack(spacing: 10) {
-            MachineAvatarView(avatar: .calfMini, size: 36).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Mac mini").font(.headline).accessibilityAddTraits(.isHeader)
-                if unavailable {
-                    Label("Last known state", systemImage: "clock").foregroundStyle(.orange)
-                } else {
-                    Text("\(open) of \(total) lanes open")
-                        .foregroundStyle(.secondary).contentTransition(.numericText())
-                }
-            }
-            Spacer()
-            if let load = miniCPU {
-                HStack(spacing: 7) {
-                    VStack(alignment: .trailing, spacing: 3) {
-                        Text(load / 100, format: .percent.precision(.fractionLength(0)))
-                            .font(.title3.weight(.semibold).monospacedDigit())
-                        Text("Mini CPU").font(.caption).foregroundStyle(.secondary)
-                    }
-                    SegmentedThermometer(value: load, blockWidth: 18, blockHeight: 3, spacing: 1.5)
-                }
-                .help("Total Mac mini CPU across the lab, development, and other work")
-                .accessibilityElement(children: .combine)
+            if !reading.waiting.isEmpty { admission(reading) }
+            if reading.health.needsAttention { health(reading.health) }
+            DisclosureGroup("Lab details") {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(reading.lanes) { LabeledContent($0.name, value: "\($0.open) of \($0.limit) free") }
+                    if !reading.health.needsAttention { health(reading.health) }
+                }.padding(.top, 8)
             }
         }
+        .padding(24)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
     }
 
-    private var miniCPU: Double? {
-        monitor?.machines.first {
-            $0.state == .live && LiveWorkHost(configuration: $0.configuration) == .mini
-        }?.cpu.value.flatMap { $0.isFinite ? min(max($0, 0), 100) : nil }
+    private func isUsed(_ lane: LabSnapshot.Lane, in reading: LabSnapshot) -> Bool {
+        reading.guests.contains { $0.provider == lane.provider } || reading.admitting.contains { $0.provider == lane.provider }
+    }
+
+    private func verdict(_ reading: LabSnapshot) -> (String, String) {
+        let running = reading.guests.count(where: \.countsTowardCapacity)
+        let free = reading.lanes.reduce(0) { $0 + $1.open }
+        let title = switch running {
+        case 0: reading.admitting.isEmpty ? "The lab is empty" : "The lab is starting a Mac"
+        case 1: "One virtual Mac is open"
+        default: "\(running) virtual Macs are open"
+        }
+        if unavailable { return (title, "This is the last known state. The Mini isn’t answering.") }
+        if !reading.waiting.isEmpty {
+            return (title, reading.waiting.count == 1 ? "One request is waiting for room." : "\(reading.waiting.count) requests are waiting for room.")
+        }
+        if reading.health.needsAttention { return (title, "The lab needs a look.") }
+        return (title, free == 0 ? "There’s no room for another." : running == 0 ? "There’s room for \(free)." : "There’s room for \(free) more.")
     }
 
     private func laneCard(_ lane: LabSnapshot.Lane, in snapshot: LabSnapshot) -> some View {
@@ -104,7 +94,7 @@ struct LabBoard: View {
                 Label(lane.name, systemImage: lane.provider == "tart" ? "macwindow" : "macwindow.on.rectangle")
                     .font(.headline)
                 Spacer()
-                Text("\(lane.open) open")
+                Text("\(lane.open) free")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
@@ -114,16 +104,6 @@ struct LabBoard: View {
             }
             ForEach(guests) { guest in
                 guestButton(guest, at: snapshot.at)
-            }
-            ForEach(0..<min(lane.open, 12), id: \.self) { _ in
-                Label("Available", systemImage: "macwindow")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background {
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(.secondary.opacity(0.23), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

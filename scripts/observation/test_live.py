@@ -132,6 +132,10 @@ def check(provider):
         wait, = h["local_events"](air, "air", 105)
         assert wait["lane"] == "full" and wait["target"] == "wait"
         assert wait["waitReasons"] == {"air": ["memory pressure"], "mini": ["VM and CI overlap"]}
+        # A pick keeps why the other Mac was passed over. It says nothing of its own.
+        assert h["wait_reasons"](
+            dict(inspectNext="air", reasons={"air": [], "mini": ["low CPU idle"], "linux": ["outside lane"]}), "full"
+        ) == {"mini": ["low CPU idle"]}
 
         observer = h["H"]
         sample = dict.fromkeys(observer["FIELDS"], 0)

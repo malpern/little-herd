@@ -132,7 +132,8 @@ nonisolated enum AgentProcessOutputParser {
 
 /// Ties processes to the sessions they are running.
 nonisolated enum AgentResourceJoin {
-    /// Matched on the working directory, which is all the two have in common.
+    /// Matched on the session a process registered itself as, and on the working
+    /// directory for one that registered nothing.
     ///
     /// Two sessions started in the same directory cannot be told apart this
     /// way, and rather than attribute one session's cost to both, neither is
@@ -158,10 +159,17 @@ nonisolated enum AgentResourceJoin {
 
     static func attach(
         processes: [AgentProcessSample],
+        usage: MachineUsage? = nil,
         to sessions: [AgentSession]
     ) -> [AgentSession] {
+        let registered = Dictionary(
+            (usage?.uses ?? []).compactMap { use in use.sessionID.flatMap { id in use.pid.map { ($0, id) } } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        // One conversation can be open in two windows, each with its own process.
+        let byIdentifier = Dictionary(grouping: processes.filter { registered[$0.pid] != nil }) { registered[$0.pid]! }
         var byDirectory: [String: [AgentProcessSample]] = [:]
-        for process in processes {
+        for process in processes where registered[process.pid] == nil {
             byDirectory[process.workingDirectory, default: []].append(process)
         }
         var sessionsPerDirectory: [String: Int] = [:]
@@ -171,6 +179,16 @@ nonisolated enum AgentResourceJoin {
         }
 
         return sessions.map { session in
+            if let own = byIdentifier[session.bareIdentifier] {
+                let rates = own.compactMap(\.measuredCPUPercent)
+                return session.consuming(
+                    AgentResourceUsage(
+                        residentBytes: own.reduce(0) { $0 + $1.residentBytes },
+                        cpuSeconds: own.reduce(0) { $0 + $1.cpuSeconds },
+                        measuredCPUPercent: rates.isEmpty ? nil : rates.reduce(0, +)
+                    )
+                )
+            }
             guard let directory = session.workingDirectory,
                   let matches = byDirectory[directory],
                   matches.count == 1,
@@ -280,6 +298,9 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
     /// and the limit is learned per model rather than assumed.
     let model: String?
 
+    /// Agents this one started that have written something in two minutes.
+    let helpers: Int
+
     init(
         id: String,
         provider: AgentTaskProvider,
@@ -294,7 +315,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         workingDirectory: String? = nil,
         resource: AgentResourceUsage? = nil,
         contextWindow: Int? = nil,
-        repo: AgentRepoState? = nil
+        repo: AgentRepoState? = nil,
+        helpers: Int = 0
     ) {
         self.id = id
         self.provider = provider
@@ -310,6 +332,7 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         self.resource = resource
         self.contextWindow = contextWindow
         self.repo = repo
+        self.helpers = helpers
     }
 
     /// The same session with what its checkout says attached.
@@ -328,7 +351,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             workingDirectory: workingDirectory,
             resource: resource,
             contextWindow: contextWindow,
-            repo: repo
+            repo: repo,
+            helpers: helpers
         )
     }
 
@@ -348,7 +372,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             workingDirectory: workingDirectory,
             resource: resource,
             contextWindow: contextWindow,
-            repo: repo
+            repo: repo,
+            helpers: helpers
         )
     }
 
@@ -626,6 +651,7 @@ nonisolated enum MachineAgentSessionBuilder {
 nonisolated struct AgentProbeSnapshot: Equatable, Sendable {
     let tasksByProvider: [AgentTaskProvider: AgentTaskSummary]
     let sessions: [AgentSession]
+    let usage: MachineUsage?
     /// What this machine last saw of the Codex account's limits.
     let codexUsage: AIUsageLimit?
     /// What this account can run and which repositories it has. Nil when the
@@ -636,11 +662,13 @@ nonisolated struct AgentProbeSnapshot: Equatable, Sendable {
     init(
         tasksByProvider: [AgentTaskProvider: AgentTaskSummary],
         sessions: [AgentSession],
+        usage: MachineUsage? = nil,
         codexUsage: AIUsageLimit? = nil,
         destination: DestinationReport? = nil
     ) {
         self.tasksByProvider = tasksByProvider
         self.sessions = sessions
+        self.usage = usage
         self.codexUsage = codexUsage
         self.destination = destination
     }
@@ -659,10 +687,12 @@ nonisolated enum AgentSessionOutputParser {
     private static func parseLine(_ line: Substring) -> AgentSession? {
         let fields = line.split(
             separator: "\t",
-            maxSplits: 14,
+            maxSplits: 15,
             omittingEmptySubsequences: false
         )
-        guard fields.count == 15,
+        // The sixteenth is how many agents it has working for it, which only
+        // Claude Code's transcripts say.
+        guard fields.count == 15 || fields.count == 16,
               fields[0].hasPrefix("agent_session="),
               let provider = AgentTaskProvider(
                   rawValue: String(fields[0].dropFirst("agent_session=".count))
@@ -727,7 +757,8 @@ nonisolated enum AgentSessionOutputParser {
                 ),
             model: fields[13].isEmpty ? nil : String(fields[13]),
             workingDirectory: workingDirectory,
-            contextWindow: Int(fields[14]).flatMap { $0 > 0 ? $0 : nil }
+            contextWindow: Int(fields[14]).flatMap { $0 > 0 ? $0 : nil },
+            helpers: fields.count == 16 ? Int(fields[15]) ?? 0 : 0
         )
     }
 

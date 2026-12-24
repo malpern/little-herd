@@ -115,7 +115,8 @@ struct LiveWorkPlacementTests {
         let passed = try decode(state: "passed", executed: true, count: 7)
 
         #expect(planned.boardCheckTitle == "Observation CLI tests")
-        #expect(planned.boardCheckStatus == "Linux planned")
+        #expect(planned.boardCheckStatus == "Waiting for approval")
+        #expect(planned.plannedDestination == "Linux")
         #expect(planned.boardHost == .air)
         #expect(started.startedRemotely(since: planned))
         #expect(passed.boardHost == .linux)
@@ -167,6 +168,26 @@ struct LiveWorkPlacementTests {
         #expect(running.boardHost == .mini)
     }
 
+    @Test
+    func checksPutWhatNeedsAPersonFirstAndLeaveAdviceOut() throws {
+        let planned = try event(id: "planned", state: "planned", executed: false)
+        let queued = try event(id: "queued", state: "queued", executed: false)
+        let moved = try event(id: "moved", state: "running", executed: true)
+        let advice = try event(id: "advice", state: nil, executed: nil, job: nil)
+
+        let rows = LiveWorkRowModel.checks(in: [advice, queued, moved, planned], sampledAt: 123)
+        #expect(rows.map(\.id) == ["planned", "moved", "queued"])
+        #expect(rows.map(\.status) == ["Waiting for approval", "Running", "Queued for Mini"])
+        #expect(rows.map(\.needsApproval) == [true, false, false])
+    }
+
+    @Test
+    func aRecentFailureStaysOnTheListUntilItIsHistory() throws {
+        let failed = try event(state: "failed", executed: true)
+        #expect(failed.belongsOnMachineBoard(at: failed.at + 20))
+        #expect(!failed.belongsOnMachineBoard(at: failed.at + 2_000))
+    }
+
     @Test(arguments: [
         ("Micah’s MacBook Air", LiveWorkHost.air),
         ("micahs-macbook-air", .air),
@@ -182,6 +203,24 @@ struct LiveWorkPlacementTests {
     func localMiniUsesItsConfiguredNameWhenHostnameIsLocalhost() {
         let mini = MachineConfiguration.local(computerName: "Mac mini")
         #expect(LiveWorkHost(configuration: mini) == .mini)
+    }
+
+    @Test
+    func aMachineReadThroughTheMiniIsNotTheMini() throws {
+        func configuration(_ connection: String, platform: String) throws -> MachineConfiguration {
+            var values = try #require(JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(MachineConfiguration.local(computerName: "Pi"))) as? [String: Any])
+            values["id"] = "sandpiper"
+            values["name"] = "Sandpiper Pi"
+            values["hostname"] = "mini"
+            values["platform"] = platform
+            values["connection"] = connection
+            return try JSONDecoder().decode(MachineConfiguration.self, from: JSONSerialization.data(withJSONObject: values))
+        }
+        #expect(LiveWorkHost(configuration: try configuration("relay", platform: "linux")) == nil)
+        #expect(LiveWorkHost(configuration: try configuration("relay", platform: "macOS")) == nil)
+        #expect(LiveWorkHost(configuration: try configuration("ssh", platform: "linux")) == nil)
+        #expect(LiveWorkHost(configuration: try configuration("ssh", platform: "macOS")) == .mini)
     }
 
     @Test(arguments: [false, true])

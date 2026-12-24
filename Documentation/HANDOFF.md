@@ -1,5 +1,90 @@
 # Little Herd — handoff
 
+**Dec 24 · Work Placement answers first.** Shipped in
+0.1.101, on day four of the Dec 21 to 25 trial, so the Dec 26 review should read
+suggestions before and after it separately. Micah found the machine-first list still too much when little was
+happening: a person comes to learn how busy the machines are, why, and what to
+do about it. Every page now opens with a sentence and shows only what backs it.
+- **Live** is a headline, three machine cards, and the few things that explain a
+  machine in trouble, with **Move…** beside a session. Nothing is blamed under a
+  tenth of the machine, and the largest is called the reason only from half of
+  the load. Everything else a machine runs opens from its card. Busy starts at
+  75% and ends at 60%. Checks and lab guests appear only while there are some.
+- **A placement suggestion is played back** for about ten seconds when it is
+  under a minute old: each machine's verdict in turn, then the pick. It is the
+  planner's own answer slowed down, it says nothing has moved, and the same
+  answer is not shown again for ten minutes. A check a worker confirms, and a
+  session being moved, travel between the cards.
+- **Move…** uses the dashboard's transfer and its checks. It names what is
+  missing on each machine, and never offers Linux a Swift build.
+- **The sidebar is Live, Checks, VM Lab, History, Setup.** Activity, Handoffs,
+  Effectiveness and Machine Activity open from History; Updates, Toolchains and
+  the projects from Setup. Tags, links and launch arguments are unchanged
+  (`WorkPlacementView.section(for:)`).
+- `herd-handoff` keeps the planner's reasons for every choice, not only a wait.
+  A machine whose helper predates 0.1.101 sends none, and Live says "Not chosen".
+- **A real move started from Live has not been tried**, only its safety checks
+  and a render of its steps. VoiceOver was checked by reading the accessibility
+  tree, not by listening.
+- **A headline that may grow needs a scroll view around it.** On a page without
+  one the split view asked for its height at no width, and the whole window,
+  sidebar included, was laid out off screen.
+- **A relayed machine's hostname is the host it is read through.** The
+  Sandpiper Pi says `mini`, and Live drew it as the Mini, quiet, while the Mini
+  was swamped. A role now needs the right platform too.
+- **The planner sometimes waits because it could not read a machine**, mostly
+  the Mini under heavy load: 24 of 809 samples by midday. `herd collect` allows
+  three seconds a command. Not fixed; for the Dec 26 review.
+
+**Dec 24 · What each agent is using.** Also 0.1.101. Each working agent carries
+whatever it started, and every open VM Lab guest is measured with it; apps, CI
+jobs, other VMs and the system make up the rest of the machine's own CPU
+figure. The order is by CPU, and by memory only while the kernel reports
+pressure. An agent that ended its turn stays while it uses 2% or
+more. Codex is one row because its sessions share processes. `MachineUse.swift`
+holds the probe: one awk program over two readings two seconds apart, run by
+zsh on the Macs and bash on Linux, every 30 seconds.
+- **Agents a conversation starts write transcripts under its id**, in
+  `<session>/subagents/`. Read as sessions they were five rows with one name.
+  They are now a count on their conversation, which stays active for them.
+- **Programs hold more memory than a Mac has** once it compresses and swaps:
+  45 GB on the 24 GB Air. Shares are of what is held, never of what fits.
+- **An agent is known by its process name.** It was matched on `claude-code/`
+  in its path, and the `claude-code-fixed/` update left 15 of 17 sessions on
+  the Mini unmeasured without a word.
+- **`~/.claude/sessions/<pid>.json` ties a process to its session.** The
+  working directory is only the fallback; two sessions can share one.
+- **Resident memory counts shared pages again for every process.** The Macs
+  use `top`'s footprint and Linux uses `RssAnon`.
+- **A lab guest has a figure only when it is the one guest open and one
+  unexplained VM is running.** Otherwise it shows a dash. The lab and the process list share no identifier. The Mini's usual
+  one is the Claude app's own.
+
+**Dec 24 · Linux sees little KeyPath work. For the Dec 26 review.** From Dec 21
+the two ledgers held about 378 KeyPath suggestions, all in the full Mac lane.
+Linux advice is a sentence appended to a Mac suggestion and is not recorded, so
+its reach cannot be measured. The KeyPath portable check accepts only merged
+master, so it cannot verify work in progress. Two KeyPath checks passed on
+Linux and three were blocked. The Mini's receipts show 32 local KeyPath
+`cargo test` runs. Consider pushed-branch portable checks, then a counted Linux
+suggestion for Rust and script work.
+
+**Dec 24 · One identity for test builds.** The mini kept asking for permissions.
+Two causes were found. Five archives and release exports were registered under
+the installed app's identifier again, although `scripts/release` clears them
+when it exits; what registers them afterwards is not known. They were cleared
+with `scripts/unregister-stray-copies`. And 13 QA copies had each been given an
+identifier of their own, so each could ask separately, while plain debug builds
+are recognized only by their exact contents. `scripts/debug-app` now builds one
+identity, `com.malpern.LittleHerd.dev`, signed with the Developer ID, and
+unregisters other worktrees' debug builds unless they are running. Measured
+across a source change: the code hash changed and the signing requirement did
+not. The build's UUID changes too, so macOS may still ask a rebuilt debug app
+about the local network. Test builds are named Little Herd Dev, but Add Secret
+still finds the installed app's Local Network row ambiguous: macOS has saved
+allowed entries for old builds by path (two DerivedData folders and the
+`machine-first-live` worktree), all shown as Little Herd.
+
 **Dec 23 · Suggestion ledger contention.** Ubuntu CI found a SQLite lock
 while concurrent hooks wrote suggestions. The hook now waits briefly for the
 writer and commits coverage, suggestions and their session link together.
