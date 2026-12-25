@@ -236,6 +236,9 @@ nonisolated enum HerdWire {
         /// True asks what would happen and changes nothing — the plan the
         /// phone shows before a person confirms. The command line's exit 2.
         let dryRun: Bool
+        /// A person agreed to the work continuing under a different Claude
+        /// account. Absent from an older phone, which reads as no.
+        var allowsAccountChange: Bool? = nil
     }
 
     struct MoveResponse: Codable, Hashable, Sendable {
@@ -253,6 +256,9 @@ nonisolated enum HerdWire {
         /// A command that would clear the refusal, for a person to run —
         /// never run by the watcher.
         var fix: String? = nil
+        /// The move is refused only because it changes Claude account, so
+        /// asking again with `allowsAccountChange` would start it.
+        var needsAccountChange: Bool? = nil
     }
 
     struct PushRegistration: Codable, Sendable {

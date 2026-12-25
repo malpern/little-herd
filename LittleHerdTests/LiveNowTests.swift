@@ -199,7 +199,7 @@ struct LiveNowTests {
         MachineAgentSession(
             machine: MachineID(rawValue: "mini"),
             session: AgentSession(id: id, provider: .claude, projectName: "app", state: .active, updatedAt: .now,
-                                  progress: nil, title: title, workingDirectory: folder),
+                                  progress: nil, title: title, workingDirectory: folder, accountOrganization: "org"),
             machineName: "Mini", machineSymbolName: "macmini"
         )
     }
@@ -214,7 +214,8 @@ struct LiveNowTests {
             machine: MachineID(rawValue: name), name: name, symbolName: "macmini",
             report: DestinationReport(
                 installations: [AgentInstallation(provider: .claude, version: "1", path: "/bin/claude")],
-                checkouts: project ? ["me/app": "/work/app"] : [:]
+                checkouts: project ? ["me/app": "/work/app"] : [:],
+                claudeOrganization: "org"
             ),
             mayHostSessions: true
         )

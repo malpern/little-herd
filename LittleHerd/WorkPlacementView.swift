@@ -1983,8 +1983,9 @@ private struct LiveWorkPane: View {
                 if history { historyList } else {
                     LiveNowView(machines: monitor?.machines ?? [], events: feed?.events ?? [], sampledAt: feed?.at,
                                 feedPaused: failed, labGuests: labGuests, arrival: arrival, transfers: monitor?.transfers,
-                                move: { monitor?.beginTransfer(of: $0, from: $1, to: $2) },
+                                move: { monitor?.beginTransfer(of: $0, from: $1, to: $2, askingOn: .live) },
                                 openCheck: openCheck, openLab: openLab)
+                        .accountChangeAlert(for: monitor, on: .live)
                         .onAppear { monitor?.activate(.workPlacement) }
                         .onDisappear { monitor?.deactivate(.workPlacement) }
                 }

@@ -38,10 +38,12 @@ nonisolated enum HerdCommand {
                           anybody kept it
           move            hand a session to another machine
 
-        usage: little-herd move <session> --to <machine> [--fix] [--yes] [--json]
+        usage: little-herd move <session> --to <machine> [--fix] [--yes]
+               [--allow-account-change] [--json]
 
         Reads are automatic. `move` prints the change and refuses without
-        --yes. Exit 0 read or applied, 1 error, 2 refused — nothing changed.
+        --yes. A move into a different Claude account also needs
+        --allow-account-change. Exit 0 read or applied, 1 error, 2 refused — nothing changed.
         """
 
     /// **Anything that is not plainly a verb leaves the app alone.**
@@ -577,6 +579,8 @@ extension HerdCommand {
             "this machine has no agent to write the handoff"
         case .originUnknown:
             "the session is not in a repository this machine reports"
+        case .crossesAccounts:
+            "signed in to a different Claude account than this session"
         }
     }
 }

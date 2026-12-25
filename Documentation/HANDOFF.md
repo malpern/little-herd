@@ -1,5 +1,60 @@
 # Little Herd — handoff
 
+**Dec 24 · The Codex limit no longer costs 41% of a core.** That is what the app
+averaged on the Mini over its first hour on 0.1.104. All but about 5% was one
+figure: once a minute it read the six newest Codex rollouts from first line to
+last, 500 MB between them, for an entry 8 KB from the end. The comment above the
+code said "read from the end"; it had never been true.
+- `CodexRolloutUsage.read` now works backwards and stops at the first whole
+  reading. There is no limit on how far back it looks. Old and new gave the same
+  answer on all 184 of the Mini's finished rollouts, and one check went from 13
+  seconds of CPU to 0.01.
+- **The cost grew with the files, so no test saw it.** `didRead` lets one hold the
+  reader to stopping early, since the answer is the same either way.
+- The probe's own search of the same rollouts was measured and left alone: 0.15
+  seconds on the Mini, 0.19 on Linux.
+
+**Dec 24 · The CPU page says when each of its two totals is from.** The Mini showed
+57% beside the chart and "Adds up to 70%" under the list. Both were right: the
+first moves every few seconds and the list every thirty.
+- The chart's figure now reads "57% now", and "70% at 1:50:48 PM, made up of:"
+  sits above the list instead of below it, where it had to be scrolled to.
+- They still differ. Making them match would mean showing an old figure as the
+  current one, or scaling rows to a total nobody measured.
+
+**Dec 24 · Linux can take Claude sessions again.** Its Claude moved from mise to a
+system package, `/usr/bin/claude`. The probe did not look there, so Linux read as
+having no agent. The path is now in the probe, the running-session lookup, the
+step that ends the original, and `SuccessorBinary`, which accepts it only as that
+exact path. Missing the last would have failed a move after its branch was pushed.
+
+**Dec 24 · A move asks before it changes Claude account.** A moved session carries
+on under whatever account the destination is signed in to, and nothing said so.
+- **`AccountCrossing` compares organisation ids.** A machine's comes from
+  `~/.claude.json`, because `claude auth status` over ssh reports the Air as signed
+  out. A session's comes from its last `credential_org` record. Not
+  `ownerOrganizationUuid`: that named another account in 52 of the Mini's
+  transcripts, while `credential_org` agreed with the desktop app in all 95 it
+  could be checked against. No names or emails are read.
+- **Different accounts refuse in `TransferAssembly`**, so every route is covered.
+  A drag or Live asks first, the command line needs `--allow-account-change` as
+  well as `--yes`, and the phone is refused until its sheet can send
+  `allowsAccountChange` (not built).
+- **An account that cannot be read warns and goes ahead**, Micah's choice. Codex
+  accounts are not checked, and nothing claims they are.
+- Dry-run against the real Air and Linux with an invented account. No session was
+  really moved between two accounts.
+
+**Dec 24 · The overload badge needs a busy processor, not only a queue.** The Mini
+showed 35 jobs a core with 48% of its processor idle, which the badge would call
+overloaded.
+- **It now takes four jobs a core and 70% busy, for two minutes.** It clears a
+  minute after either drops: under two jobs a core, or under 50% busy. Memory is
+  unchanged.
+- Busy is averaged over the last minute, as load is. Replaying four days of `herd`
+  history cut the Mini from 161 marked minutes to 60 and the Air from 239 to 171.
+- `debugQueuedPerCore` counts as fully busy, so it still shows the item by itself.
+
 **Dec 24 · The CPU page adds up, and the session probe costs half as much.** Micah
 asked whether the list really showed what was using 100% of the Mini. It did not:
 twenty `ps` rows came to about a third.

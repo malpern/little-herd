@@ -1,6 +1,12 @@
 import Foundation
 
 /// Known Codex installs used by both the shell probe and the cloud commands.
+nonisolated enum ClaudeInstallationPaths {
+    /// Where a Linux package puts it. Linux moved here from mise in December,
+    /// and every place that knew only the old path called it uninstalled.
+    static let linuxPackage = "/usr/bin/claude"
+}
+
 nonisolated enum CodexInstallationPaths {
     static let userRelative = ".local/bin/codex"
     static let applicationBundles = [
@@ -482,13 +488,18 @@ nonisolated struct DestinationReport: Equatable, Sendable {
     /// origin remote's slug because that is what identifies a repository —
     /// this herd has `keyboard-newswire` in a folder called `keyboard-wire`.
     let checkouts: [String: String]
+    /// The Claude organisation this account is signed in to. Nil when it
+    /// could not be read, which is never the same as matching.
+    let claudeOrganization: String?
 
     init(
         installations: [AgentInstallation],
-        checkouts: [String: String]
+        checkouts: [String: String],
+        claudeOrganization: String? = nil
     ) {
         self.installations = installations
         self.checkouts = checkouts
+        self.claudeOrganization = claudeOrganization
     }
 
     /// The newest agent here, which is the one a transfer would start.

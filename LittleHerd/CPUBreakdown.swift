@@ -26,6 +26,15 @@ struct CPUBreakdown {
     let measuredAt: Date
     var total: Double { rows.reduce(0) { $0 + $1.share } }
 
+    /// Above the list, so nobody scrolls to learn why it differs from the figure
+    /// beside the chart. That one moves every few seconds and this list every
+    /// thirty, so they rarely agree. Each says when it is from.
+    var caption: String {
+        "\(total.machineShare) at \(measuredAt.formatted(.dateTime.hour().minute().second())), made up of:"
+    }
+
+    static func now(_ percent: Double) -> String { "\(percent.machineShare) now" }
+
     /// A row under this share of the machine is folded into the small ones.
     static let floor = 1.0
 

@@ -8,9 +8,9 @@ import Testing
 @MainActor
 struct MacOverloadTests {
     private static func reading(
-        _ load: Double?, _ pressure: MemoryPressureLevel? = .normal
+        _ load: Double?, _ pressure: MemoryPressureLevel? = .normal, busy: Double? = 100
     ) -> MacLoadReading {
-        MacLoadReading(queuedPerCore: load, memoryPressure: pressure)
+        MacLoadReading(queuedPerCore: load, cpuBusy: busy, memoryPressure: pressure)
     }
 
     /// Feeds one reading every ten seconds and returns the next moment.
@@ -45,6 +45,48 @@ struct MacOverloadTests {
         #expect(detector.causes.isEmpty)
     }
 
+    /// The mini on the morning of 24 December: load 491 on fourteen cores, 48% idle.
+    @Test
+    func aLongQueueOnAHalfIdleMacIsLeftAlone() {
+        var detector = OverloadDetector()
+        var now = feed(&detector, Self.reading(35, busy: 52), from: 0, for: 3600)
+        #expect(detector.causes.isEmpty)
+        // Not knowing how busy it is yet is not a reason to say so either.
+        now = feed(&detector, Self.reading(35, busy: nil), from: now, for: 600)
+        #expect(detector.causes.isEmpty)
+        now = feed(&detector, Self.reading(35, busy: 70), from: now, for: 120)
+        #expect(detector.causes == [.processor])
+        // Less busy but still queued is not over, and half idle is.
+        now = feed(&detector, Self.reading(35, busy: 55), from: now, for: 600)
+        #expect(detector.causes == [.processor])
+        feed(&detector, Self.reading(35, busy: 45), from: now, for: 60)
+        #expect(detector.causes.isEmpty)
+    }
+
+    @Test
+    func anIdleProcessorDoesNotHideAShortageOfMemory() {
+        var detector = OverloadDetector()
+        feed(&detector, Self.reading(1, .warning, busy: 5), from: 0, for: 120)
+        #expect(detector.causes == [.memory])
+    }
+
+    @Test
+    func busyIsMeasuredOverTheLastMinuteAndSurvivesTheCounterStartingAgain() {
+        var window = CPUBusyWindow()
+        func add(_ active: UInt64, _ total: UInt64, _ uptime: TimeInterval) -> Double? {
+            window.add(.init(active: active, total: total), uptime: uptime)
+        }
+        #expect(add(0, 0, 0) == nil)
+        #expect(add(100, 100, 10) == nil)
+        #expect(add(300, 300, 30) == 100)
+        #expect(add(300, 600, 60) == 50)
+        // The first half minute has gone out of the window.
+        #expect(add(300, 900, 90) == 0)
+        #expect(add(5, 10, 100) == nil)
+        #expect(window.add(nil, uptime: 110) == nil)
+        #expect(add(155, 310, 130) == 50)
+    }
+
     @Test
     func recoveryHasToBePlainAndLast() {
         var detector = OverloadDetector()
@@ -75,7 +117,7 @@ struct MacOverloadTests {
     func aMissingReadingNeitherRaisesNorClears() {
         var detector = OverloadDetector()
         let now = feed(&detector, Self.reading(8, .warning), from: 0, for: 120)
-        feed(&detector, Self.reading(nil, nil), from: now, for: 600)
+        feed(&detector, Self.reading(nil, nil, busy: nil), from: now, for: 600)
         #expect(detector.causes == [.processor, .memory])
     }
 
@@ -125,7 +167,8 @@ struct MacOverloadTests {
 
     @Test
     func thisMacCanBeRead() {
-        let reading = MacLoadReading.current()
+        let reading = MacLoadReading.current(cpuBusy: nil)
+        #expect((CPUBusyWindow.current()?.total ?? 0) > 0)
         #expect(reading.queuedPerCore != nil)
         #expect(reading.memoryPressure != nil)
     }

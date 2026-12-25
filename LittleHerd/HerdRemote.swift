@@ -14,7 +14,9 @@ extension MonitorModel {
         let target = machines.first { $0.machine == destination }
         let session = source?.agentSessions.first { $0.id == request.session }
 
-        func refuse(_ reason: String, fix: String? = nil) -> HerdWire.MoveResponse {
+        func refuse(
+            _ reason: String, fix: String? = nil, needsAccountChange: Bool? = nil
+        ) -> HerdWire.MoveResponse {
             HerdWire.MoveResponse(
                 applied: false,
                 title: session.map { $0.title ?? $0.projectName } ?? request.session,
@@ -23,7 +25,8 @@ extension MonitorModel {
                 refusal: reason,
                 fixesFirst: false,
                 steps: [],
-                fix: fix
+                fix: fix,
+                needsAccountChange: needsAccountChange
             )
         }
 
@@ -55,13 +58,23 @@ extension MonitorModel {
         if disposition == .refuse {
             return refuse("\(target.shortName) can’t take this one.")
         }
+        // Asked before setup too: a clone is no reason to skip the question.
+        let crossing = AccountCrossing.between(session, and: destination, in: herd)
+        let allowsAccountChange = request.allowsAccountChange ?? false
+        if crossing == .crosses, !allowsAccountChange {
+            return refuse(
+                crossing.explanation(destination: target.shortName) ?? "",
+                needsAccountChange: true
+            )
+        }
         if disposition == .ready {
             switch TransferAssembly.request(
                 session: session,
                 from: origin,
                 to: destination,
                 in: herd,
-                check: TransferAssembly.check
+                check: TransferAssembly.check,
+                allowsAccountChange: allowsAccountChange
             ) {
             case .failure(let refusal):
                 return refuse(HerdCommand.reason(refusal).capitalizedFirst + ".")
@@ -89,6 +102,9 @@ extension MonitorModel {
 
         let fixes = disposition == .fixable
         var steps: [String] = []
+        if let warning = crossing.explanation(destination: target.shortName) {
+            steps.append(warning)
+        }
         if session.state == .active {
             steps.append("Wait for its current turn on \(source.shortName) to finish")
         }
@@ -102,7 +118,10 @@ extension MonitorModel {
         ]
 
         if !request.dryRun {
-            beginTransfer(of: session, from: origin, to: destination)
+            beginTransfer(
+                of: session, from: origin, to: destination,
+                allowsAccountChange: allowsAccountChange
+            )
         }
         return HerdWire.MoveResponse(
             applied: !request.dryRun,
