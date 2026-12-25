@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "at": 1797914000,
+  "unavailable": [],
+  "checks": [
+    {
+      "id": "keypath-profile-demo", "at": 1797913995, "source": "air", "provider": "codex",
+      "project": "KeyPath", "title": "Profile tests", "status": "running", "suggested": "mini",
+      "waitSuggested": false, "started": "mini", "reason": "Keeping the Air free for editing.",
+      "evidence": "Herd worker confirmed the start", "attempts": [], "earlierFailure": false
+    },
+    {
+      "id": "herd-check-demo", "at": 1797913990, "source": "air", "provider": "claude",
+      "project": "Little Herd", "title": "Full test suite", "status": "suggested", "suggested": "mini",
+      "waitSuggested": false, "attempts": [], "earlierFailure": false
+    },
+    {
+      "id": "keypath-portable-demo", "at": 1797913980, "source": "linux", "provider": "claude",
+      "project": "KeyPath", "title": "Portable checks", "status": "preparing", "planned": "linux",
+      "waitSuggested": false, "attempts": [], "earlierFailure": false
+    },
+    {
+      "id": "keypath-completed-demo", "at": 1797913610, "source": "air", "provider": "codex",
+      "project": "KeyPath", "title": "Focused check", "status": "passed", "suggested": "mini",
+      "waitSuggested": false, "started": "mini", "reason": "Keeping the Air free for editing.",
+      "evidence": "Herd worker confirmed the start", "verifiedCount": 6, "attempts": [], "earlierFailure": false
+    }
+  ]
+}
