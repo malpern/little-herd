@@ -10,77 +10,15 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+# The Swift suites are not here: `scripts/check` runs them on the Mini and records
+# the result on the commit as `mac/check`. GitHub's hosted Macs often never came.
+# Do not add a self-hosted runner: the repository is public.
 jobs:
-  observation:
-    strategy:
-      matrix:
-        os: [macos-15, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Test isolated observation scenarios in parallel
+      - name: Test the scripts on Linux, where the herd also runs them
         run: |
-          python3 -B scripts/observation/test_herd.py
-          python3 -B scripts/observation/test_jobs.py
-          python3 -B scripts/observation/test_handoff.py
-          python3 -B scripts/observation/test_effectiveness.py
-          python3 -B scripts/observation/test_live.py
-          python3 -B scripts/observation/test_observe.py
-          python3 -B scripts/observation/test_receipts.py
-          python3 -B scripts/observation/test_signing.py
-
-  test:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-
-      # The project builds with Swift 6 strict concurrency and MainActor
-      # default isolation, so it needs a recent toolchain. Pick the newest
-      # Xcode the runner image has rather than pinning a version that will
-      # quietly disappear from the image later.
-      - name: Select the newest Xcode
-        run: |
-          newest=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-          echo "Using $newest"
-          sudo xcode-select -s "$newest"
-          xcodebuild -version
-          swift --version
-
-      - name: Install XcodeGen
-        run: brew install --quiet xcodegen
-
-      - name: Cache Swift packages
-        uses: actions/cache@v4
-        with:
-          path: ~/Library/Developer/Xcode/DerivedData/**/SourcePackages
-          key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
-          restore-keys: spm-${{ runner.os }}-
-
-      - name: Generate the project
-        run: xcodegen generate
-
-      # The suite includes integration tests that execute the app's embedded
-      # shell probes, so jq has to be present the same way it is on a developer
-      # machine. It ships with the runner image; fail loudly if that changes.
-      - name: Check probe dependencies
-        run: |
-          command -v jq >/dev/null || { echo "jq is missing; the shell probe tests need it"; exit 1; }
-          command -v zsh >/dev/null || { echo "zsh is missing"; exit 1; }
-
-      - name: Test
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project LittleHerd.xcodeproj \
-            -scheme LittleHerd \
-            -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO \
-            test 2>&1 | tee test.log | grep -E '✔|✘|Test run|error:|warning: .*(Sendable|isolat)|\*\* TEST' || true
-          grep -q '\*\* TEST SUCCEEDED \*\*' test.log
-
-      - name: Upload the log when something fails
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-log
-          path: test.log
+          for test in scripts/observation/test_*.py; do python3 -B "$test"; done
