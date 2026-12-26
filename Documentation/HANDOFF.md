@@ -1,5 +1,16 @@
 # Little Herd — handoff
 
+**Dec 26 · A Claude session brings its conversation from any machine.** Only this
+Mac's transcripts were carried, so one leaving Linux or the Air arrived with a
+summary. The transcript is now fetched here, scrubbed if that is on, and sent on.
+- **The source says where the directory really is** (`TranscriptCarry.locationQuery`).
+  The project folder is named from the resolved path, and `realpath` here would
+  answer for this Mac.
+- The copy made on the way through sits in a private temporary folder and is
+  removed when the carry ends, including when it fails.
+- Done live: a session told a password on Linux gave it back on the Mini, and the
+  Linux original closed. A move that starts on the Air has not been tried.
+
 **Dec 26 · A finished move cleans up after itself.** Each live move left a
 worktree, a `transfer/…` branch there and on GitHub, and a row in `claude agents`.
 `MoveLeftovers` now removes all of them, hourly from the app and by hand with

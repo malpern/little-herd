@@ -46,7 +46,7 @@ same git branch.
 
 | Transfer                          | Today                      | Reasonable next                       | Unlikely soon        |
 | --------------------------------- | -------------------------- | ------------------------------------- | -------------------- |
-| Machine → machine, Claude         | ✅ Full (watcher Mac only) | Full from any machine (#6)            | —                    |
+| Machine → machine, Claude         | ✅ Full                    | —                                     | —                    |
 | Machine → machine, Codex          | ⚠️ Brief                   | Full (#2)                             | —                    |
 | Machine → Claude cloud            | ❌                         | New session from brief (#7)           | Full                 |
 | Claude cloud → machine            | ❌                         | Full via teleport (#4)                | —                    |
@@ -56,11 +56,11 @@ same git branch.
 | Claude → Codex                    | ❌                         | Recent chats via Codex `/import` (#5) | —                    |
 | Codex → Claude                    | ❌                         | Brief (#8)                            | Full                 |
 
-Facts behind the "Today" column, checked against the code on 15 November:
-`TranscriptCarry.canCarry` carries Claude sessions only; `TransferDriver.carryTranscript`
-carries only sessions local to the watcher Mac and falls back to a brief
-otherwise; the successor always runs the origin's provider; nothing reads which
-Claude account a session or machine uses.
+Facts behind the "Today" column, checked against the code on 26 December:
+`TranscriptCarry.canCarry` carries Claude sessions only, from any machine, and
+falls back to a brief when the transcript cannot be read or fetched; the
+successor always runs the origin's provider; `AccountCrossing` compares the
+Claude account of the session with the destination's.
 
 ---
 
@@ -181,12 +181,11 @@ across (up to 50 from the last 30 days, local only).
 **Done when:** a Claude session's conversation is readable in Codex on the same
 machine after a Little Herd-started import.
 
-### 6. Full Claude carries from every machine · `todo`
+### 6. Full Claude carries from every machine · `done`
 
-Lift the watcher-only limit in `TransferDriver.carryTranscript`: carry the
-transcript from linux and the Air over ssh, not just from the watcher Mac.
-
-**Done when:** a session on linux moves to the mini with its full conversation.
+Landed on 26 December. The transcript is fetched to the Mac running the move and
+sent on from there. A session on linux moved to the mini and answered a question
+only its own conversation could answer.
 
 ---
 
