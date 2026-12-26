@@ -1,5 +1,29 @@
 # Little Herd — handoff
 
+**Dec 26 · A finished move cleans up after itself.** Each live move left a
+worktree, a `transfer/…` branch there and on GitHub, and a row in `claude agents`.
+`MoveLeftovers` now removes all of them, hourly from the app and by hand with
+`little-herd tidy` (`--yes` to remove).
+- **Only what Little Herd made**, found by the `.live` marker beside the worktree.
+- **Only once the session is over**: Claude lists it as `stopped`, or not at all,
+  or it is `done` and its transcript has not been written to for 7 days. The week
+  is Micah's choice. `blocked` is waiting for a person and never counts; `failed`
+  is also what a reboot leaves, and Claude restarts those on the next message.
+- **Only if nothing is lost.** "Is every commit on main" is the wrong question: a
+  squash merge leaves none there, and a clean departure makes an empty commit that
+  never will be. It asks `git merge-tree` whether merging would change main.
+  Ignored files such as `.env` keep the folder, because `git worktree remove`
+  deletes them without a word.
+- **The machine a session left keeps a branch too.** It goes by the same question,
+  once GitHub's copy is gone and it is a day old. Found by moving a real session.
+- Every deletion names the commit it checked. A removal is silent; work that was
+  kept is said once.
+- **The handover note's fork is no longer saved** (`--no-session-persistence`), so
+  there is no extra past session to remove. Checked with a real session.
+- Breaking all six guards at once failed eight tests. The dry run on the real herd
+  found one leftover, Kestrel on the Mini. A real session on Linux was left alone while
+  open and lost all four traces once it was stopped.
+
 **Dec 24 · The Codex limit no longer costs 41% of a core.** That is what the app
 averaged on the Mini over its first hour on 0.1.104. All but about 5% was one
 figure: once a minute it read the six newest Codex rollouts from first line to

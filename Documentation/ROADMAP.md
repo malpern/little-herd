@@ -51,7 +51,7 @@ same git branch.
 | Machine → Claude cloud            | ❌                         | New session from brief (#7)           | Full                 |
 | Claude cloud → machine            | ❌                         | Full via teleport (#4)                | —                    |
 | Machine ↔ Codex cloud             | ❌                         | New task from brief (#7, unverified)  | Full                 |
-| Personal ↔ Smirk, on our machines | ⚠️ Crosses silently        | Warn or refuse (#1)                   | —                    |
+| Personal ↔ Smirk, on our machines | ✅ Asks first               | Confirm from the phone (#1)                   | —                    |
 | Personal ↔ Smirk, in the cloud    | ❌                         | —                                     | Impossible by design |
 | Claude → Codex                    | ❌                         | Recent chats via Codex `/import` (#5) | —                    |
 | Codex → Claude                    | ❌                         | Brief (#8)                            | Full                 |
@@ -66,7 +66,7 @@ Claude account a session or machine uses.
 
 ## Now: make today's moves safe and complete
 
-### 1. Guard the account line · `todo`
+### 1. Guard the account line · `doing`
 
 A move can carry a Smirk session into the personal account (or back) because
 the destination resumes under whatever account it is signed into.
@@ -78,6 +78,9 @@ the destination resumes under whatever account it is signed into.
 
 **Done when:** a test pins the refusal, and a live dry run between a personal
 and a Smirk machine shows the warning.
+
+Landed on the Mac and the command line on 24 December (`5ae8475`). Left: the
+phone's move sheet cannot confirm a change of account, so it is refused there.
 
 ### 2. Codex keeps its conversation · `todo`
 
@@ -237,7 +240,7 @@ Bonjour search was never started again. Requests now give up after 15 s, and the
 search restarts after a failure and when the app returns to the foreground.
 Not yet seen recovering on the phone itself.
 
-### 14. Tidy up after a moved session ends · `todo`
+### 14. Tidy up after a moved session ends · `doing`
 
 Every live move leaves three things behind on purpose, because the moved
 session owns them: a worktree under `<repo>/.claude/worktrees/` on the
@@ -252,6 +255,9 @@ would be lost**: the session is not running, the worktree is clean, and every
 commit on the branch is already on the default branch. Otherwise it keeps all of
 it and says the work is still on the branch.
 
+- **Worktree, branches and session · `done`** (`MoveLeftovers`, 26 December).
+  "Ended" means stopped, gone from Claude's list, or finished and untouched for
+  7 days (Micah, 26 December). One waiting for an answer never counts.
 - **The Claude app's sidebar · `in progress`.** A session the desktop app
   started stays in its sidebar after a move, and typing into it there starts it
   again on this Mac, so the conversation carries on twice (found moving "Hihi",
@@ -268,9 +274,8 @@ it and says the work is still on the branch.
   names the session and says to archive it. Needs Accessibility, granted once in
   Settings. Not yet run against the real menu. If Anthropic adds an outside
   route, use it instead.
-- **The note's fork.** Writing the departure note from a fork leaves that fork
-  as an extra past session in the source's project folder; remove it with the
-  worktree.
+- **The note's fork · `done`.** The fork that writes the departure note is no
+  longer saved, so it leaves nothing behind.
 
 ### 11. Answer a session from Little Herd · `todo`
 

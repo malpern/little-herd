@@ -587,7 +587,7 @@ nonisolated extension TransferDriver {
     private static let retireScript = """
         import glob, json, os, signal, subprocess, sys
         sid = sys.argv[1]
-        home = os.path.expanduser("~")
+        \(ClaudeInstallationPaths.pythonLookup)
         found = None
         for f in glob.glob(home + "/.claude/sessions/*.json"):
             try:
@@ -596,12 +596,6 @@ nonisolated extension TransferDriver {
                 continue
             if s.get("sessionId") == sid:
                 found = s
-                break
-        claude = None
-        for c in (home + "/.local/share/mise/installs/claude/latest/claude", "/opt/homebrew/bin/claude",
-                  "/usr/local/bin/claude", "\(ClaudeInstallationPaths.linuxPackage)", home + "/.local/bin/claude"):
-            if os.access(c, os.X_OK) and (not c.endswith("/.local/bin/claude") or os.path.islink(c)):
-                claude = c
                 break
         if found is None and claude:
             try:
