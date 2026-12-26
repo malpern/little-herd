@@ -649,14 +649,22 @@ struct HerdCommandFixTests {
         )
     }
 
-    /// A session on another machine arrives with a brief, because only this
-    /// Mac's transcripts are carried, so the plan must not promise its history.
-    /// Found moving a session back from Linux, whose dry run said it would.
+    /// The plan and the move ask one question, so they cannot disagree. A
+    /// dry run once promised a history the move then did not send.
     @Test
-    func aSessionElsewhereIsNotPromisedACarry() {
-        #expect(!HerdCommand.willCarry(plan))
-        #expect(!HerdCommand.carryNotice(for: plan).contains("TRANSCRIPT"))
-        #expect(HerdCommand.plannedChange(plan, json: true).contains("\"carries_transcript\": \"false\""))
+    func aSessionElsewhereIsPromisedItsHistoryAndACodexOneIsNot() {
+        #expect(HerdCommand.willCarry(plan))
+        #expect(HerdCommand.carryNotice(for: plan).contains("TRANSCRIPT"))
+        let codex = HerdCommand.Plan(
+            session: AgentSession(
+                id: "codex:s-1", provider: .codex, projectName: "little-herd",
+                state: .waiting, updatedAt: .now, progress: nil,
+                workingDirectory: "/x/little-herd"
+            ),
+            origin: plan.origin, destination: plan.destination, branch: plan.branch
+        )
+        #expect(!HerdCommand.willCarry(codex))
+        #expect(HerdCommand.plannedChange(codex, json: true).contains("\"carries_transcript\": \"false\""))
     }
 
     /// **The plan names the fix and its exact command before --yes**, because a

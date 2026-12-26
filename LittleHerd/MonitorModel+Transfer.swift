@@ -140,6 +140,7 @@ extension MonitorModel {
                 },
                 carry: (carries && target != nil) ? TransferDriver.Carry(
                     localSourceHome: source.isLocal ? NSHomeDirectory() : nil,
+                    fetch: TransferRunners.fetch(from: source.configuration),
                     sourceCommand: TransferRunners.command(for: source.configuration),
                     copy: TransferRunners.copy(to: target!.configuration),
                     destinationHome: NSHomeDirectory(),

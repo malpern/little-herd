@@ -58,7 +58,34 @@ nonisolated enum TranscriptCarry {
     /// `/private/tmp/x`. Reaching for the obvious API here produces a function that
     /// looks correct, passes a careless test, and resolves nothing.
     static func projectDirectoryName(for workingDirectory: String) -> String {
-        String(resolvedPath(workingDirectory).map { $0 == "/" || $0 == "." ? "-" : $0 })
+        folderName(forResolved: resolvedPath(workingDirectory))
+    }
+
+    /// The same encoding for a path another machine has already resolved. This
+    /// Mac must not resolve it: the same path here can be a different place.
+    static func folderName(forResolved path: String) -> String {
+        String(path.map { $0 == "/" || $0 == "." ? "-" : $0 })
+    }
+
+    /// Asks a machine for its home and for where a directory really is, one per
+    /// line. A directory that is gone answers with the path as given, which is
+    /// what `resolvedPath` does here.
+    static func locationQuery(workingDirectory: String) -> String {
+        let directory = RemoteShell.quoted(workingDirectory)
+        return "printf '%s\\n' \"$HOME\"; "
+            + "(cd \(directory) 2>/dev/null && pwd -P) || printf '%s\\n' \(directory)"
+    }
+
+    /// The session's transcript and sidecar on the machine that answered.
+    static func remoteSourcePaths(
+        answer: String,
+        sessionIdentifier: String
+    ) -> (transcript: String, sidecar: String)? {
+        let lines = answer.split(separator: "\n").map(String.init).suffix(2)
+        guard lines.count == 2, lines.allSatisfy({ $0.hasPrefix("/") }) else { return nil }
+        let base = "\(lines.first!)/.claude/projects/"
+            + "\(folderName(forResolved: lines.last!))/\(sessionIdentifier)"
+        return ("\(base).jsonl", base)
     }
 
     /// The true path, or the given one when it cannot be resolved.
