@@ -249,7 +249,7 @@ final class MachineAlertCenter {
         try? process.run()
     }
 
-    private static func deliver(title: String, body: String) {
+    static func deliver(title: String, body: String) {
         let content = UNMutableNotificationContent()
         content.title = title
         if !body.isEmpty { content.body = body }

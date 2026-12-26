@@ -61,6 +61,8 @@ struct LittleHerdApp: App {
     private var showsOverload = true
     @State private var overloadMonitor: MacOverloadMonitor
     @State private var menuBarPanelIsOpen = false
+    /// Takes away what ended moves left on the machines they went to.
+    @State private var leftoverKeeper: MoveLeftoverKeeper
 
     init() {
         UNUserNotificationCenter.current().delegate = pickupAlerts
@@ -101,9 +103,19 @@ struct LittleHerdApp: App {
         model.updateWatcherFromPreferences()
         let overloadMonitor = MacOverloadMonitor()
         _overloadMonitor = State(initialValue: overloadMonitor)
+        let leftoverKeeper = MoveLeftoverKeeper(
+            machines: { machineStore.machines },
+            tell: { title, body in
+                guard !UserDefaults.standard.bool(forKey: LittleHerdPreferences.alertsSuppressedKey)
+                else { return }
+                MachineAlertCenter.deliver(title: title, body: body)
+            }
+        )
+        _leftoverKeeper = State(initialValue: leftoverKeeper)
         // The suite runs inside this app, usually on a Mac busy building it.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             overloadMonitor.start()
+            leftoverKeeper.start()
         }
 
         // Started here rather than from a view.

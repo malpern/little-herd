@@ -135,9 +135,10 @@ nonisolated struct TransferDeparture: Equatable {
         // background … Add --fork-session"), and every live move leaves one,
         // so moving a session a second time always failed here. A fork also
         // keeps the note's turn out of the history of a session someone may
-        // still be talking to.
+        // still be talking to. The fork is not saved: it exists to write one
+        // file, and kept, it sat in the project as a second past session.
         let resume = switch provider {
-        case .claude: ["-p", "--resume", sessionIdentifier, "--fork-session"]
+        case .claude: ["-p", "--resume", sessionIdentifier, "--fork-session", "--no-session-persistence"]
         case .codex: ["exec", "resume", sessionIdentifier]
         }
         steps.append(

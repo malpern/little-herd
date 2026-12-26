@@ -5,6 +5,19 @@ nonisolated enum ClaudeInstallationPaths {
     /// Where a Linux package puts it. Linux moved here from mise in December,
     /// and every place that knew only the old path called it uninstalled.
     static let linuxPackage = "/usr/bin/claude"
+
+    /// Python that sets `home`, and `claude` to a real install or None. The
+    /// `~/.local/bin` one counts only as a symlink: on some machines that name
+    /// is a wrapper that does more than run Claude.
+    static let pythonLookup = """
+        home = os.path.expanduser("~")
+        claude = None
+        for c in (home + "/.local/share/mise/installs/claude/latest/claude", "/opt/homebrew/bin/claude",
+                  "/usr/local/bin/claude", "\(linuxPackage)", home + "/.local/bin/claude"):
+            if os.access(c, os.X_OK) and (not c.endswith("/.local/bin/claude") or os.path.islink(c)):
+                claude = c
+                break
+        """
 }
 
 nonisolated enum CodexInstallationPaths {
