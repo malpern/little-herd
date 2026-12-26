@@ -791,6 +791,21 @@ def portable_result(failing):
             ))
 
 
+def connection(endpoint):
+    seen = []
+
+    def run(args, **_):
+        seen.extend(args)
+        return sp.CompletedProcess(args, 0, "{}", "")
+
+    h["rpc"]("linux-watchdog", endpoint, {}, run=run)
+    shared = runpy.run_path(str(Path(__file__).with_name("herd")))["shared_connection"]()
+    if endpoint == "inbox":
+        assert all(option in seen for option in shared)
+    else:
+        assert "-oControlPath=none" in seen and "-oControlMaster=auto" not in seen
+
+
 if __name__ == "__main__":
     cases = [(test, i) for i in range(54)]
     cases += [(typed_plan, i) for i in range(2)]
@@ -799,6 +814,7 @@ if __name__ == "__main__":
     cases += [(portable_file_types, None), (portable_worker_versions, None)]
     cases += [(linux_request, case) for case in ("dirty", "unpushed", "unapproved", "policy-moved", "approved", "herd-approved")]
     cases += [(little_herd_branch_source, case) for case in ("swift", "lockfile", "project")]
+    cases += [(connection, endpoint) for endpoint in ("inbox", "worker", "client")]
     random.shuffle(cases)
     with cf.ThreadPoolExecutor(6) as pool:
         list(pool.map(lambda case: case[0](case[1]), cases))

@@ -139,6 +139,68 @@ struct SSHCommandRunnerTests {
     }
 }
 
+/// Which commands keep a connection open, and when none can be kept.
+@Suite("The sampler's one connection")
+struct SharedConnectionTests {
+    private func home(_ name: String = UUID().uuidString.prefix(8).lowercased(), ssh: Bool = true) throws -> String {
+        let home = "/tmp/lh-\(name)"
+        try FileManager.default.createDirectory(
+            atPath: ssh ? home + "/.ssh" : home, withIntermediateDirectories: true
+        )
+        return home
+    }
+
+    @Test
+    func aSampleKeepsItsConnectionForTheNextOne() throws {
+        let home = try home()
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let shared = SSHCommandRunner.sharedConnection(identityFile: nil, home: home)
+        #expect(shared.contains("ControlMaster=auto"))
+        #expect(shared.contains { $0.hasPrefix("ControlPath=\(home)/.ssh/lh-") && $0.hasSuffix("-%C") })
+
+        let arguments = SSHCommandRunner.arguments(
+            host: "linux", command: "uptime", identityFile: nil, reusing: shared
+        )
+        #expect(arguments.suffix(3) == ["--", "linux", "uptime"])
+        #expect(arguments.contains("ControlPersist=60"))
+    }
+
+    /// A probe that reused a connection would call a machine reachable after it
+    /// had stopped letting this Mac in.
+    @Test
+    func everythingElseStillLogsInForItself() {
+        for terminal in [false, true] {
+            let arguments = SSHCommandRunner.arguments(
+                host: "linux", command: "x", identityFile: nil, allocateTerminal: terminal
+            )
+            #expect(!arguments.contains { $0.hasPrefix("Control") })
+        }
+    }
+
+    @Test
+    func anotherKeyIsAnotherConnection() throws {
+        let home = try home()
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        #expect(
+            SSHCommandRunner.sharedConnection(identityFile: "/k/one", home: home)
+                != SSHCommandRunner.sharedConnection(identityFile: "/k/two", home: home)
+        )
+    }
+
+    /// ssh refuses to connect at all in these cases, so asking for a shared
+    /// connection would turn a working machine into an unreachable one.
+    @Test
+    func whereASocketCannotLiveItLogsInEachTime() throws {
+        let bare = try home(ssh: false)
+        let long = try home(UUID().uuidString + UUID().uuidString)
+        let spaced = try home("a b \(UUID().uuidString.prefix(4))")
+        defer { [bare, long, spaced].forEach { try? FileManager.default.removeItem(atPath: $0) } }
+        for home in [bare, long, spaced] {
+            #expect(SSHCommandRunner.sharedConnection(identityFile: nil, home: home).isEmpty)
+        }
+    }
+}
+
 /// `SSHCommandRunner.copy`, the transport a transcript actually fits through.
 @Suite("Copying a file to a machine")
 struct SSHCopyTests {

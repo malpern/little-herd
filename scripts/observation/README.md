@@ -150,7 +150,8 @@ The Mini runs `herd collect` at login and approximately every 30 seconds while
 logged in. A local lock excludes overlapping collectors. Each peer runs
 `herd sample` over SSH and `herd receive` to store the aggregate mirror. The Mini
 uses a three-second connection timeout and six-second SSH deadline per routine
-call. Parallel probes bound delays. Slower tool discovery runs separately after
+call. Polls of one machine share a connection, kept for two minutes, so they are
+not a login each; starting work always opens its own. Parallel probes bound delays. Slower tool discovery runs separately after
 the sample has been saved. No agent hook or app process is involved.
 
 Samples expire at 90 seconds. Negative age, missing data, high pressure,

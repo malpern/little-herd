@@ -1367,19 +1367,23 @@ def worker(action, request, role, root=ROOT, boot_id=boot):
         return {k: v for k, v in records[rid].items() if k != "boot"}
 
 
-def rpc(host, endpoint, data, timeout=25):
+def rpc(host, endpoint, data, timeout=25, run=sp.run):
     require(
         host in ("linux-watchdog", "malpern@mini", "air")
         and endpoint in ("worker", "client", "inbox"),
         "unknown endpoint",
     )
-    result = sp.run(
+    # The inbox is asked all day. A worker starts things, so it gets its own connection.
+    connection = ["-oControlPath=none"]
+    if endpoint == "inbox":
+        connection = runpy.run_path(str(HERE.with_name("herd")))["shared_connection"]()
+    result = run(
         [
             "/usr/bin/ssh",
             "-T",
             "-oBatchMode=yes",
             "-oConnectTimeout=4",
-            "-oControlPath=none",
+            *connection,
             "-oForwardAgent=no",
             "-oClearAllForwardings=yes",
             "-oStrictHostKeyChecking=yes",

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 nonisolated enum RemotePlatform: Sendable {
@@ -323,7 +324,8 @@ actor RemoteMetricsSampler {
         let output = try await SSHCommandRunner.run(
             host: host,
             command: command,
-            identityFile: identityFile
+            identityFile: identityFile,
+            reusingConnection: true
         )
         // Only once one has succeeded: a machine that cannot be reached keeps the
         // short opening window, so the first figure it manages to report still
@@ -659,7 +661,8 @@ nonisolated enum SSHCommandRunner {
         host: String,
         command: String,
         identityFile: String?,
-        allocateTerminal: Bool = false
+        allocateTerminal: Bool = false,
+        reusing connection: [String] = []
     ) -> [String] {
         var arguments = [
             "-T",
@@ -691,7 +694,45 @@ nonisolated enum SSHCommandRunner {
         if allocateTerminal { arguments.insert("-tt", at: 0) }
 
         // "--" ends option parsing so the host can never be read as a flag.
-        return arguments + ["--", host, command]
+        return arguments + connection + ["--", host, command]
+    }
+
+    /// Keeps one connection to a machine open between samples, so watching it
+    /// is one login rather than one every ten seconds. Measured on Linux on
+    /// 26 December: those logins were most of its journal, which held ten hours
+    /// before the oldest entries were dropped.
+    ///
+    /// **Only for the sampler.** A probe asks whether a machine lets us in, so
+    /// it must knock; and moves and typed commands rely on the remote side
+    /// dying with a connection of their own.
+    ///
+    /// Empty, which means a login each time as before, when the socket could
+    /// not work: ssh gives up entirely, rather than carrying on without it, if
+    /// the folder is missing or the path is longer than macOS allows.
+    static func sharedConnection(
+        identityFile: String?,
+        home: String = NSHomeDirectory()
+    ) -> [String] {
+        // `%C` covers the host, port and user but not the key, and a machine
+        // given a different key must not answer over the old one's connection.
+        let key = SHA256.hash(data: Data((identityFile ?? "").utf8))
+            .prefix(4).map { String(format: "%02x", $0) }.joined()
+        let folder = home + "/.ssh"
+        let path = "\(folder)/lh-\(key)-%C"
+        // `%C` becomes 40 characters, ssh adds 17 while it creates the socket,
+        // and a socket path holds 103.
+        let longest = path.utf8.count - 2 + 40 + 17
+        var isFolder: ObjCBool = false
+        guard longest <= 103,
+              !home.contains(where: { $0.isWhitespace || "%\"'\\$".contains($0) }),
+              FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder),
+              isFolder.boolValue
+        else { return [] }
+        return [
+            "-o", "ControlMaster=auto",
+            "-o", "ControlPath=\(path)",
+            "-o", "ControlPersist=60",
+        ]
     }
 
     /// Standard output and standard error together, whatever the exit status.
@@ -836,7 +877,8 @@ nonisolated enum SSHCommandRunner {
     static func run(
         host: String,
         command: String,
-        identityFile: String? = nil
+        identityFile: String? = nil,
+        reusingConnection: Bool = false
     ) async throws -> String {
         guard SSHHostName.isValid(host) else {
             throw RemoteMonitorError.invalidHost(host)
@@ -850,7 +892,9 @@ nonisolated enum SSHCommandRunner {
             process.arguments = Self.arguments(
                 host: host,
                 command: command,
-                identityFile: identityFile
+                identityFile: identityFile,
+                reusing: reusingConnection
+                    ? Self.sharedConnection(identityFile: identityFile) : []
             )
             process.standardOutput = standardOutput
             process.standardError = standardError
