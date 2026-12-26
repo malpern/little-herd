@@ -13,6 +13,8 @@ worktree, a `transfer/…` branch there and on GitHub, and a row in `claude agen
   never will be. It asks `git merge-tree` whether merging would change main.
   Ignored files such as `.env` keep the folder, because `git worktree remove`
   deletes them without a word.
+- **The machine a session left keeps a branch too.** It goes by the same question,
+  once GitHub's copy is gone and it is a day old. Found by moving a real session.
 - Every deletion names the commit it checked. A removal is silent; work that was
   kept is said once.
 - **The handover note's fork is no longer saved** (`--no-session-persistence`), so

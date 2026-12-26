@@ -64,7 +64,7 @@ struct MoveLeftoversTests {
         }
 
         @discardableResult
-        func shell(_ arguments: [String]) throws -> (output: String, status: Int32) {
+        func shell(_ arguments: [String], date: String? = nil) throws -> (output: String, status: Int32) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = arguments
@@ -73,6 +73,7 @@ struct MoveLeftoversTests {
                 "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
                 "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
             ]
+            if let date { process.environment?["GIT_COMMITTER_DATE"] = date }
             let pipe = Pipe()
             process.standardOutput = pipe
             process.standardError = FileHandle.nullDevice
@@ -83,8 +84,8 @@ struct MoveLeftoversTests {
         }
 
         @discardableResult
-        func git(_ folder: URL, _ arguments: String...) throws -> String {
-            let done = try shell(["git", "-C", folder.path] + arguments)
+        func git(_ folder: URL, date: String? = nil, _ arguments: String...) throws -> String {
+            let done = try shell(["git", "-C", folder.path] + arguments, date: date)
             try #require(done.status == 0, "git \(arguments)")
             return done.output.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -263,6 +264,34 @@ struct MoveLeftoversTests {
         let done = try fixture.shell(["/bin/sh", "-c", MoveLeftovers.command(removing: true)])
         #expect(MoveLeftovers.parse(done.output) == [])
         #expect(FileManager.default.fileExists(atPath: fixture.tree.path))
+    }
+
+    /// What the machine a session left keeps: a branch, and nothing else.
+    @Test
+    func theBranchLeftOnTheSourceGoesOnceGitHubsIsGone() throws {
+        let fixture = try Fixture(state: nil)
+        let old = "2026-01-01T00:00:00Z"
+        func departed(_ branch: String, date: String, work: Bool = false) throws {
+            if work { try fixture.write(branch, to: fixture.repository.appendingPathComponent("work.txt")) }
+            try fixture.git(fixture.repository, "switch", "-q", "-c", branch)
+            try fixture.git(fixture.repository, "add", "-A")
+            try fixture.git(fixture.repository, date: date, "commit", "-q", "--allow-empty", "-m", "Carry")
+            try fixture.git(fixture.repository, "switch", "-q", "main")
+        }
+        try departed("transfer/finished", date: old)
+        try departed("transfer/unmerged", date: old, work: true)
+        try departed("transfer/leaving-now", date: ISO8601DateFormatter().string(from: .now))
+        try departed("transfer/still-there", date: old)
+        try fixture.git(fixture.repository, "push", "-q", "origin", "transfer/still-there")
+        try departed("mine", date: old)
+
+        let done = try fixture.shell(["/bin/sh", "-c", MoveLeftovers.command(removing: true)])
+        let rows = try #require(MoveLeftovers.parse(done.output))
+        #expect(rows.map(\.branch) == [fixture.branch, "transfer/finished"])
+        #expect(rows.allSatisfy { $0.state == .removed })
+        let left = try fixture.git(fixture.repository, "branch", "--format=%(refname:short)")
+        #expect(left.split(separator: "\n").map(String.init)
+            == ["main", "mine", "transfer/leaving-now", "transfer/still-there", "transfer/unmerged"])
     }
 
     /// A round that got half way finishes on the next one.

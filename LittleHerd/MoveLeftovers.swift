@@ -19,6 +19,10 @@ import Foundation
 ///   commit on main", is what recognises a squash merge, and it is why the
 ///   empty commit a clean departure makes does not count as work.
 ///
+/// The machine a session *left* keeps a branch too, from gathering up its work.
+/// That one goes by the same question once GitHub's copy is gone, and says
+/// nothing while it waits: a branch there is not somebody's unfinished session.
+///
 /// Anything it cannot establish keeps everything. Every deletion names the
 /// commit that was checked, so work pushed in between makes git refuse.
 nonisolated struct MoveLeftover: Equatable, Codable, Sendable {
@@ -77,7 +81,7 @@ nonisolated enum MoveLeftovers {
     ]
 
     private static let script = """
-        import glob, json, os, subprocess, sys
+        import glob, json, os, subprocess, sys, time
         removing = sys.argv[1] == "remove"
         rebuildable = {\(rebuildable.map { "\"\($0)\"" }.joined(separator: ", "))}
         \(ClaudeInstallationPaths.pythonLookup)
@@ -113,6 +117,41 @@ nonisolated enum MoveLeftovers {
                 return False
             changed = git(repo, "diff", "--name-only", main, merged.split()[0])
             return changed is not None and set(changed.split("\\n")) <= {"", note}
+        def origin(repo, branch):
+            refs = git(repo, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/" + branch, why="GitHub could not be reached")
+            default = remote = None
+            for line in refs.split("\\n"):
+                left, _, name = line.partition("\\t")
+                if left.startswith("ref: refs/heads/"):
+                    default = left[len("ref: refs/heads/"):]
+                elif name == "refs/heads/" + branch:
+                    remote = left
+            if not default or default == branch:
+                raise Keep("the main branch could not be found")
+            git(repo, "fetch", "-q", "--no-tags", "origin", default, why="GitHub could not be reached")
+            return default, git(repo, "rev-parse", "FETCH_HEAD", why="the main branch could not be found"), remote
+        def note_for(branch):
+            return "Documentation/transfers/" + branch[len("transfer/"):] + ".md"
+        def left_behind(repo):
+            refs = git(repo, "for-each-ref", "refs/heads/transfer/", "--format=%(objectname) %(committerdate:unix) %(refname:short) %(worktreepath)")
+            for line in (refs or "").split("\\n"):
+                tip, _, rest = line.partition(" ")
+                when, _, rest = rest.partition(" ")
+                branch, _, tree = rest.partition(" ")
+                marker = os.path.join(repo, ".claude", "worktrees", branch.replace("/", "-") + ".live")
+                # A day, because a departure makes the branch before it pushes.
+                if not branch or tree or os.path.exists(marker) or time.time() - int(when) < 86400:
+                    continue
+                try:
+                    _, main, remote = origin(repo, branch)
+                    if remote or not adds_nothing(repo, main, tip, note_for(branch)):
+                        continue
+                    if removing:
+                        git(repo, "update-ref", "-d", "refs/heads/" + branch, tip, why="it changed")
+                except Keep:
+                    continue
+                yield {"repository": repo, "branch": branch, "title": branch[len("transfer/"):],
+                       "state": "removed" if removing else "removable", "reason": ""}
         def look(marker):
             tree = marker[:-len(".live")]
             slug = os.path.basename(tree)
@@ -130,7 +169,6 @@ nonisolated enum MoveLeftovers {
                     row["state"] = "live"
                     return row
                 branch = row["branch"]
-                note = "Documentation/transfers/" + branch[len("transfer/"):] + ".md"
                 standing = os.path.isdir(tree)
                 if standing:
                     if git(tree, "symbolic-ref", "--short", "HEAD") != branch:
@@ -140,23 +178,12 @@ nonisolated enum MoveLeftovers {
                     ignored = git(tree, "ls-files", "-o", "-i", "--exclude-standard", "--directory", why="its folder could not be read")
                     if any(not set(p.strip('"').rstrip("/").split("/")) & rebuildable for p in ignored.split("\\n") if p):
                         raise Keep("its folder has files git ignores, which exist nowhere else")
-                refs = git(repo, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/" + branch, why="GitHub could not be reached")
-                default = remote = None
-                for line in refs.split("\\n"):
-                    left, _, name = line.partition("\\t")
-                    if left.startswith("ref: refs/heads/"):
-                        default = left[len("ref: refs/heads/"):]
-                    elif name == "refs/heads/" + branch:
-                        remote = left
-                if not default or default == branch:
-                    raise Keep("the main branch could not be found")
-                git(repo, "fetch", "-q", "--no-tags", "origin", default, why="GitHub could not be reached")
-                main = git(repo, "rev-parse", "FETCH_HEAD", why="the main branch could not be found")
+                default, main, remote = origin(repo, branch)
                 if remote:
                     git(repo, "fetch", "-q", "--no-tags", "origin", branch, why="GitHub could not be reached")
                 local = git(repo, "rev-parse", "--verify", "-q", "refs/heads/" + branch)
                 for tip in {t for t in (local, remote) if t}:
-                    if not adds_nothing(repo, main, tip, note):
+                    if not adds_nothing(repo, main, tip, note_for(branch)):
                         raise Keep("its work is not on " + default + " yet")
                 if not removing:
                     row["state"] = "removable"
@@ -178,10 +205,14 @@ nonisolated enum MoveLeftovers {
             except Keep as keep:
                 row["reason"] = str(keep)
             return row
-        found = []
+        repositories = []
         for root in ("local-code", "code", "src", "Developer"):
-            found += glob.glob(os.path.join(home, root, "*", ".claude", "worktrees", "transfer-*.live"))
-        print(json.dumps([look(m) for m in sorted(found)]))
+            repositories += [os.path.dirname(g) for g in sorted(glob.glob(os.path.join(home, root, "*", ".git"))) if os.path.isdir(g)]
+        rows = []
+        for repo in repositories:
+            rows += [look(m) for m in sorted(glob.glob(os.path.join(repo, ".claude", "worktrees", "transfer-*.live")))]
+            rows += left_behind(repo)
+        print(json.dumps(rows))
         """
 }
 
