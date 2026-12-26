@@ -28,6 +28,9 @@ nonisolated enum RemoteUnavailability: Equatable, Sendable {
     /// having no password yet: nothing is wrong with the machine, and retyping
     /// the password is what fixes it.
     case signInLost
+    /// Tailscale wants its owner to sign in again before it allows SSH. The
+    /// machine is up, and nothing works until a person opens the link.
+    case tailscaleSignIn
     /// Anything else; carries ssh's own first line so nothing is swallowed.
     case other(String)
 
@@ -52,6 +55,8 @@ nonisolated enum RemoteUnavailability: Equatable, Sendable {
             "“\(host)” isn’t a usable SSH host name."
         case .signInLost:
             "Little Herd can’t read its saved password for “\(host)”. Sign in again to resume monitoring."
+        case .tailscaleSignIn:
+            "Tailscale wants you to sign in again before it lets this Mac use “\(host)”. Run “ssh \(host)” in Terminal and open the link it shows."
         case let .other(message):
             "“\(host)”: \(message)"
         }
@@ -80,6 +85,10 @@ nonisolated enum RemoteUnavailability: Equatable, Sendable {
     static func classify(standardError: String) -> RemoteUnavailability {
         let text = standardError.lowercased()
 
+        // First: ssh then hangs until it is stopped, so other text can follow.
+        if text.contains("tailscale ssh requires an additional check") {
+            return .tailscaleSignIn
+        }
         if text.contains("could not resolve hostname")
             || text.contains("nodename nor servname")
             || text.contains("name or service not known")

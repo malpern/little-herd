@@ -69,7 +69,7 @@ nonisolated enum MoveLeftovers {
         "python3 -c \(RemoteShell.quoted(script)) \(removing ? "remove" : "report")"
     }
 
-    /// Nil when the machine gave no answer, which is not the same as having
+    /// Nil when that is not an answer, which is not the same as having
     /// nothing left behind.
     static func parse(_ output: String) -> [MoveLeftover]? {
         guard let line = output.split(separator: "\n").last(where: { $0.hasPrefix("[") }) else {
@@ -243,7 +243,19 @@ nonisolated extension MoveLeftovers {
         machine.connection == .local || machine.connection == .ssh
     }
 
-    static func look(on machine: MachineConfiguration, removing: Bool) async -> [MoveLeftover]? {
+    typealias Answer = Result<[MoveLeftover], Silence>
+
+    /// Why a machine said nothing useful.
+    struct Silence: Error, Equatable {
+        let reason: RemoteUnavailability
+    }
+
+    static func answer(_ output: String, succeeded: Bool) -> Answer {
+        if succeeded, let found = parse(output) { return .success(found) }
+        return .failure(Silence(reason: .classify(standardError: output)))
+    }
+
+    static func look(on machine: MachineConfiguration, removing: Bool) async -> Answer {
         let command = command(removing: removing)
         let result = machine.connection == .local
             ? await SuccessorLocal.runReportingStatus(command: command, timeout: timeout)
@@ -251,7 +263,7 @@ nonisolated extension MoveLeftovers {
                 host: machine.sshDestination, command: command,
                 identityFile: machine.identityFile, timeout: timeout
             )
-        return result.succeeded ? parse(result.output) : nil
+        return answer(result.output, succeeded: result.succeeded)
     }
 }
 
@@ -265,14 +277,15 @@ final class MoveLeftoverKeeper {
     static let toldKey = "moveLeftoversTold"
 
     private let machines: @MainActor () -> [MachineConfiguration]
-    private let look: @Sendable (MachineConfiguration) async -> [MoveLeftover]?
+    private let look: @Sendable (MachineConfiguration) async -> MoveLeftovers.Answer
     private let tell: @MainActor (_ title: String, _ body: String) -> Void
     private let defaults: UserDefaults
     private var task: Task<Void, Never>?
+    private var failures: [String: Int] = [:]
 
     init(
         machines: @escaping @MainActor () -> [MachineConfiguration],
-        look: @escaping @Sendable (MachineConfiguration) async -> [MoveLeftover]? = {
+        look: @escaping @Sendable (MachineConfiguration) async -> MoveLeftovers.Answer = {
             await MoveLeftovers.look(on: $0, removing: true)
         },
         tell: @escaping @MainActor (String, String) -> Void,
@@ -299,7 +312,15 @@ final class MoveLeftoverKeeper {
 
     func round() async {
         for machine in machines() where MoveLeftovers.canHold(machine) {
-            guard let found = await look(machine) else { continue }
+            let found: [MoveLeftover]
+            switch await look(machine) {
+            case let .success(answer):
+                found = answer
+                failures[machine.id.rawValue] = nil
+            case let .failure(silence):
+                report(silence, from: machine)
+                continue
+            }
             // Per machine, so one that is asleep keeps what it was told. A
             // branch that stops being kept is forgotten, and is news again if
             // it ever comes back.
@@ -313,6 +334,18 @@ final class MoveLeftoverKeeper {
             defaults.set(told, forKey: Self.toldKey)
         }
     }
+
+    /// Said once, and only when it happens two hours running. A machine that is
+    /// asleep or away is ordinary, and is never mentioned.
+    private func report(_ silence: MoveLeftovers.Silence, from machine: MachineConfiguration) {
+        guard silence.reason != .noAnswer, silence.reason != .nameNotFound else { return }
+        failures[machine.id.rawValue, default: 0] += 1
+        guard failures[machine.id.rawValue] == 2 else { return }
+        tell(
+            "Can’t tidy up on \(machine.shortName)",
+            String(localized: silence.reason.detail(host: machine.sshDestination))
+        )
+    }
 }
 
 nonisolated extension HerdCommand {
@@ -323,10 +356,10 @@ nonisolated extension HerdCommand {
         json: Bool
     ) -> (output: String, code: Int32) {
         let removing = arguments.contains("--yes")
-        let answers = Handoff<[(MachineConfiguration, [MoveLeftover]?)]>()
+        let answers = Handoff<[(MachineConfiguration, MoveLeftovers.Answer)]>()
         let semaphore = DispatchSemaphore(value: 0)
         Task.detached {
-            var gathered: [(MachineConfiguration, [MoveLeftover]?)] = []
+            var gathered: [(MachineConfiguration, MoveLeftovers.Answer)] = []
             for machine in configurations where MoveLeftovers.canHold(machine) {
                 gathered.append((machine, await MoveLeftovers.look(on: machine, removing: removing)))
             }
@@ -338,27 +371,38 @@ nonisolated extension HerdCommand {
     }
 
     static func tidy(
-        _ answers: [(MachineConfiguration, [MoveLeftover]?)],
+        _ answers: [(MachineConfiguration, MoveLeftovers.Answer)],
         removing: Bool,
         json: Bool
     ) -> (output: String, code: Int32) {
-        let waiting = answers.contains { $0.1?.contains { $0.state == .removable } == true }
+        let waiting = answers.contains { (try? $0.1.get())?.contains { $0.state == .removable } == true }
         // 2 is "nothing changed, and --yes would": the contract `move` has.
         let code: Int32 = waiting && !removing ? 2 : 0
         if json {
-            return (jsonArray(answers.flatMap { machine, found in
-                found.map { $0.map { [
-                    "machine": machine.name, "repository": $0.repository, "branch": $0.branch,
-                    "title": $0.title, "state": $0.state.rawValue, "reason": $0.reason,
-                ] } } ?? [["machine": machine.name, "state": "unreachable"]]
+            return (jsonArray(answers.flatMap { machine, answer -> [[String: String]] in
+                switch answer {
+                case let .success(found):
+                    found.map { [
+                        "machine": machine.name, "repository": $0.repository, "branch": $0.branch,
+                        "title": $0.title, "state": $0.state.rawValue, "reason": $0.reason,
+                    ] }
+                case let .failure(silence):
+                    [["machine": machine.name, "state": "unreachable", "reason": why(silence, machine)]]
+                }
             }), code)
         }
-        var lines = answers.flatMap { machine, found -> [String] in
-            guard let found else { return ["\(machine.name): no answer"] }
-            guard !found.isEmpty else { return ["\(machine.name): nothing left behind"] }
-            return found.map { "\(machine.name): \($0.sentence)" }
+        var lines = answers.flatMap { machine, answer -> [String] in
+            switch answer {
+            case let .success(found) where found.isEmpty: ["\(machine.name): nothing left behind"]
+            case let .success(found): found.map { "\(machine.name): \($0.sentence)" }
+            case let .failure(silence): ["\(machine.name): \(why(silence, machine))"]
+            }
         }
         if code == 2 { lines.append("Nothing was removed. Add --yes to remove what can go.") }
         return (lines.joined(separator: "\n"), code)
+    }
+
+    private static func why(_ silence: MoveLeftovers.Silence, _ machine: MachineConfiguration) -> String {
+        String(localized: silence.reason.detail(host: machine.sshDestination))
     }
 }
