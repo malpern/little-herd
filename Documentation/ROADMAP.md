@@ -255,8 +255,8 @@ commit on the branch is already on the default branch. Otherwise it keeps all of
 it and says the work is still on the branch.
 
 - **Worktree, branches and session · `done`** (`MoveLeftovers`, 26 December).
-  "Ended" means stopped, or gone from Claude's list. Whether a session that has
-  finished its work, but that nobody stopped, also counts is Micah's to decide.
+  "Ended" means stopped, gone from Claude's list, or finished and untouched for
+  7 days (Micah, 26 December). One waiting for an answer never counts.
 - **The Claude app's sidebar · `in progress`.** A session the desktop app
   started stays in its sidebar after a move, and typing into it there starts it
   again on this Mac, so the conversation carries on twice (found moving "Hihi",

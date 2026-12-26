@@ -11,9 +11,11 @@ import Foundation
 /// half of that is a check rather than a hope:
 /// - *Made by us*: found by the `.live` marker `SuccessorRun` leaves beside the
 ///   worktree, never by looking for worktrees that resemble ours.
-/// - *Over*: Claude lists the session as stopped, or no longer lists it. One
-///   waiting for a person is not over, and one that "failed" may only have met
-///   a reboot, which Claude restarts on the next message.
+/// - *Over*: Claude lists the session as stopped, or no longer lists it, or it
+///   finished its last turn and nobody has touched it for a week (Micah, 26
+///   December: people rarely stop a session, so finished ones would pile up).
+///   One waiting for a person is never over, and one that "failed" may only
+///   have met a reboot, which Claude restarts on the next message.
 /// - *Nothing lost*: the worktree is clean, and merging the branch into the
 ///   default branch would change nothing. That question, rather than "is each
 ///   commit on main", is what recognises a squash merge, and it is why the
@@ -59,6 +61,9 @@ nonisolated enum MoveLeftovers {
     /// Room for a fetch and a push per leftover. A machine with none answers
     /// from one directory listing.
     static let timeout: TimeInterval = 180
+
+    /// How long a finished session is left in case somebody comes back to it.
+    static let quietDays = 7
 
     static func command(removing: Bool) -> String {
         "python3 -c \(RemoteShell.quoted(script)) \(removing ? "remove" : "report")"
@@ -152,6 +157,18 @@ nonisolated enum MoveLeftovers {
                     continue
                 yield {"repository": repo, "branch": branch, "title": branch[len("transfer/"):],
                        "state": "removed" if removing else "removable", "reason": ""}
+        def quiet(session):
+            # Its transcript, because every message is written there. No
+            # transcript is no evidence, so it counts as in use.
+            files = glob.glob(os.path.join(home, ".claude", "projects", "*", (session.get("sessionId") or "?") + ".jsonl"))
+            try:
+                return bool(files) and time.time() - max(os.path.getmtime(f) for f in files) > \(quietDays) * 86400
+            except OSError:
+                return False
+        def over(session):
+            if session.get("state") == "stopped":
+                return not session.get("pid")
+            return session.get("state") == "done" and session.get("status") in (None, "idle") and quiet(session)
         def look(marker):
             tree = marker[:-len(".live")]
             slug = os.path.basename(tree)
@@ -165,7 +182,7 @@ nonisolated enum MoveLeftovers {
                 here = [s for s in listed if within(s.get("cwd"), tree)]
                 if here and here[-1].get("name"):
                     row["title"] = here[-1]["name"]
-                if any(s.get("state") != "stopped" or s.get("pid") for s in here):
+                if not all(over(s) for s in here):
                     row["state"] = "live"
                     return row
                 branch = row["branch"]
@@ -189,6 +206,9 @@ nonisolated enum MoveLeftovers {
                     row["state"] = "removable"
                     return row
                 for s in here:
+                    # A finished session can still have an idle process.
+                    if s.get("pid"):
+                        run(claude, "stop", s["id"])
                     done = run(claude, "rm", s["id"])
                     if done is None or done.returncode != 0:
                         raise Keep("Claude would not remove the session")
