@@ -1,5 +1,15 @@
 # Little Herd — handoff
 
+**Dec 26 · Two reasons a session was wrongly waiting on you.**
+- **Codex's helpers were listed as sessions.** Its "Guardian review" checks and the
+  agents a thread starts share the `threads` table with real threads; `source` is
+  JSON for a helper. They read as waiting, and filled the twelve places so real
+  threads went unlisted. No App Server was needed.
+- **An empty Claude registry read as "unknown".** It is what a machine has once
+  its last session closes, so closed sessions there waited for two hours.
+- An interrupted Codex turn now ages like a finished one, rather than waiting for
+  the whole twelve hours the scan looks back.
+
 **Dec 24 · The Codex limit no longer costs 41% of a core.** That is what the app
 averaged on the Mini over its first hour on 0.1.104. All but about 5% was one
 figure: once a minute it read the six newest Codex rollouts from first line to

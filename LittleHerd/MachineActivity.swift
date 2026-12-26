@@ -861,10 +861,13 @@ nonisolated enum AgentTaskProbe {
     # documented replacement is `claude agents --json`, which lists active
     # sessions, interactive and background, with both fields. It starts the
     # agent, so it is asked only when the cheap read found nothing in a
-    # registry that exists. The mise install first; `~/.local/bin/claude` only
+    # registry that exists. **An empty registry is asked about too**: it is what
+    # a machine has once its last session closes, and taking it for "unknown"
+    # left closed sessions waiting on somebody for two hours (linux, 26
+    # December). The mise install first; `~/.local/bin/claude` only
     # when it is a symlink to a native install, because on linux it is a mise
     # wrapper that rewrites global config each time it runs.
-    if [ -z "$little_herd_live_ids" ] && [ -n "$little_herd_reg_list" ] \
+    if [ -z "$little_herd_live_ids" ] && [ -d "$HOME/.claude/sessions" ] \
       && command -v jq >/dev/null 2>&1; then
       for little_herd_claude in "$HOME/.local/share/mise/installs/claude/latest/claude" \
         "\#(ClaudeInstallationPaths.linuxPackage)" "$HOME/.local/bin/claude"; do
@@ -1054,7 +1057,12 @@ nonisolated enum AgentTaskProbe {
       then
         codex_name_column=", replace(replace(COALESCE(name, ''), char(10), ' '), char(9), ' ')"
       fi
-      sqlite3 -separator "$(printf '\t')" "$codex_db" "SELECT id, cwd, rollout_path, recency_at_ms$codex_name_column FROM threads WHERE archived = 0 AND recency_at_ms >= $codex_cutoff_ms ORDER BY recency_at_ms DESC LIMIT 12;" 2>/dev/null | while IFS="$(printf '\t')" read -r codex_id codex_cwd codex_path codex_recency_ms codex_name; do
+      # **Codex's helpers are threads too, and nobody can answer one.** Its
+      # "Guardian review" checks and the agents a thread starts are kept in the
+      # same table, and on 26 December nine of the mini's newest twelve were
+      # reviews: listed as waiting on somebody, and pushing real threads out of
+      # the twelve places. `source` is JSON for a helper and a word otherwise.
+      sqlite3 -separator "$(printf '\t')" "$codex_db" "SELECT id, cwd, rollout_path, recency_at_ms$codex_name_column FROM threads WHERE archived = 0 AND source NOT LIKE '{\"subagent\"%' AND recency_at_ms >= $codex_cutoff_ms ORDER BY recency_at_ms DESC LIMIT 12;" 2>/dev/null | while IFS="$(printf '\t')" read -r codex_id codex_cwd codex_path codex_recency_ms codex_name; do
         if [ -n "$codex_id" ] && [ -n "$codex_cwd" ] && [ -n "$codex_recency_ms" ]; then
           codex_updated_ms=$codex_recency_ms
           codex_signal=""
@@ -1139,14 +1147,13 @@ nonisolated enum AgentTaskProbe {
           fi
 
           codex_age_ms=$((little_herd_now_ms - codex_updated_ms))
-          if [ "$codex_signal" = "completed" ]; then
+          # A turn somebody interrupted ages like one that finished.
+          if [ "$codex_signal" = "completed" ] || [ "$codex_signal" = "waiting" ]; then
             if [ "$codex_age_ms" -ge 0 ] && [ "$codex_age_ms" -le "$little_herd_recent_turn_ms" ]; then
               codex_status=waiting
             else
               codex_status=completed
             fi
-          elif [ "$codex_signal" = "waiting" ]; then
-            codex_status=waiting
           elif [ "$codex_age_ms" -ge 0 ] && [ "$codex_age_ms" -le "$little_herd_active_window_ms" ]; then
             codex_status=active
           else

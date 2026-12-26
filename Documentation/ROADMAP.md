@@ -211,7 +211,7 @@ Spike: the herd snapshot alone, read-only, through the private iCloud database.
 If it holds, CloudKit replaces our server, pairing and signing (see "First-party
 first" in `HANDOFF.md`).
 
-### 12. An ended session is not "waiting on you" · `doing`
+### 12. An ended session is not "waiting on you" · `done`
 
 Little Herd listed Claude sessions from transcripts written in the last day,
 whether or not a process was still running, so a closed session read "Waiting
@@ -222,10 +222,11 @@ on you" and the AI tab counted 27.
   where those still carry a session id, and from `claude agents --json` where
   Claude Code 2.1.325 no longer writes one. Checked live: linux went from three
   waiting to the one session actually running.
-- **Codex: todo.** Most of what still reads "waiting" is Codex, chiefly
-  "Guardian review" runs on the Air (eleven on 15 November). Codex has no list
-  of running sessions to ask; Codex App Server thread status is the first-party
-  candidate (see "Provider interfaces first").
+- **Codex: done** (26 December). What still read "waiting" was chiefly "Guardian
+  review", Codex's own checks on its work, which nobody can answer. Those and the
+  agents a thread starts are no longer listed. On the mini three days of threads
+  went from ten reviews and two conversations to three conversations. Codex still
+  has no list of running sessions, so a finished turn waits for two hours.
 
 ### 13. The phone recovers when its watcher search breaks · `done`
 
