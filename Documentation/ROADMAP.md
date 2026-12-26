@@ -252,6 +252,26 @@ would be lost**: the session is not running, the worktree is clean, and every
 commit on the branch is already on the default branch. Otherwise it keeps all of
 it and says the work is still on the branch.
 
+- **The Claude app's sidebar · `in progress`.** A session the desktop app
+  started stays in its sidebar after a move, and typing into it there starts it
+  again on this Mac, so the conversation carries on twice (found moving "Hihi",
+  15 November). The app has no outside way to archive: no shortcut, menu item,
+  link or command, and its `archive_session` tool is only given to sessions
+  inside it. So Little Herd reads the app's per-session records
+  (`claude-code-sessions/…/local_<id>.json`, matched on `cliSessionId`) to know
+  the session is listed, and presses the row's own Archive through
+  Accessibility, confirming against `isArchived` afterwards. It presses only
+  when the window is on this desktop and not hidden (a hidden app exposes no web
+  content, and a window on another Space is not listed), and only for a session
+  with its own worktree and a title no other session shares, because the row is
+  found by title and Archive removes the worktree. Otherwise the landing message
+  names the session and says to archive it. Needs Accessibility, granted once in
+  Settings. Not yet run against the real menu. If Anthropic adds an outside
+  route, use it instead.
+- **The note's fork.** Writing the departure note from a fork leaves that fork
+  as an extra past session in the source's project folder; remove it with the
+  worktree.
+
 ### 11. Answer a session from Little Herd · `todo`
 
 For command-line sessions on our machines only: send one follow-up message and
