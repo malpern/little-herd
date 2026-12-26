@@ -171,6 +171,17 @@ struct SSHCopyTests {
         #expect(lines[dash + 2] == "malpern@mini:/Users/m/x/a.jsonl")
     }
 
+    /// Fetching is the same invocation with the ends the other way round.
+    @Test
+    func aFetchNamesTheRemoteFirst() async throws {
+        let path = try stub(#"printf '%s\n' "$@""#)
+        let result = await SSHCommandRunner.fetch(
+            "/home/m/a.jsonl", from: "malpern@linux", to: "/tmp/a.jsonl", executable: path
+        )
+        let lines = result.output.split(separator: "\n").map(String.init)
+        #expect(lines.suffix(3) == ["--", "malpern@linux:/home/m/a.jsonl", "/tmp/a.jsonl"])
+    }
+
     /// A failing copy is a failure with its words kept, so a full disk or a
     /// refused key reaches the person rather than a bare false.
     @Test

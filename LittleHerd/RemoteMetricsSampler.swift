@@ -914,6 +914,38 @@ extension SSHCommandRunner {
         timeout: TimeInterval = 10 * 60,
         executable: String = "/usr/bin/scp"
     ) async -> (output: String, succeeded: Bool) {
+        await scp(
+            host: host, endpoints: [localPath, "\(host):\(remotePath)"],
+            identityFile: identityFile, recursive: recursive,
+            timeout: timeout, executable: executable
+        )
+    }
+
+    /// The other direction: the first hop for a session that is not on this Mac.
+    static func fetch(
+        _ remotePath: String,
+        from host: String,
+        to localPath: String,
+        identityFile: String? = nil,
+        recursive: Bool = false,
+        timeout: TimeInterval = 10 * 60,
+        executable: String = "/usr/bin/scp"
+    ) async -> (output: String, succeeded: Bool) {
+        await scp(
+            host: host, endpoints: ["\(host):\(remotePath)", localPath],
+            identityFile: identityFile, recursive: recursive,
+            timeout: timeout, executable: executable
+        )
+    }
+
+    private static func scp(
+        host: String,
+        endpoints: [String],
+        identityFile: String?,
+        recursive: Bool,
+        timeout: TimeInterval,
+        executable: String
+    ) async -> (output: String, succeeded: Bool) {
         guard SSHHostName.isValid(host) else { return ("", false) }
         var arguments = [
             "-q",
@@ -927,7 +959,7 @@ extension SSHCommandRunner {
         if recursive { arguments.append("-r") }
         // "--" so neither path can be read as a flag, and the remote side is
         // host:path with the host validated above.
-        arguments += ["--", localPath, "\(host):\(remotePath)"]
+        arguments += ["--"] + endpoints
 
         return await Task.detached(priority: .utility) {
             let process = Process()
