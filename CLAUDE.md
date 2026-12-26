@@ -67,9 +67,10 @@ few with `git log` before writing one.
 
 ```sh
 xcodegen generate                                                   # after editing project.yml
-xcodebuild test -scheme LittleHerd -destination 'platform=macOS'   # 861 tests
+xcodebuild test -scheme LittleHerd -destination 'platform=macOS'   # 1,078 tests
 xcodebuild test -scheme LittleHerdMobile \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro'         # the phone, 5 tests
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro'         # the phone, 15 tests
+scripts/check --merge <PR>                                         # test this commit, then merge it
 scripts/debug-app                                                  # signed build to look at; prints its path
 scripts/release <version> --notes-file <path>                      # from clean main
 ```
@@ -85,6 +86,18 @@ the first machine's page and `LITTLE_HERD_FIXTURE=1` shows a four-machine herd
 from `fixture-herd.json` instead of a Mac. The watcher's pairing code is
 `defaults read com.malpern.LittleHerd herdPairingCode`; give it to the phone
 with `defaults write com.malpern.LittleHerdMobile watcherPairingCode`.
+
+## Checking and merging
+
+`scripts/check` is the gate. It runs both app suites and the script tests on this
+Mac and records the result on the commit as `mac/check`. Only the script tests also
+run on GitHub, on Linux. **Do not add a self-hosted runner**: the repository is
+public, so a stranger's pull request would run on the Mini.
+
+**Merging has a standing yes** (Micah, 26 December 2026): merge with
+`scripts/check --merge <PR>` once it passes, whether or not GitHub's own machines
+took the job. Never past a real failure. Installing a build on Micah's Macs still
+needs asking each time.
 
 `scripts/release` runs tests, notarizes, signs the appcast, publishes, and
 verifies the live feed. It takes several minutes — run it in the background.

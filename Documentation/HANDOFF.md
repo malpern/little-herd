@@ -1,5 +1,11 @@
 # Little Herd — handoff
 
+**Dec 26 · The Mini is the gate, not GitHub's Macs.** 18 of the last 40 hosted Mac
+jobs gave up without starting, and none of the 15 that finished found anything.
+`scripts/check --merge <PR>` runs everything here, including the phone's tests,
+which nothing ran before. It refuses a branch that does not include `main`, so what
+lands is what was tested.
+
 **Dec 26 · Little Herd no longer offers to move a Codex chat.** It could only fail:
 `SuccessorLaunch` starts every agent with Claude's arguments. The refusal is in
 `TransferEligibility.verdict`, which the window, the phone, `move` and the drag all
