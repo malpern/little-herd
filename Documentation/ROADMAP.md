@@ -82,7 +82,20 @@ and a Smirk machine shows the warning.
 Landed on the Mac and the command line on 24 December (`5ae8475`). Left: the
 phone's move sheet cannot confirm a change of account, so it is refused there.
 
-### 2. Codex keeps its conversation · `todo`
+### 2. Codex keeps its conversation · `doing`
+
+Found on 26 December, before building it:
+
+- **Moving a Codex session never worked.** The successor gets Claude's arguments,
+  which Codex rejects. Little Herd now declines and points to Handoff instead.
+- **The chats are in the desktop app.** Of 180 sessions started on the mini and
+  linux since 1 November, five were chats, all in the app; the rest were its own
+  helpers. The Air could not be reached to check.
+- **The carry itself is possible.** A session file copied from linux to the mini
+  resumed there with its history (`codex exec resume <id>`, Codex 0.180.0).
+
+Whether terminal sessions are worth carrying is Micah's to decide. The first
+plan was:
 
 - Carry the Codex session file (`~/.codex/sessions/…/rollout-*.jsonl`) and
   resume it on the destination with `codex resume <id>`.

@@ -1,5 +1,10 @@
 # Little Herd — handoff
 
+**Dec 26 · Little Herd no longer offers to move a Codex chat.** It could only fail:
+`SuccessorLaunch` starts every agent with Claude's arguments. The refusal is in
+`TransferEligibility.verdict`, which the window, the phone, `move` and the drag all
+ask, and it names ChatGPT's own Handoff. That has no command or link to start it.
+
 **Dec 26 · Two reasons a session was wrongly waiting on you.**
 - **Codex's helpers were listed as sessions.** Its "Guardian review" checks and the
   agents a thread starts share the `threads` table with real threads; `source` is

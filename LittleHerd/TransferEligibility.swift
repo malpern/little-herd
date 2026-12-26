@@ -32,12 +32,20 @@ nonisolated enum TransferEligibility {
         /// No checkout, so nothing to carry it on. A branch is how work
         /// travels here; without a repository there is no transfer to make.
         case noRepository
+        /// **Codex moves its own chats, and ours never worked.** The successor
+        /// was started with Claude's arguments, which Codex rejects, so a move
+        /// went through the whole departure and then failed. ChatGPT's Handoff
+        /// takes the chat and its git state together, and can only be started
+        /// from inside the app, so all there is to do here is say where.
+        case codexHandsOffItself
     }
 
     static func verdict(
         for session: AgentSession,
         hasRepository: Bool
     ) -> Verdict {
+        // First, because Handoff is the answer whatever state the chat is in.
+        guard session.provider != .codex else { return .refused(.codexHandsOffItself) }
         guard hasRepository else { return .refused(.noRepository) }
 
         return switch session.state {
@@ -61,6 +69,8 @@ nonisolated enum TransferEligibility {
             "This one stopped part-way and can’t say where it got to."
         case .noRepository:
             "This one isn’t in a repository, so there’s no branch to send."
+        case .codexHandsOffItself:
+            "Codex moves its own chats. Open it in the ChatGPT app, click where it runs at the bottom, and choose Hand off."
         }
     }
 }
