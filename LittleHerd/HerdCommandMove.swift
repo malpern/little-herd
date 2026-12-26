@@ -99,13 +99,12 @@ extension HerdCommand {
     /// not mention a thing that will not happen.
     static func carryNotice(for plan: Plan) -> String {
         guard carriesTranscript, TranscriptCarry.canCarry(plan.session) else { return "" }
-        // Only this Mac's transcripts are carried (`TransferDriver.Carry`), so
-        // a session elsewhere arrives with a brief, and the plan says so
-        // rather than promising a history it will not send.
+        // A Codex session arrives with a brief, and the plan says so rather
+        // than promising a history it will not send.
         guard willCarry(plan) else {
             return """
 
-                Its history stays on \(plan.origin.shortName): only sessions on this Mac \
+                Its history stays on \(plan.origin.shortName): only Claude sessions \
                 are carried, so the successor starts from a brief the session writes.
                 """
         }
@@ -121,7 +120,7 @@ extension HerdCommand {
     }
 
     static func willCarry(_ plan: Plan) -> Bool {
-        carriesTranscript && TranscriptCarry.canCarry(plan.session) && plan.origin.connection == .local
+        carriesTranscript && TranscriptCarry.canCarry(plan.session)
     }
 
     static func plannedChange(_ plan: Plan, remedy: TransferRemedy = .none, json: Bool) -> String {
@@ -275,6 +274,7 @@ extension HerdCommand {
                 note: log,
                 carry: carriesTranscript ? TransferDriver.Carry(
                     localSourceHome: origin.connection == .local ? NSHomeDirectory() : nil,
+                    fetch: TransferRunners.fetch(from: origin),
                     sourceCommand: TransferRunners.command(for: origin),
                     copy: TransferRunners.copy(to: destination),
                     destinationHome: NSHomeDirectory(),

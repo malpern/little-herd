@@ -70,6 +70,8 @@ struct TransferDepartureTests {
         // A background session refuses a plain resume while it runs, so a
         // session that was already moved once could not be moved again.
         #expect(brief.command.contains("--fork-session"))
+        // And the fork is not left in the project as a second past session.
+        #expect(brief.command.contains("--no-session-persistence"))
         #expect(brief.command.contains("abc123"))
         // And it writes one file; it gets no shell either.
         #expect(brief.command.contains("--disallowedTools"))

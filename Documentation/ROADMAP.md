@@ -46,27 +46,27 @@ same git branch.
 
 | Transfer                          | Today                      | Reasonable next                       | Unlikely soon        |
 | --------------------------------- | -------------------------- | ------------------------------------- | -------------------- |
-| Machine → machine, Claude         | ✅ Full (watcher Mac only) | Full from any machine (#6)            | —                    |
+| Machine → machine, Claude         | ✅ Full                    | —                                     | —                    |
 | Machine → machine, Codex          | ⚠️ Brief                   | Full (#2)                             | —                    |
 | Machine → Claude cloud            | ❌                         | New session from brief (#7)           | Full                 |
 | Claude cloud → machine            | ❌                         | Full via teleport (#4)                | —                    |
 | Machine ↔ Codex cloud             | ❌                         | New task from brief (#7, unverified)  | Full                 |
-| Personal ↔ Smirk, on our machines | ⚠️ Crosses silently        | Warn or refuse (#1)                   | —                    |
+| Personal ↔ Smirk, on our machines | ✅ Asks first               | Confirm from the phone (#1)                   | —                    |
 | Personal ↔ Smirk, in the cloud    | ❌                         | —                                     | Impossible by design |
 | Claude → Codex                    | ❌                         | Recent chats via Codex `/import` (#5) | —                    |
 | Codex → Claude                    | ❌                         | Brief (#8)                            | Full                 |
 
-Facts behind the "Today" column, checked against the code on 15 November:
-`TranscriptCarry.canCarry` carries Claude sessions only; `TransferDriver.carryTranscript`
-carries only sessions local to the watcher Mac and falls back to a brief
-otherwise; the successor always runs the origin's provider; nothing reads which
-Claude account a session or machine uses.
+Facts behind the "Today" column, checked against the code on 26 December:
+`TranscriptCarry.canCarry` carries Claude sessions only, from any machine, and
+falls back to a brief when the transcript cannot be read or fetched; the
+successor always runs the origin's provider; `AccountCrossing` compares the
+Claude account of the session with the destination's.
 
 ---
 
 ## Now: make today's moves safe and complete
 
-### 1. Guard the account line · `todo`
+### 1. Guard the account line · `doing`
 
 A move can carry a Smirk session into the personal account (or back) because
 the destination resumes under whatever account it is signed into.
@@ -78,6 +78,9 @@ the destination resumes under whatever account it is signed into.
 
 **Done when:** a test pins the refusal, and a live dry run between a personal
 and a Smirk machine shows the warning.
+
+Landed on the Mac and the command line on 24 December (`5ae8475`). Left: the
+phone's move sheet cannot confirm a change of account, so it is refused there.
 
 ### 2. Codex keeps its conversation · `doing`
 
@@ -191,12 +194,11 @@ across (up to 50 from the last 30 days, local only).
 **Done when:** a Claude session's conversation is readable in Codex on the same
 machine after a Little Herd-started import.
 
-### 6. Full Claude carries from every machine · `todo`
+### 6. Full Claude carries from every machine · `done`
 
-Lift the watcher-only limit in `TransferDriver.carryTranscript`: carry the
-transcript from linux and the Air over ssh, not just from the watcher Mac.
-
-**Done when:** a session on linux moves to the mini with its full conversation.
+Landed on 26 December. The transcript is fetched to the Mac running the move and
+sent on from there. A session on linux moved to the mini and answered a question
+only its own conversation could answer.
 
 ---
 
@@ -224,7 +226,7 @@ Spike: the herd snapshot alone, read-only, through the private iCloud database.
 If it holds, CloudKit replaces our server, pairing and signing (see "First-party
 first" in `HANDOFF.md`).
 
-### 12. An ended session is not "waiting on you" · `doing`
+### 12. An ended session is not "waiting on you" · `done`
 
 Little Herd listed Claude sessions from transcripts written in the last day,
 whether or not a process was still running, so a closed session read "Waiting
@@ -235,10 +237,11 @@ on you" and the AI tab counted 27.
   where those still carry a session id, and from `claude agents --json` where
   Claude Code 2.1.325 no longer writes one. Checked live: linux went from three
   waiting to the one session actually running.
-- **Codex: todo.** Most of what still reads "waiting" is Codex, chiefly
-  "Guardian review" runs on the Air (eleven on 15 November). Codex has no list
-  of running sessions to ask; Codex App Server thread status is the first-party
-  candidate (see "Provider interfaces first").
+- **Codex: done** (26 December). What still read "waiting" was chiefly "Guardian
+  review", Codex's own checks on its work, which nobody can answer. Those and the
+  agents a thread starts are no longer listed. On the mini three days of threads
+  went from ten reviews and two conversations to three conversations. Codex still
+  has no list of running sessions, so a finished turn waits for two hours.
 
 ### 13. The phone recovers when its watcher search breaks · `done`
 
@@ -250,7 +253,7 @@ Bonjour search was never started again. Requests now give up after 15 s, and the
 search restarts after a failure and when the app returns to the foreground.
 Not yet seen recovering on the phone itself.
 
-### 14. Tidy up after a moved session ends · `todo`
+### 14. Tidy up after a moved session ends · `doing`
 
 Every live move leaves three things behind on purpose, because the moved
 session owns them: a worktree under `<repo>/.claude/worktrees/` on the
@@ -265,6 +268,9 @@ would be lost**: the session is not running, the worktree is clean, and every
 commit on the branch is already on the default branch. Otherwise it keeps all of
 it and says the work is still on the branch.
 
+- **Worktree, branches and session · `done`** (`MoveLeftovers`, 26 December).
+  "Ended" means stopped, gone from Claude's list, or finished and untouched for
+  7 days (Micah, 26 December). One waiting for an answer never counts.
 - **The Claude app's sidebar · `in progress`.** A session the desktop app
   started stays in its sidebar after a move, and typing into it there starts it
   again on this Mac, so the conversation carries on twice (found moving "Hihi",
@@ -281,9 +287,8 @@ it and says the work is still on the branch.
   names the session and says to archive it. Needs Accessibility, granted once in
   Settings. Not yet run against the real menu. If Anthropic adds an outside
   route, use it instead.
-- **The note's fork.** Writing the departure note from a fork leaves that fork
-  as an extra past session in the source's project folder; remove it with the
-  worktree.
+- **The note's fork · `done`.** The fork that writes the departure note is no
+  longer saved, so it leaves nothing behind.
 
 ### 11. Answer a session from Little Herd · `todo`
 

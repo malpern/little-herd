@@ -139,6 +139,24 @@ extension TransferRunners {
 }
 
 extension TransferRunners {
+    /// Bringing a file here from the machine a session is leaving, or nil when
+    /// that machine is this Mac and there is nothing to bring.
+    static func fetch(
+        from machine: MachineConfiguration
+    ) -> (@Sendable (_ remotePath: String, _ localPath: String, _ recursive: Bool) async -> Bool)? {
+        guard machine.connection == .ssh else { return nil }
+        let host = machine.sshDestination
+        let identity = machine.identityFile
+        return { remote, local, recursive in
+            await SSHCommandRunner.fetch(
+                remote, from: host, to: local,
+                identityFile: identity, recursive: recursive
+            ).succeeded
+        }
+    }
+}
+
+extension TransferRunners {
     /// Runs a remedy command on a machine, with room for it to take a while.
     ///
     /// A clone is minutes and gigabytes and an install fetches from the

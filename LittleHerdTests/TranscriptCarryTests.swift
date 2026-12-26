@@ -273,8 +273,8 @@ struct DriverCarryTests {
         let request = try #require(makeRequest())
 
         if case .fellBack(let why) = await TransferDriver.carryTranscript(request, carry: carry(home: nil)) {
-            #expect(why.contains("another machine"))
-        } else { Issue.record("a remote source must fall back") }
+            #expect(why.contains("did not say where"))
+        } else { Issue.record("a source that gives no answer must fall back") }
 
         if case .fellBack(let why) = await TransferDriver.carryTranscript(request, carry: carry(still: false)) {
             #expect(why.contains("still being written"))
@@ -286,6 +286,115 @@ struct DriverCarryTests {
 
         // A Codex session gets no request at all, so it never reaches a carry.
         #expect(makeRequest(provider: .codex) == nil)
+    }
+}
+
+/// A session on another machine is brought here and then sent on.
+@Suite("Carrying from another machine")
+struct RemoteCarryTests {
+    private func request() throws -> TransferAssembly.Request {
+        func account(_ id: String, home: String) -> DestinationAccount {
+            DestinationAccount(
+                machine: MachineID(id), name: id, symbolName: "desktopcomputer",
+                report: DestinationReport(
+                    installations: [
+                        AgentInstallation(provider: .claude, version: "1", path: "\(home)/.local/bin/claude")
+                    ],
+                    checkouts: ["link": "\(home)/link"]
+                ),
+                mayHostSessions: true, auth: .unverified, isVerifying: false
+            )
+        }
+        return try TransferAssembly.request(
+            session: AgentSession(
+                id: "claude:s-1", provider: .claude, projectName: "link", state: .waiting,
+                updatedAt: .now, progress: nil, workingDirectory: "/home/m/link"
+            ),
+            from: MachineID("linux"), to: MachineID("mini"),
+            in: [account("linux", home: "/home/m"), account("mini", home: "/Users/b")],
+            check: .none
+        ).get()
+    }
+
+    private func carry(
+        answer: String = "/home/m\n/home/m/x\n",
+        fetches: Bool = true,
+        record: Recorder,
+        contents: String = #"{"message":"GITHUB_TOKEN=ghp_0123456789abcdefghijklmnopqrstuvwx"}"#
+    ) -> TransferDriver.Carry {
+        TransferDriver.Carry(
+            localSourceHome: nil,
+            fetch: { remote, local, recursive in
+                record.add("fetch \(remote)")
+                record.add("folder \((local as NSString).deletingLastPathComponent)")
+                guard fetches, !recursive else { return false }
+                return (try? contents.write(toFile: local, atomically: true, encoding: .utf8)) != nil
+            },
+            sourceCommand: { command in (command.contains("pwd -P") ? answer : "", true) },
+            copy: { local, remote, _ in
+                record.add("sent \((try? String(contentsOfFile: local, encoding: .utf8)) ?? "nothing")")
+                record.add("to \(remote)")
+                return true
+            },
+            destinationHome: "/Users/b",
+            scratchRoot: "/Users/b/x/.claude/worktrees"
+        )
+    }
+
+    /// Found under where the directory really is, scrubbed on the way through
+    /// like any other, and not left behind on this Mac.
+    @Test
+    func itIsFetchedScrubbedSentAndForgotten() async throws {
+        let record = Recorder()
+        guard case .carried = await TransferDriver.carryTranscript(try request(), carry: carry(record: record)) else {
+            Issue.record("expected carried"); return
+        }
+        #expect(record.lines.first == "fetch /home/m/.claude/projects/-home-m-x/s-1.jsonl")
+        let sent = try #require(record.lines.first { $0.hasPrefix("sent ") })
+        #expect(sent.contains("GITHUB_TOKEN"))
+        #expect(!sent.contains("ghp_0123456789"))
+        #expect(record.lines.contains { $0.hasPrefix("to /Users/b/.claude/projects/-Users-b-x--claude-worktrees-") })
+        let folder = try #require(record.lines.first { $0.hasPrefix("folder ") }).dropFirst("folder ".count)
+        #expect(!FileManager.default.fileExists(atPath: String(folder)))
+    }
+
+    @Test
+    func aFetchThatFailsFallsBackToTheBriefAndSendsNothing() async throws {
+        let record = Recorder()
+        guard case .fellBack(let why) = await TransferDriver.carryTranscript(
+            try request(), carry: carry(fetches: false, record: record)
+        ) else { Issue.record("expected a brief"); return }
+        #expect(why.contains("could not be brought here"))
+        #expect(!record.lines.contains { $0.hasPrefix("sent ") })
+        let folder = try #require(record.lines.first { $0.hasPrefix("folder ") }).dropFirst("folder ".count)
+        #expect(!FileManager.default.fileExists(atPath: String(folder)))
+    }
+
+    /// Anything that is not two paths is no answer, and nothing is fetched on
+    /// the strength of it.
+    @Test(arguments: ["", "/home/m", "Welcome\n/home/m/x"])
+    func anUnclearAnswerFetchesNothing(answer: String) async throws {
+        let record = Recorder()
+        guard case .fellBack = await TransferDriver.carryTranscript(
+            try request(), carry: carry(answer: answer, record: record)
+        ) else { Issue.record("expected a brief"); return }
+        #expect(record.lines.isEmpty)
+    }
+
+    /// The question itself, asked of a real shell through a real symlink, and
+    /// of a directory that is no longer there.
+    @Test
+    func theMachineSaysWhereTheDirectoryReallyIs() async throws {
+        let root = "/tmp/remote-carry-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: root + "/it's here", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        for (asked, expected) in [("/it's here", "/private"), ("/gone", "")] {
+            let out = await SuccessorLocal.runReportingStatus(
+                command: TranscriptCarry.locationQuery(workingDirectory: root + asked), timeout: 10
+            )
+            #expect(out.succeeded)
+            #expect(out.output.split(separator: "\n").last.map(String.init) == expected + root + asked)
+        }
     }
 }
 
