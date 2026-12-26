@@ -99,7 +99,7 @@ public, so a stranger's pull request would run on the Mini.
 took the job. Never past a real failure. Installing a build on Micah's Macs still
 needs asking each time.
 
-`scripts/release` runs tests, notarizes, signs the appcast, publishes, and
+`scripts/release` tests unless `main` already has a recorded pass, notarizes, signs the appcast, publishes, and
 verifies the live feed. It takes several minutes — run it in the background.
 
 Note: a bare `ls` returns nothing in non-interactive shells on this machine;
