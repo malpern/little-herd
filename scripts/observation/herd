@@ -748,17 +748,41 @@ def report(root, now, start=None, end=None):
     return result
 
 
-def remote(alias, command, payload=""):
+def shared_connection(home=None):
+    """One connection per machine, kept between polls instead of a login for each.
+
+    For polls only. Anything that starts work gets a connection of its own. None is
+    shared where ssh would refuse outright: no ~/.ssh, or a socket path over 103 bytes
+    (%C becomes 40 characters, and ssh adds 17 while creating the socket).
+    """
+    folder = Path(home or Path.home()) / ".ssh"
+    path = "%s/lhj-%%C" % folder
+    if (
+        len(os.fsencode(path)) - 2 + 40 + 17 > 103
+        or re.search(r"[\s%\"'\\$]", str(folder))
+        or not folder.is_dir()
+    ):
+        return ["-oControlPath=none"]
+    return [
+        "-oControlMaster=auto",
+        "-oControlPath=" + path,
+        "-oControlPersist=120",
+        "-oServerAliveInterval=5",
+        "-oServerAliveCountMax=1",
+    ]
+
+
+def remote(alias, command, payload="", run=subprocess.check_output):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", alias):
         raise ValueError("expected SSH alias")
-    return subprocess.check_output(
+    return run(
         [
             "/usr/bin/ssh",
             "-T",
             "-oBatchMode=yes",
             "-oConnectTimeout=3",
             "-oStrictHostKeyChecking=yes",
-            "-oControlPath=none",
+            *shared_connection(),
             "-oForwardAgent=no",
             "-oClearAllForwardings=yes",
             alias,

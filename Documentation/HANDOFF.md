@@ -1,5 +1,18 @@
 # Little Herd — handoff
 
+**Dec 26 · Watching a machine is one login, not one every ten seconds.** Little Herd's
+logins were most of Linux's journal, which held ten hours before dropping entries.
+The sampler (`SSHCommandRunner.sharedConnection`), `herd collect` and the job inbox
+poll now each keep a connection open.
+- **Only polls share.** Probes, moves, typed commands and starting a job still
+  connect for themselves: a probe over an open connection would call a machine
+  reachable after it had stopped letting this Mac in.
+- **ssh gives up, rather than carrying on without sharing,** if `~/.ssh` is missing
+  or the socket path is over 103 bytes. Both are checked first, and it then logs in
+  each time as before.
+- A key removed from a machine does not end a connection already open. Quit Little
+  Herd, or run `ssh -O exit`, to be sure.
+
 **Dec 26 · A machine that cannot be tidied says why.** Tailscale had begun asking for
 a fresh sign-in before allowing SSH to Linux. `tidy` said only "no answer", and the
 hourly clean-up skipped the machine without a word. The live view hid it, because

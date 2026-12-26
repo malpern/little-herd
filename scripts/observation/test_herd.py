@@ -364,6 +364,28 @@ def portable_policy(project):
     assert decision()["inspectNext"] == "wait"
 
 
+def connections(case):
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        home = Path(tmp)
+        shared = h["shared_connection"]
+        if case == "no folder":
+            assert shared(home) == ["-oControlPath=none"]
+        elif case == "long path":
+            home = home / ("x" * 60)
+            (home / ".ssh").mkdir(parents=True)
+            assert shared(home) == ["-oControlPath=none"]
+        elif case == "shared":
+            (home / ".ssh").mkdir()
+            options = shared(home)
+            assert "-oControlMaster=auto" in options and "-oControlPersist=120" in options
+            assert f"-oControlPath={home}/.ssh/lhj-%C" in options
+        else:
+            seen = []
+            h["remote"]("host", "sample", run=lambda args, **_: seen.extend(args) or "{}")
+            assert all(option in seen for option in h["shared_connection"]())
+            assert seen[-2:] == ["host", "~/.local/bin/herd sample"]
+
+
 if __name__ == "__main__":
     cases = list(range(41))
     random.shuffle(cases)
@@ -375,4 +397,7 @@ if __name__ == "__main__":
         projects = ["keypath", "little-herd"]
         random.shuffle(projects)
         list(executor.map(portable_policy, projects))
-    print(len(cases) + len(ci_cases) + len(projects), "observation checks passed")
+        shared = ["no folder", "long path", "shared", "remote"]
+        random.shuffle(shared)
+        list(executor.map(connections, shared))
+    print(len(cases) + len(ci_cases) + len(projects) + len(shared), "observation checks passed")
