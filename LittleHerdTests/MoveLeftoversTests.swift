@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import LittleHerd
@@ -364,7 +365,8 @@ struct MoveLeftoverKeeperTests {
         var said: [String] = []
         func round(_ found: [MoveLeftover]?) async {
             await MoveLeftoverKeeper(
-                machines: { [.local()] }, look: { _ in found },
+                machines: { [.local()] },
+                look: { _ in found.map { .success($0) } ?? .failure(.init(reason: .noAnswer)) },
                 tell: { title, _ in said.append(title) }, defaults: defaults
             ).round()
         }
@@ -381,11 +383,47 @@ struct MoveLeftoverKeeperTests {
         #expect(said.count == 2)
     }
 
+    /// What ssh printed on 26 December 2026, before hanging; the link is made up.
+    static let signIn = """
+        # Tailscale SSH requires an additional check.
+        # To authenticate, visit: https://login.tailscale.com/a/example
+        """
+
+    @Test
+    func aMachineThatNeedsAPersonIsMentionedOnceAndASleepingOneNever() async throws {
+        let name = "leftovers-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let blocked = MoveLeftovers.answer(Self.signIn, succeeded: false)
+        let asleep = MoveLeftovers.answer("ssh: connect to host air port 22: Operation timed out", succeeded: false)
+        #expect(blocked == .failure(.init(reason: .tailscaleSignIn)))
+        #expect(asleep == .failure(.init(reason: .noAnswer)))
+
+        func said(_ answers: [MoveLeftovers.Answer]) async -> Int {
+            let queue = Mutex(answers)
+            var said = 0
+            let keeper = MoveLeftoverKeeper(
+                machines: { [.local()] }, look: { _ in queue.withLock { $0.removeFirst() } },
+                tell: { _, _ in said += 1 }, defaults: defaults
+            )
+            for _ in answers { await keeper.round() }
+            return said
+        }
+        #expect(await said([blocked]) == 0)
+        #expect(await said([blocked, blocked, blocked]) == 1)
+        #expect(await said([blocked, .success([]), blocked]) == 0)
+        #expect(await said([blocked, blocked, .success([]), blocked, blocked]) == 2)
+        #expect(await said([asleep, asleep, asleep]) == 0)
+    }
+
     @Test
     func theCommandRefusesUntilToldToRemove() {
-        let answers = [(MachineConfiguration.local(), Optional([leftover(.removable)]))]
+        let answers = [(MachineConfiguration.local(), MoveLeftovers.Answer.success([leftover(.removable)]))]
         #expect(HerdCommand.tidy(answers, removing: false, json: false).code == 2)
-        #expect(HerdCommand.tidy([(.local(), [leftover(.removed)])], removing: true, json: false).code == 0)
-        #expect(HerdCommand.tidy([(.local(), nil)], removing: false, json: false).output.contains("no answer"))
+        #expect(HerdCommand.tidy([(.local(), .success([leftover(.removed)]))], removing: true, json: false).code == 0)
+        let silent = MoveLeftovers.answer(Self.signIn, succeeded: false)
+        for json in [false, true] {
+            #expect(HerdCommand.tidy([(.local(), silent)], removing: false, json: json).output.contains("sign in again"))
+        }
     }
 }

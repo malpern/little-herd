@@ -1,7 +1,15 @@
 # Little Herd — handoff
 
+**Dec 26 · A machine that cannot be tidied says why.** Tailscale had begun asking for
+a fresh sign-in before allowing SSH to Linux. `tidy` said only "no answer", and the
+hourly clean-up skipped the machine without a word. The live view hid it, because
+sampling reaches Linux by another route. `RemoteUnavailability.tailscaleSignIn` names
+it; the clean-up mentions a failure once, on its second hour, and never a sleeping machine.
+
 **Dec 26 · The Mini is the gate, not GitHub's Macs.** 18 of the last 40 hosted Mac
-jobs gave up without starting, and none of the 15 that finished found anything.
+jobs gave up without starting, and the 15 that passed found nothing. (Two more, for #82 and
+#83, failed after those merged: the hosted Xcode 26.3 rejects a test file that 27.3
+here compiles. Nothing now builds on an older Xcode.)
 `scripts/check --merge <PR>` runs everything here, including the phone's tests,
 which nothing ran before. It refuses a branch that does not include `main`, so what
 lands is what was tested.
