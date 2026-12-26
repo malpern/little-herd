@@ -137,6 +137,58 @@ struct AgentProbeShellTests {
         #expect(gone.state == .completed)
     }
 
+    /// The registry is empty once the last session closes, which is an answer.
+    @Test
+    func nothingWaitsOnceTheLastSessionHasClosed() async throws {
+        let home = try FixtureHome()
+        try FileManager.default.createDirectory(
+            atPath: "\(home.path)/.claude/sessions", withIntermediateDirectories: true
+        )
+        try home.writeAgentsCommand(listing: [])
+        try home.writeFinishedTurn(
+            projectPath: "/Users/tester/code/a", sessionID: "session-gone", endedSecondsAgo: 5 * 60
+        )
+
+        let sessions = await AgentTaskProbe.readSnapshot(homeDirectory: home.path).sessions
+        #expect(sessions.map(\.state) == [.completed])
+    }
+
+    /// Twelve reviews newer than the one real thread, which is how it was found:
+    /// they were listed, and the thread was not.
+    @Test
+    func codexsOwnHelpersAreNotSessions() async throws {
+        let home = try FixtureHome()
+        var threads = (1...12).map {
+            FixtureHome.CodexThread(
+                id: "review-\($0)", source: #"{"subagent":{"other":"guardian"}}"#,
+                event: "task_complete", secondsAgo: 60
+            )
+        }
+        threads.append(.init(
+            id: "spawned", source: #"{"subagent":{"thread_spawn":{"parent_thread_id":"mine"}}}"#,
+            event: "task_complete", secondsAgo: 60
+        ))
+        threads.append(.init(id: "mine", source: "vscode", event: "task_complete", secondsAgo: 10 * 60))
+        try home.writeCodexThreads(threads)
+
+        let sessions = await AgentTaskProbe.readSnapshot(homeDirectory: home.path).sessions
+        #expect(sessions.map(\.id) == ["codex:mine"])
+        #expect(sessions.first?.state == .waiting)
+    }
+
+    @Test(arguments: ["task_complete", "turn_aborted"])
+    func aCodexTurnIsOnlyWaitingWhileItIsRecent(event: String) async throws {
+        let home = try FixtureHome()
+        try home.writeCodexThreads([
+            .init(id: "recent", source: "vscode", event: event, secondsAgo: 5 * 60),
+            .init(id: "this-morning", source: "cli", event: event, secondsAgo: 8 * 60 * 60),
+        ])
+
+        let sessions = await AgentTaskProbe.readSnapshot(homeDirectory: home.path).sessions
+        #expect(sessions.first { $0.id == "codex:recent" }?.state == .waiting)
+        #expect(sessions.first { $0.id == "codex:this-morning" }?.state == .completed)
+    }
+
     @Test
     func aturnThatEndedThisMorningIsFinished() async throws {
         let home = try FixtureHome()
@@ -545,6 +597,36 @@ struct FixtureHome {
         try #"{"peerToken":"x","procStart":"1","pidDomain":"linux:abc"}"#.write(
             toFile: "\(registry)/4242.json", atomically: true, encoding: .utf8
         )
+    }
+
+    struct CodexThread {
+        let id: String
+        let source: String
+        let event: String
+        let secondsAgo: TimeInterval
+    }
+
+    /// Codex's thread table and one transcript each, with the columns the probe reads.
+    func writeCodexThreads(_ threads: [CodexThread]) throws {
+        let directory = "\(path)/.codex"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        var sql = "CREATE TABLE threads (id TEXT, cwd TEXT, rollout_path TEXT, source TEXT, "
+            + "archived INTEGER DEFAULT 0, recency_at_ms INTEGER, name TEXT);"
+        for thread in threads {
+            let used = Date().addingTimeInterval(-thread.secondsAgo)
+            let rollout = "\(directory)/\(thread.id).jsonl"
+            try "{\"type\":\"event_msg\",\"payload\":{\"type\":\"\(thread.event)\"}}\n"
+                .write(toFile: rollout, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.modificationDate: used], ofItemAtPath: rollout)
+            sql += "INSERT INTO threads VALUES ('\(thread.id)', '/Users/tester/code/a', '\(rollout)', "
+                + "'\(thread.source)', 0, \(Int(used.timeIntervalSince1970 * 1000)), '\(thread.id)');"
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = ["\(directory)/state_5.sqlite", sql]
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
     }
 
     /// A stand-in `claude` at the mise path whose `agents --json` lists these sessions.
