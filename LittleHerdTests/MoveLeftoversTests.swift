@@ -39,6 +39,7 @@ struct MoveLeftoversTests {
             try write("""
                 #!/bin/sh
                 if [ "$1" = rm ]; then echo "$2" >> "$HOME/removed"; exit 0; fi
+                if [ "$1" = stop ]; then echo "$2" >> "$HOME/stopped"; exit 0; fi
                 cat "$HOME/agents.json"
                 """, to: claude)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
@@ -47,11 +48,23 @@ struct MoveLeftoversTests {
 
         deinit { try? FileManager.default.removeItem(at: home) }
 
-        func list(state: String?) throws {
+        func list(state: String?, status: String? = nil) throws {
+            let running = status.map { ",\"pid\":1,\"status\":\"\($0)\"" } ?? ""
             let row = state.map {
-                "{\"id\":\"7df25c37\",\"name\":\"Wren\",\"kind\":\"background\",\"cwd\":\"\(tree.path)\",\"state\":\"\($0)\"}"
+                "{\"id\":\"7df25c37\",\"sessionId\":\"s-1\",\"name\":\"Wren\",\"kind\":\"background\",\"cwd\":\"\(tree.path)\",\"state\":\"\($0)\"\(running)}"
             }
             try write("[\(row ?? "")]", to: home.appendingPathComponent("agents.json"))
+        }
+
+        /// The session's conversation, last written this many days ago.
+        func lastUsed(daysAgo days: Double) throws {
+            let folder = home.appendingPathComponent(".claude/projects/-somewhere")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let transcript = folder.appendingPathComponent("s-1.jsonl")
+            try write("{}", to: transcript)
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date.now.addingTimeInterval(-days * 86400)], ofItemAtPath: transcript.path
+            )
         }
 
         func write(_ text: String, to url: URL) throws {
@@ -138,6 +151,33 @@ struct MoveLeftoversTests {
     func aSessionStillThereForSomebodyIsLeftAlone(state: String) throws {
         let fixture = try Fixture(state: state)
         #expect(try fixture.look().state == .live)
+        #expect(try fixture.everythingStands())
+    }
+
+    /// A week is what Micah chose, and only for a session that has finished.
+    @Test(arguments: [
+        ("done", nil, 8.0, true), ("done", "idle", 8.0, true), ("done", nil, 6.0, false),
+        ("done", "busy", 8.0, false), ("blocked", nil, 30.0, false), ("failed", nil, 30.0, false),
+        ("working", "idle", 30.0, false),
+    ] as [(String, String?, Double, Bool)])
+    func aFinishedSessionGoesAfterAQuietWeek(state: String, status: String?, days: Double, goes: Bool) throws {
+        let fixture = try Fixture()
+        try fixture.list(state: state, status: status)
+        try fixture.lastUsed(daysAgo: days)
+        #expect(try fixture.look().state == (goes ? .removed : .live))
+        #expect(try goes ? fixture.nothingStands() : fixture.everythingStands())
+        let stopped = fixture.home.appendingPathComponent("stopped")
+        #expect(FileManager.default.fileExists(atPath: stopped.path) == (goes && status != nil))
+    }
+
+    /// Quiet is not merged: its work is still kept, and said.
+    @Test
+    func aQuietWeekDoesNotExcuseUnmergedWork() throws {
+        let fixture = try Fixture(state: "done")
+        try fixture.lastUsed(daysAgo: 30)
+        try fixture.write("two\n", to: fixture.tree.appendingPathComponent("file.txt"))
+        try fixture.commit(fixture.tree, "work")
+        #expect(try fixture.look().state == .kept)
         #expect(try fixture.everythingStands())
     }
 

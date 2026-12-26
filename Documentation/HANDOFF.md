@@ -5,9 +5,10 @@ worktree, a `transfer/…` branch there and on GitHub, and a row in `claude agen
 `MoveLeftovers` now removes all of them, hourly from the app and by hand with
 `little-herd tidy` (`--yes` to remove).
 - **Only what Little Herd made**, found by the `.live` marker beside the worktree.
-- **Only once the session is over**: Claude lists it as `stopped`, or not at all.
-  `done` means the turn finished and the session is still open; `failed` is also
-  what a reboot leaves, and Claude restarts those on the next message.
+- **Only once the session is over**: Claude lists it as `stopped`, or not at all,
+  or it is `done` and its transcript has not been written to for 7 days. The week
+  is Micah's choice. `blocked` is waiting for a person and never counts; `failed`
+  is also what a reboot leaves, and Claude restarts those on the next message.
 - **Only if nothing is lost.** "Is every commit on main" is the wrong question: a
   squash merge leaves none there, and a clean departure makes an empty commit that
   never will be. It asks `git merge-tree` whether merging would change main.
