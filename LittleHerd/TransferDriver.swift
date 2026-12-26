@@ -423,12 +423,12 @@ extension TransferDriver {
     /// at all is the preference, read by the caller, so a render or a test
     /// can pass nil and get yesterday's behaviour exactly.
     struct Carry {
-        /// The source's home directory **when the source is this Mac**, which
-        /// is the only source the carry reads from today. A remote source is
-        /// declined rather than attempted: fetching its transcript here first
-        /// is a second hop that has not been run live, and this project ships
-        /// what it has run.
+        /// The source's home directory **when the source is this Mac**. Nil
+        /// means the transcript is on another machine and has to be fetched.
         let localSourceHome: String?
+        /// Brings a file from the source to this Mac, which is the one machine
+        /// that can reach both ends.
+        var fetch: (@Sendable (_ remotePath: String, _ localPath: String, _ recursive: Bool) async -> Bool)? = nil
         let sourceCommand: @Sendable (String) async -> (output: String, succeeded: Bool)
         /// Where to say how much was scrubbed. A count a person can weigh beats a tick
         /// they cannot check.
@@ -463,18 +463,28 @@ extension TransferDriver {
         guard request.provider == .claude else {
             return .fellBack("only a Claude session can be carried")
         }
-        guard let home = carry.localSourceHome else {
-            return .fellBack("the session is on another machine, and only this Mac's are carried yet")
-        }
         guard let workingDirectory = request.sessionWorkingDirectory, !workingDirectory.isEmpty else {
             return .fellBack("the session has no working directory to find its transcript by")
         }
 
-        let source = TranscriptCarry.sourcePaths(
-            home: home,
-            workingDirectory: workingDirectory,
-            sessionIdentifier: request.sessionIdentifier
-        )
+        var source: (transcript: String, sidecar: String)
+        if let home = carry.localSourceHome {
+            source = TranscriptCarry.sourcePaths(
+                home: home,
+                workingDirectory: workingDirectory,
+                sessionIdentifier: request.sessionIdentifier
+            )
+        } else {
+            let answer = await carry.sourceCommand(
+                TranscriptCarry.locationQuery(workingDirectory: workingDirectory)
+            )
+            guard answer.succeeded, let found = TranscriptCarry.remoteSourcePaths(
+                answer: answer.output, sessionIdentifier: request.sessionIdentifier
+            ) else {
+                return .fellBack("the machine it is on did not say where its transcript is")
+            }
+            source = found
+        }
 
         // Still, and present. A file whose size changes between two looks has
         // a writer, and a copy taken then is a session missing its last turns.
@@ -483,6 +493,28 @@ extension TransferDriver {
         )
         guard still.succeeded else {
             return .fellBack("its transcript is missing, empty, or still being written")
+        }
+
+        // From here on a fetched session is an ordinary local one, in a folder
+        // only this account can read that goes when the carry is over.
+        var fetched: String? = nil
+        defer { if let fetched { try? FileManager.default.removeItem(atPath: fetched) } }
+        if carry.localSourceHome == nil {
+            let folder = NSTemporaryDirectory() + "little-herd-fetch-\(UUID().uuidString)"
+            let transcript = "\(folder)/\(request.sessionIdentifier).jsonl"
+            let sidecar = "\(folder)/\(request.sessionIdentifier)"
+            guard let fetch = carry.fetch, (try? FileManager.default.createDirectory(
+                atPath: folder, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )) != nil else {
+                return .fellBack("its transcript could not be brought here from the machine it is on")
+            }
+            fetched = folder
+            guard await fetch(source.transcript, transcript, false) else {
+                return .fellBack("its transcript could not be brought here from the machine it is on")
+            }
+            _ = await fetch(source.sidecar, sidecar, true)
+            source = (transcript, sidecar)
         }
 
         let scratch = SuccessorLaunch.workingDirectory(
@@ -587,7 +619,7 @@ nonisolated extension TransferDriver {
     private static let retireScript = """
         import glob, json, os, signal, subprocess, sys
         sid = sys.argv[1]
-        home = os.path.expanduser("~")
+        \(ClaudeInstallationPaths.pythonLookup)
         found = None
         for f in glob.glob(home + "/.claude/sessions/*.json"):
             try:
@@ -596,12 +628,6 @@ nonisolated extension TransferDriver {
                 continue
             if s.get("sessionId") == sid:
                 found = s
-                break
-        claude = None
-        for c in (home + "/.local/share/mise/installs/claude/latest/claude", "/opt/homebrew/bin/claude",
-                  "/usr/local/bin/claude", "\(ClaudeInstallationPaths.linuxPackage)", home + "/.local/bin/claude"):
-            if os.access(c, os.X_OK) and (not c.endswith("/.local/bin/claude") or os.path.islink(c)):
-                claude = c
                 break
         if found is None and claude:
             try:

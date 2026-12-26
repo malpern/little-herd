@@ -37,11 +37,13 @@ nonisolated enum HerdCommand {
           transfers       work carried out of this repository, and whether
                           anybody kept it
           move            hand a session to another machine
+          tidy            remove what ended moves left behind, when their work
+                          is already on the main branch
 
         usage: little-herd move <session> --to <machine> [--fix] [--yes]
                [--allow-account-change] [--json]
 
-        Reads are automatic. `move` prints the change and refuses without
+        Reads are automatic. `move` and `tidy` print the change and refuse without
         --yes. A move into a different Claude account also needs
         --allow-account-change. Exit 0 read or applied, 1 error, 2 refused — nothing changed.
         """
@@ -66,7 +68,7 @@ nonisolated enum HerdCommand {
         switch verb {
         case "help", "--help":
             return .respond(output: usage, code: 0)
-        case "machines", "sessions", "destinations", "move", "transfers", "agents", "cloud":
+        case "machines", "sessions", "destinations", "move", "transfers", "agents", "cloud", "tidy":
             // The verbs are recognised here and answered by the caller, which
             // is the only part that needs to read a machine.
             return .respond(output: "", code: 0)
@@ -212,6 +214,9 @@ extension HerdCommand {
 
         case "move":
             return move(rest, configurations: configurations, json: json)
+
+        case "tidy":
+            return tidy(rest, configurations: configurations, json: json)
 
         default:
             return (fallback, 1)
