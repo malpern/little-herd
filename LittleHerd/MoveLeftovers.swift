@@ -1,0 +1,313 @@
+import Foundation
+
+/// What a moved session leaves on the machine it moved to, and when it may go.
+///
+/// A live move leaves a worktree, a `transfer/…` branch there and on GitHub,
+/// and a row in `claude agents`, all on purpose: the session owns them. Nothing
+/// took them away once it was over, so every move added three. See roadmap
+/// item 14.
+///
+/// **It removes only what Little Herd made and nobody would miss**, and each
+/// half of that is a check rather than a hope:
+/// - *Made by us*: found by the `.live` marker `SuccessorRun` leaves beside the
+///   worktree, never by looking for worktrees that resemble ours.
+/// - *Over*: Claude lists the session as stopped, or no longer lists it. One
+///   waiting for a person is not over, and one that "failed" may only have met
+///   a reboot, which Claude restarts on the next message.
+/// - *Nothing lost*: the worktree is clean, and merging the branch into the
+///   default branch would change nothing. That question, rather than "is each
+///   commit on main", is what recognises a squash merge, and it is why the
+///   empty commit a clean departure makes does not count as work.
+///
+/// Anything it cannot establish keeps everything. Every deletion names the
+/// commit that was checked, so work pushed in between makes git refuse.
+nonisolated struct MoveLeftover: Equatable, Codable, Sendable {
+    enum State: String, Codable, Sendable {
+        /// The session is still there for somebody. Not litter.
+        case live
+        /// Over, and holding something the default branch does not.
+        case kept
+        /// Over and safe to take away; only a dry run answers this.
+        case removable
+        case removed
+    }
+
+    let repository: String
+    let branch: String
+    let title: String
+    let state: State
+    /// Why it was kept, as the end of "Kept because …".
+    let reason: String
+
+    var projectName: String { (repository as NSString).lastPathComponent }
+
+    var sentence: String {
+        switch state {
+        case .live: "\(title) is still open in \(projectName)."
+        case .kept: "\(title) has ended. Kept \(branch) in \(projectName) because \(reason)."
+        case .removable: "\(title) has ended and its work is on the main branch. \(branch) can go."
+        case .removed: "\(title) had ended and its work is on the main branch. Removed \(branch)."
+        }
+    }
+}
+
+nonisolated enum MoveLeftovers {
+    /// Room for a fetch and a push per leftover. A machine with none answers
+    /// from one directory listing.
+    static let timeout: TimeInterval = 180
+
+    static func command(removing: Bool) -> String {
+        "python3 -c \(RemoteShell.quoted(script)) \(removing ? "remove" : "report")"
+    }
+
+    /// Nil when the machine gave no answer, which is not the same as having
+    /// nothing left behind.
+    static func parse(_ output: String) -> [MoveLeftover]? {
+        guard let line = output.split(separator: "\n").last(where: { $0.hasPrefix("[") }) else {
+            return nil
+        }
+        return try? JSONDecoder().decode([MoveLeftover].self, from: Data(line.utf8))
+    }
+
+    /// Directories a build puts back. Any other ignored file in the worktree,
+    /// such as an `.env` or a database, exists nowhere else and keeps it.
+    private static let rebuildable = [
+        "node_modules", ".build", "build", "dist", "DerivedData", ".next", ".turbo",
+        ".venv", "venv", "__pycache__", ".pytest_cache", "target", ".DS_Store",
+    ]
+
+    private static let script = """
+        import glob, json, os, subprocess, sys
+        removing = sys.argv[1] == "remove"
+        rebuildable = {\(rebuildable.map { "\"\($0)\"" }.joined(separator: ", "))}
+        \(ClaudeInstallationPaths.pythonLookup)
+        class Keep(Exception):
+            pass
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND="ssh -o BatchMode=yes")
+        def run(*args, timeout=60):
+            try:
+                return subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
+            except Exception:
+                return None
+        def git(repo, *args, why=None):
+            done = run("git", "-C", repo, *args)
+            if done is None or done.returncode != 0:
+                if why:
+                    raise Keep(why)
+                return None
+            return done.stdout.strip()
+        def sessions():
+            done = run(claude, "agents", "--json", "--all", timeout=20) if claude else None
+            try:
+                return json.loads(done.stdout)
+            except Exception:
+                return None
+        def within(path, folder):
+            path, folder = os.path.realpath(path or "/"), os.path.realpath(folder)
+            return path == folder or path.startswith(folder + os.sep)
+        def adds_nothing(repo, main, tip, note):
+            if git(repo, "merge-base", "--is-ancestor", tip, main) is not None:
+                return True
+            merged = git(repo, "merge-tree", "--write-tree", main, tip)
+            if not merged:
+                return False
+            changed = git(repo, "diff", "--name-only", main, merged.split()[0])
+            return changed is not None and set(changed.split("\\n")) <= {"", note}
+        def look(marker):
+            tree = marker[:-len(".live")]
+            slug = os.path.basename(tree)
+            repo = os.path.dirname(os.path.dirname(os.path.dirname(tree)))
+            row = {"repository": repo, "branch": slug.replace("transfer-", "transfer/", 1),
+                   "title": slug.replace("transfer-", "", 1), "state": "kept", "reason": ""}
+            try:
+                listed = sessions()
+                if listed is None:
+                    raise Keep("Claude’s list of sessions could not be read")
+                here = [s for s in listed if within(s.get("cwd"), tree)]
+                if here and here[-1].get("name"):
+                    row["title"] = here[-1]["name"]
+                if any(s.get("state") != "stopped" or s.get("pid") for s in here):
+                    row["state"] = "live"
+                    return row
+                branch = row["branch"]
+                note = "Documentation/transfers/" + branch[len("transfer/"):] + ".md"
+                standing = os.path.isdir(tree)
+                if standing:
+                    if git(tree, "symbolic-ref", "--short", "HEAD") != branch:
+                        raise Keep("its folder is on a different branch")
+                    if git(tree, "status", "--porcelain", "--untracked-files=all", why="its folder could not be read"):
+                        raise Keep("it has changes that were never committed")
+                    ignored = git(tree, "ls-files", "-o", "-i", "--exclude-standard", "--directory", why="its folder could not be read")
+                    if any(not set(p.strip('"').rstrip("/").split("/")) & rebuildable for p in ignored.split("\\n") if p):
+                        raise Keep("its folder has files git ignores, which exist nowhere else")
+                refs = git(repo, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/" + branch, why="GitHub could not be reached")
+                default = remote = None
+                for line in refs.split("\\n"):
+                    left, _, name = line.partition("\\t")
+                    if left.startswith("ref: refs/heads/"):
+                        default = left[len("ref: refs/heads/"):]
+                    elif name == "refs/heads/" + branch:
+                        remote = left
+                if not default or default == branch:
+                    raise Keep("the main branch could not be found")
+                git(repo, "fetch", "-q", "--no-tags", "origin", default, why="GitHub could not be reached")
+                main = git(repo, "rev-parse", "FETCH_HEAD", why="the main branch could not be found")
+                if remote:
+                    git(repo, "fetch", "-q", "--no-tags", "origin", branch, why="GitHub could not be reached")
+                local = git(repo, "rev-parse", "--verify", "-q", "refs/heads/" + branch)
+                for tip in {t for t in (local, remote) if t}:
+                    if not adds_nothing(repo, main, tip, note):
+                        raise Keep("its work is not on " + default + " yet")
+                if not removing:
+                    row["state"] = "removable"
+                    return row
+                for s in here:
+                    done = run(claude, "rm", s["id"])
+                    if done is None or done.returncode != 0:
+                        raise Keep("Claude would not remove the session")
+                if os.path.isdir(tree):
+                    git(repo, "worktree", "remove", tree, why="git would not remove its folder")
+                git(repo, "worktree", "prune")
+                if local:
+                    git(repo, "update-ref", "-d", "refs/heads/" + branch, local, why="its branch changed while it was being removed")
+                if remote:
+                    git(repo, "push", "-q", "--force-with-lease=refs/heads/" + branch + ":" + remote,
+                        "origin", ":refs/heads/" + branch, why="its branch on GitHub could not be removed")
+                os.remove(marker)
+                row["state"] = "removed"
+            except Keep as keep:
+                row["reason"] = str(keep)
+            return row
+        found = []
+        for root in ("local-code", "code", "src", "Developer"):
+            found += glob.glob(os.path.join(home, root, "*", ".claude", "worktrees", "transfer-*.live"))
+        print(json.dumps([look(m) for m in sorted(found)]))
+        """
+}
+
+nonisolated extension MoveLeftovers {
+    /// Machines a move can land on. A NAS cannot hold a session, and a relayed
+    /// machine is never logged in to.
+    static func canHold(_ machine: MachineConfiguration) -> Bool {
+        machine.connection == .local || machine.connection == .ssh
+    }
+
+    static func look(on machine: MachineConfiguration, removing: Bool) async -> [MoveLeftover]? {
+        let command = command(removing: removing)
+        let result = machine.connection == .local
+            ? await SuccessorLocal.runReportingStatus(command: command, timeout: timeout)
+            : await SSHCommandRunner.runReportingStatus(
+                host: machine.sshDestination, command: command,
+                identityFile: machine.identityFile, timeout: timeout
+            )
+        return result.succeeded ? parse(result.output) : nil
+    }
+}
+
+/// Looks after what moved sessions leave behind, for as long as the app runs.
+///
+/// A removal is not announced: nothing was lost and there is nothing to do.
+/// Work that was kept is said once, because that branch is waiting for a person
+/// and nothing else will mention it.
+@MainActor
+final class MoveLeftoverKeeper {
+    static let toldKey = "moveLeftoversTold"
+
+    private let machines: @MainActor () -> [MachineConfiguration]
+    private let look: @Sendable (MachineConfiguration) async -> [MoveLeftover]?
+    private let tell: @MainActor (_ title: String, _ body: String) -> Void
+    private let defaults: UserDefaults
+    private var task: Task<Void, Never>?
+
+    init(
+        machines: @escaping @MainActor () -> [MachineConfiguration],
+        look: @escaping @Sendable (MachineConfiguration) async -> [MoveLeftover]? = {
+            await MoveLeftovers.look(on: $0, removing: true)
+        },
+        tell: @escaping @MainActor (String, String) -> Void,
+        defaults: UserDefaults = .standard
+    ) {
+        self.machines = machines
+        self.look = look
+        self.tell = tell
+        self.defaults = defaults
+    }
+
+    func start() {
+        guard task == nil else { return }
+        task = Task { [weak self] in
+            while !Task.isCancelled {
+                // The wait comes first: a session that has just been asked to
+                // restart after a reboot deserves the chance.
+                try? await Task.sleep(for: .seconds(60 * 60))
+                if Task.isCancelled { return }
+                await self?.round()
+            }
+        }
+    }
+
+    func round() async {
+        for machine in machines() where MoveLeftovers.canHold(machine) {
+            guard let found = await look(machine) else { continue }
+            // Per machine, so one that is asleep keeps what it was told. A
+            // branch that stops being kept is forgotten, and is news again if
+            // it ever comes back.
+            var told = defaults.dictionary(forKey: Self.toldKey) as? [String: [String]] ?? [:]
+            let before = Set(told[machine.id.rawValue] ?? [])
+            let kept = found.filter { $0.state == .kept }
+            for leftover in kept where !before.contains(leftover.branch) {
+                tell("\(leftover.title) ended on \(machine.shortName)", leftover.sentence)
+            }
+            told[machine.id.rawValue] = kept.map(\.branch)
+            defaults.set(told, forKey: Self.toldKey)
+        }
+    }
+}
+
+nonisolated extension HerdCommand {
+    /// `little-herd tidy`: the same look the app takes every hour, asked for.
+    static func tidy(
+        _ arguments: [String],
+        configurations: [MachineConfiguration],
+        json: Bool
+    ) -> (output: String, code: Int32) {
+        let removing = arguments.contains("--yes")
+        let answers = Handoff<[(MachineConfiguration, [MoveLeftover]?)]>()
+        let semaphore = DispatchSemaphore(value: 0)
+        Task.detached {
+            var gathered: [(MachineConfiguration, [MoveLeftover]?)] = []
+            for machine in configurations where MoveLeftovers.canHold(machine) {
+                gathered.append((machine, await MoveLeftovers.look(on: machine, removing: removing)))
+            }
+            answers.value = gathered
+            semaphore.signal()
+        }
+        semaphore.wait()
+        return tidy(answers.value ?? [], removing: removing, json: json)
+    }
+
+    static func tidy(
+        _ answers: [(MachineConfiguration, [MoveLeftover]?)],
+        removing: Bool,
+        json: Bool
+    ) -> (output: String, code: Int32) {
+        let waiting = answers.contains { $0.1?.contains { $0.state == .removable } == true }
+        // 2 is "nothing changed, and --yes would": the contract `move` has.
+        let code: Int32 = waiting && !removing ? 2 : 0
+        if json {
+            return (jsonArray(answers.flatMap { machine, found in
+                found.map { $0.map { [
+                    "machine": machine.name, "repository": $0.repository, "branch": $0.branch,
+                    "title": $0.title, "state": $0.state.rawValue, "reason": $0.reason,
+                ] } } ?? [["machine": machine.name, "state": "unreachable"]]
+            }), code)
+        }
+        var lines = answers.flatMap { machine, found -> [String] in
+            guard let found else { return ["\(machine.name): no answer"] }
+            guard !found.isEmpty else { return ["\(machine.name): nothing left behind"] }
+            return found.map { "\(machine.name): \($0.sentence)" }
+        }
+        if code == 2 { lines.append("Nothing was removed. Add --yes to remove what can go.") }
+        return (lines.joined(separator: "\n"), code)
+    }
+}
