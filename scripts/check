@@ -3,6 +3,7 @@
 
     scripts/check               test HEAD and post the result as a commit status
     scripts/check --merge 84    the same, then merge that pull request if it passed
+    scripts/check --passed      test nothing; succeed if HEAD already has a recorded pass
 
 GitHub's hosted Macs stopped being the gate on 26 December 2026: 18 of the last 40
 runs gave up without starting. This is not a self-hosted runner, and must not become
@@ -52,7 +53,7 @@ def ready_to_test():
 
 
 def pull_request(number):
-    fields = "state,isDraft,baseRefName,headRefOid"
+    fields = "state,isDraft,baseRefName,headRefOid,mergeCommit"
     return json.loads(run("gh", "pr", "view", str(number), "--repo", REPO, "--json", fields))
 
 
@@ -128,18 +129,37 @@ def check(merge):
     if merge:
         ready_to_merge(merge, commit)
         run("gh", "pr", "merge", str(merge), "--repo", REPO, "--merge", "--match-head-commit", commit)
-        if pull_request(merge)["state"] != "MERGED":
+        merged = pull_request(merge)
+        if merged["state"] != "MERGED":
             raise Stop(f"GitHub accepted the merge of {merge} but does not show it as merged")
         print(f"merged pull request {merge}")
+        # A release starts from the merge commit, which is new even when its files are not.
+        landed = merged["mergeCommit"]["oid"]
+        run("git", "fetch", "-q", "origin", "main")
+        if run("git", "rev-parse", f"{landed}^{{tree}}") == run("git", "rev-parse", f"{commit}^{{tree}}"):
+            post(landed, "success", f"Same files as {commit[:7]}, which passed")
+
+
+def already_passed():
+    commit = run("git", "rev-parse", "HEAD")
+    recorded = json.loads(run("gh", "api", f"repos/{REPO}/commits/{commit}/status"))["statuses"]
+    states = [s["state"] for s in recorded if s["context"] == STATUS]
+    if states != ["success"]:
+        raise Stop(f"{commit[:7]} has no recorded pass")
+    print(f"{commit[:7]} already passed")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--merge", type=int, metavar="PR")
-    merge = parser.parse_args().merge
+    parser.add_argument("--passed", action="store_true")
+    options = parser.parse_args()
+    merge = options.merge
     os.chdir(pathlib.Path(__file__).resolve().parent.parent)
     WORK.mkdir(parents=True, exist_ok=True)
     try:
+        if options.passed:
+            return already_passed()
         # Two checks would share build folders, and two merges would race for main.
         with open(WORK / "lock", "w") as lock:
             try:

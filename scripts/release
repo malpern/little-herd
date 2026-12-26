@@ -67,7 +67,7 @@ cd "$root"
 
 step "Preflight"
 
-for tool in xcodegen xcodebuild gh git ditto xmllint; do
+for tool in xcodegen xcodebuild build-slot gh git ditto xmllint; do
   command -v $tool >/dev/null || die "$tool is not installed"
 done
 if [ -n "$notes_file" ]; then
@@ -164,12 +164,16 @@ else
   trap unregister_copies EXIT
 fi
 
+# HEAD is still the commit the release starts from: only the version differs, and
+# the preflight found nothing else changed. No answer from GitHub means test.
 step "Generating project and running tests"
 xcodegen generate >/dev/null
-xcodebuild -project LittleHerd.xcodeproj -scheme LittleHerd test > "$work/test.log" 2>&1 || true
-grep -E '✔ Test run|✘' "$work/test.log" | tail -3 || true
-grep -q '\*\* TEST SUCCEEDED \*\*' "$work/test.log" \
-  || die "tests failed — see $work/test.log"
+if ! "$root/scripts/check" --passed 2>/dev/null; then
+  build-slot xcodebuild -project LittleHerd.xcodeproj -scheme LittleHerd test > "$work/test.log" 2>&1 || true
+  grep -E '✔ Test run|✘' "$work/test.log" | tail -3 || true
+  grep -q '\*\* TEST SUCCEEDED \*\*' "$work/test.log" \
+    || die "tests failed — see $work/test.log"
+fi
 
 archive=$work/LittleHerd.xcarchive
 export_dir=$work/export
