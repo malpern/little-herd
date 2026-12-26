@@ -16,6 +16,23 @@ struct TransferEligibilityTests {
         )
     }
 
+    /// Codex is sent to its own Handoff whatever state the chat is in, and
+    /// whether or not we could find its repository.
+    @Test(arguments: [AgentSessionState.waiting, .active, .completed, .stalled])
+    func codexIsSentToItsOwnHandoff(state: AgentSessionState) {
+        let chat = AgentSession(
+            id: "s1", provider: .codex, projectName: "little-herd",
+            state: state, updatedAt: Date(), progress: nil
+        )
+        for hasRepository in [true, false] {
+            #expect(
+                TransferEligibility.verdict(for: chat, hasRepository: hasRepository)
+                    == .refused(.codexHandsOffItself)
+            )
+        }
+        #expect(TransferEligibility.explanation(for: .codexHandsOffItself).contains("Hand off"))
+    }
+
     /// The good case: it ended its turn and is holding for a person, so
     /// nothing is in flight and it can be asked where it got to.
     @Test

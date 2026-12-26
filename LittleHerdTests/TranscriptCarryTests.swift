@@ -284,10 +284,8 @@ struct DriverCarryTests {
             #expect(why.contains("could not be copied"))
         } else { Issue.record("a failed copy must fall back") }
 
-        let codex = try #require(makeRequest(provider: .codex))
-        if case .fellBack(let why) = await TransferDriver.carryTranscript(codex, carry: carry()) {
-            #expect(why.contains("Claude"))
-        } else { Issue.record("a Codex session must fall back") }
+        // A Codex session gets no request at all, so it never reaches a carry.
+        #expect(makeRequest(provider: .codex) == nil)
     }
 }
 

@@ -1,5 +1,10 @@
 # Little Herd — handoff
 
+**Dec 26 · Little Herd no longer offers to move a Codex chat.** It could only fail:
+`SuccessorLaunch` starts every agent with Claude's arguments. The refusal is in
+`TransferEligibility.verdict`, which the window, the phone, `move` and the drag all
+ask, and it names ChatGPT's own Handoff. That has no command or link to start it.
+
 **Dec 24 · The Codex limit no longer costs 41% of a core.** That is what the app
 averaged on the Mini over its first hour on 0.1.104. All but about 5% was one
 figure: once a minute it read the six newest Codex rollouts from first line to

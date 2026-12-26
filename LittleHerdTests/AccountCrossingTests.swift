@@ -82,7 +82,8 @@ struct AccountCrossingTests {
     func codexIsNotJudgedByAClaudeAccount() {
         let codex = session(nil, provider: .codex)
         #expect(AccountCrossing.between(codex, and: account("linux", Self.work).report) == .notChecked)
-        #expect(assemble(codex, to: Self.work) == nil)
+        // Refused, but for its own reason and not for the account.
+        #expect(assemble(codex, to: Self.work) == .sessionCannotBeMoved(.codexHandsOffItself))
     }
 
     @Test
