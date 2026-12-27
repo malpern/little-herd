@@ -137,6 +137,36 @@ struct AgentProbeShellTests {
         #expect(gone.state == .completed)
     }
 
+    /// A tool call waiting for permission looks the same in a transcript as one
+    /// that runs. The words are the ones Claude Code 2.1.358 wrote when each
+    /// case was tried, on 27 December.
+    @Test(arguments: [
+        (#""status":"busy""#, AgentSessionState.active, nil),
+        (#""waitingFor":"permission prompt","status":"waiting""#, .waiting, "Asks permission: Editing SKILL.md"),
+        (#""status":"waiting","waitingFor":"input needed""#, .waiting, "Has a question for you"),
+        // Stopped by hand, its transcript ends in the middle of a tool call for good.
+        (#""status":"idle""#, .waiting, nil),
+    ] as [(String, AgentSessionState, String?)])
+    func anAgentsOwnWordBeatsItsTranscript(said: String, state: AgentSessionState, needs: String?) async throws {
+        let home = try FixtureHome()
+        try home.writeLiveSession(
+            projectPath: "/Users/tester/code/a", sessionID: "session-told", lastWroteSecondsAgo: 20 * 60,
+            saying: said + #","statusUpdatedAt":1700000001000,"promptedAt":1700000000000"#
+        )
+        // One file hid that two were never read.
+        try #"{"pid":1,"sessionId":"another","status":"idle"}"#.write(
+            toFile: "\(home.path)/.claude/sessions/1.json", atomically: true, encoding: .utf8
+        )
+
+        let session = try #require(await AgentTaskProbe.readSnapshot(homeDirectory: home.path).sessions.first)
+        #expect(session.state == state)
+        #expect(session.needPhrase == needs)
+        #expect(session.askedAt == Date(timeIntervalSince1970: 1_700_000_000))
+        // Half-way through a turn it can't be moved, whoever it waits for.
+        let isMovable = TransferEligibility.verdict(for: session, hasRepository: true) == .ready
+        #expect(isMovable == (state == .waiting && needs == nil))
+    }
+
     /// The registry is empty once the last session closes, which is an answer.
     @Test
     func nothingWaitsOnceTheLastSessionHasClosed() async throws {
@@ -647,7 +677,8 @@ struct FixtureHome {
     func writeLiveSession(
         projectPath: String,
         sessionID: String,
-        lastWroteSecondsAgo: TimeInterval
+        lastWroteSecondsAgo: TimeInterval,
+        saying said: String? = nil
     ) throws {
         try writeStalledSession(
             projectPath: projectPath,
@@ -661,7 +692,7 @@ struct FixtureHome {
         )
         // This test's own process, which is unarguably alive.
         let pid = ProcessInfo.processInfo.processIdentifier
-        let record = #"{"pid":\#(pid),"sessionId":"\#(sessionID)","kind":"interactive"}"#
+        let record = #"{"pid":\#(pid),"sessionId":"\#(sessionID)","kind":"interactive"\#(said.map { "," + $0 } ?? "")}"#
         try record.write(
             toFile: "\(registry)/\(pid).json",
             atomically: true,
