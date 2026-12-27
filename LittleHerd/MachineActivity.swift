@@ -827,8 +827,13 @@ nonisolated enum AgentTaskProbe {
     fi
 
     little_herd_live_ids=""
+    little_herd_told=""
     little_herd_reg_list=$(find "$HOME/.claude/sessions" -maxdepth 1 -name '*.json' 2>/dev/null)
-    for little_herd_reg in $little_herd_reg_list; do
+    # Line by line, not `for … in $list`: zsh, which runs this on every Mac,
+    # doesn't split a variable. With two sessions open the loop saw one file
+    # with a newline in its name, read neither, and fell through to starting
+    # Claude itself below, on every sample.
+    while IFS= read -r little_herd_reg; do
       [ -f "$little_herd_reg" ] || continue
       little_herd_reg_pid=$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$little_herd_reg" | head -n 1)
       [ -n "$little_herd_reg_pid" ] || continue
@@ -849,7 +854,17 @@ nonisolated enum AgentTaskProbe {
       printf "agent_live=%s\t%s\t%s\n" "$little_herd_reg_id" \
         "${little_herd_reg_kind:-unknown}" "${little_herd_reg_entry:-unknown}"
       printf "agent_pid=%s\t%s\n" "$little_herd_reg_pid" "$little_herd_reg_id"
-    done
+      # What the agent says of itself, which beats anything worked out from its
+      # transcript: `busy`, `idle`, or `waiting` with what for. A tool call
+      # that waits for permission looks the same in the transcript as one that
+      # runs, so an agent stopped at a prompt read as hard at work.
+      little_herd_reg_status=$(sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' "$little_herd_reg" | head -n 1)
+      little_herd_reg_for=$(sed -n 's/.*"waitingFor"[[:space:]]*:[[:space:]]*"\([a-z ]*\)".*/\1/p' "$little_herd_reg" | head -n 1 | tr ' ' '-')
+      little_herd_reg_asked=$(sed -n 's/.*"promptedAt"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$little_herd_reg" | head -n 1)
+      little_herd_told="$little_herd_told $little_herd_reg_id=$little_herd_reg_status/$little_herd_reg_for/$little_herd_reg_asked"
+    done <<EOF
+    $little_herd_reg_list
+    EOF
     # Whether the list above is an answer. Without one, a finished turn has
     # to be guessed at by its age; with one, a session that is not on the list
     # has no process, and is not waiting for anybody.
@@ -879,6 +894,8 @@ nonisolated enum AgentTaskProbe {
         little_herd_agent_ids=$(printf '%s' "$little_herd_agents" \
           | jq -r '.[]? | .sessionId // empty' 2>/dev/null) || continue
         little_herd_live_ids="$little_herd_live_ids $(printf '%s' "$little_herd_agent_ids" | tr '\n' ' ')"
+        little_herd_told="$little_herd_told $(printf '%s' "$little_herd_agents" | jq -r \
+          '.[]? | select(.sessionId) | "\(.sessionId)=\(.status // "")/\((.waitingFor // "") | gsub(" "; "-"))/"' 2>/dev/null | tr '\n' ' ')"
         printf '%s' "$little_herd_agents" | jq -r \
           '.[]? | select(.sessionId) | "agent_live=\(.sessionId)\t\(.kind // "unknown")\tunknown"' 2>/dev/null
         printf '%s' "$little_herd_agents" | jq -r \
@@ -1305,7 +1322,30 @@ nonisolated enum AgentTaskProbe {
               *" $claude_id "*) claude_live=1 ;;
               *) claude_live=0 ;;
             esac
-            if [ "$claude_live" = "1" ] && [ "$claude_signal" != "completed" ]; then
+            # Its own word, where its version gives one. An idle agent has ended
+            # its turn however its transcript ends: one stopped by hand ends in
+            # the middle of a tool call, and read as working for days.
+            claude_said=""
+            claude_needs=""
+            claude_asked=""
+            case " $little_herd_told " in
+              *" $claude_id="*)
+                claude_told=${little_herd_told##* "$claude_id"=}
+                claude_told=${claude_told%% *}
+                claude_said=${claude_told%%/*}
+                claude_asked=${claude_told##*/}
+                claude_needs=${claude_told#*/}
+                claude_needs=${claude_needs%%/*}
+                ;;
+            esac
+            case "$claude_said" in
+              busy) claude_signal=working ;;
+              idle) claude_signal=completed ;;
+            esac
+            [ "$claude_said" = "waiting" ] || claude_needs=""
+            if [ -n "$claude_needs" ]; then
+              claude_status=waiting
+            elif [ "$claude_live" = "1" ] && [ "$claude_signal" != "completed" ]; then
               claude_status=active
             elif [ "$claude_helpers" -gt 0 ] && { [ "$claude_live" = "1" ] || [ "$little_herd_liveness" != "known" ]; }; then
               # It ended its own turn and is waiting on agents it started.
@@ -1441,11 +1481,11 @@ nonisolated enum AgentTaskProbe {
             ' 2>/dev/null | tail -n 1)
 
             claude_id64=$(printf '%s' "$claude_id" | base64 | tr -d '\n')
-            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
               "$claude_id64" "$claude_status" "$((claude_mtime * 1000))" "$claude_cwd64" \
               "$claude_completed" "$claude_total" "$claude_current" "$claude_step64" \
               "$claude_context" "$claude_title64" "$claude_tool" "$claude_detail64" \
-              "$claude_model" "" "$claude_helpers" "$claude_org"
+              "$claude_model" "" "$claude_helpers" "$claude_org" "$claude_needs" "$claude_asked"
           fi
         fi
       done

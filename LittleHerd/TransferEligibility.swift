@@ -48,6 +48,10 @@ nonisolated enum TransferEligibility {
         guard session.provider != .codex else { return .refused(.codexHandsOffItself) }
         guard hasRepository else { return .refused(.noRepository) }
 
+        // Stopped in the middle of a turn, on a person. The question would not
+        // move with it, and the tool call it belongs to is half done.
+        guard session.need == nil else { return .afterItFinishes }
+
         return switch session.state {
         case .waiting: .ready
         // Interrupting mid-turn can leave a half-written file or a git

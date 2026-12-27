@@ -305,6 +305,12 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
     /// says. See `AccountCrossing`.
     let accountOrganization: String?
 
+    /// What it is stopped on, in Claude Code's own words, when it needs an
+    /// answer before it can go on. Not the same as waiting for the next message.
+    let need: String?
+    /// When the person last asked it for something, which is when this turn began.
+    let askedAt: Date?
+
     init(
         id: String,
         provider: AgentTaskProvider,
@@ -321,7 +327,9 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         contextWindow: Int? = nil,
         repo: AgentRepoState? = nil,
         helpers: Int = 0,
-        accountOrganization: String? = nil
+        accountOrganization: String? = nil,
+        need: String? = nil,
+        askedAt: Date? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -339,6 +347,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         self.repo = repo
         self.helpers = helpers
         self.accountOrganization = accountOrganization
+        self.need = need
+        self.askedAt = askedAt
     }
 
     /// The same session with what its checkout says attached.
@@ -359,7 +369,9 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             contextWindow: contextWindow,
             repo: repo,
             helpers: helpers,
-            accountOrganization: accountOrganization
+            accountOrganization: accountOrganization,
+            need: need,
+            askedAt: askedAt
         )
     }
 
@@ -381,7 +393,9 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             contextWindow: contextWindow,
             repo: repo,
             helpers: helpers,
-            accountOrganization: accountOrganization
+            accountOrganization: accountOrganization,
+            need: need,
+            askedAt: askedAt
         )
     }
 
@@ -422,7 +436,21 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
     /// the row: what it was doing when it stopped is the fastest way to
     /// remember what it wants from you.
     var statusLine: String? {
-        activity?.phrase ?? progress?.currentStep
+        needPhrase ?? activity?.phrase ?? progress?.currentStep
+    }
+
+    /// What it wants, with what it was about to do when that says more.
+    /// An open dialog is the person's own doing, so it asks for nothing.
+    var needPhrase: String? {
+        guard state == .waiting, let need else { return nil }
+        switch need {
+        case "permission-prompt", "sandbox-request", "worker-request":
+            guard let activity, activity.tool != "AskUserQuestion", activity.tool != "ExitPlanMode" else { break }
+            return "Asks permission: \(activity.phrase)"
+        case "input-needed": break
+        default: return nil
+        }
+        return activity?.tool == "ExitPlanMode" ? "Has a plan for you to approve" : "Has a question for you"
     }
 
     func waitingIfActive() -> AgentSession {
@@ -696,13 +724,14 @@ nonisolated enum AgentSessionOutputParser {
     private static func parseLine(_ line: Substring) -> AgentSession? {
         let fields = line.split(
             separator: "\t",
-            maxSplits: 16,
+            maxSplits: 18,
             omittingEmptySubsequences: false
         )
         // The sixteenth is how many agents it has working for it, which only
         // Claude Code's transcripts say. The seventeenth is the organisation it
-        // ran under. An older probe on another machine sends neither.
-        guard (15 ... 17).contains(fields.count),
+        // ran under. The eighteenth is what it needs from a person, and the
+        // nineteenth when it was last asked for something.
+        guard (15 ... 19).contains(fields.count),
               fields[0].hasPrefix("agent_session="),
               let provider = AgentTaskProvider(
                   rawValue: String(fields[0].dropFirst("agent_session=".count))
@@ -769,8 +798,11 @@ nonisolated enum AgentSessionOutputParser {
             workingDirectory: workingDirectory,
             contextWindow: Int(fields[14]).flatMap { $0 > 0 ? $0 : nil },
             helpers: fields.count >= 16 ? Int(fields[15]) ?? 0 : 0,
-            accountOrganization: fields.count == 17
-                ? ClaudeAccountOutputParser.organization(fields[16]) : nil
+            accountOrganization: fields.count >= 17
+                ? ClaudeAccountOutputParser.organization(fields[16]) : nil,
+            need: fields.count >= 18 && !fields[17].isEmpty ? String(fields[17]) : nil,
+            askedAt: fields.count >= 19
+                ? Double(fields[18]).map { Date(timeIntervalSince1970: $0 / 1_000) } : nil
         )
     }
 

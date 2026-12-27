@@ -136,6 +136,11 @@ nonisolated enum HerdWire {
         let updatedAt: Date
         /// What it was last seen doing, as one present-tense line.
         let activity: String?
+        /// Set when it is stopped until a person answers: what it wants, as one
+        /// line. Without it, `waiting` only means its turn has ended.
+        var needs: String? = nil
+        /// When the person last asked it for something.
+        var askedAt: Date? = nil
         let workingDirectory: String?
         let contextTokens: Int?
         let model: String?

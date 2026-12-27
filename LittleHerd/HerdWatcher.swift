@@ -303,6 +303,8 @@ extension MachineMonitorModel {
                     title: session.title ?? session.projectName,
                     updatedAt: session.updatedAt,
                     activity: session.activity?.phrase,
+                    needs: session.needPhrase,
+                    askedAt: session.askedAt,
                     workingDirectory: session.workingDirectory,
                     contextTokens: session.contextTokens,
                     model: session.model,
