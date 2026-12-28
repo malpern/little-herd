@@ -141,6 +141,9 @@ nonisolated enum HerdWire {
         var needs: String? = nil
         /// When the person last asked it for something.
         var askedAt: Date? = nil
+        /// What claude.ai calls it, so that a phone can open it. Only for a
+        /// Claude session that can be reached from elsewhere.
+        var remoteID: String? = nil
         let workingDirectory: String?
         let contextTokens: Int?
         let model: String?

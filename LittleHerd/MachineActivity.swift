@@ -828,6 +828,7 @@ nonisolated enum AgentTaskProbe {
 
     little_herd_live_ids=""
     little_herd_told=""
+    little_herd_remote=""
     little_herd_reg_list=$(find "$HOME/.claude/sessions" -maxdepth 1 -name '*.json' 2>/dev/null)
     # Line by line, not `for … in $list`: zsh, which runs this on every Mac,
     # doesn't split a variable. With two sessions open the loop saw one file
@@ -862,6 +863,8 @@ nonisolated enum AgentTaskProbe {
       little_herd_reg_for=$(sed -n 's/.*"waitingFor"[[:space:]]*:[[:space:]]*"\([a-z ]*\)".*/\1/p' "$little_herd_reg" | head -n 1 | tr ' ' '-')
       little_herd_reg_asked=$(sed -n 's/.*"promptedAt"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$little_herd_reg" | head -n 1)
       little_herd_told="$little_herd_told $little_herd_reg_id=$little_herd_reg_status/$little_herd_reg_for/$little_herd_reg_asked"
+      little_herd_reg_remote=$(sed -n 's/.*"bridgeSessionId"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]*\)".*/\1/p' "$little_herd_reg" | head -n 1)
+      little_herd_remote="$little_herd_remote $little_herd_reg_id=$little_herd_reg_remote"
     done <<EOF
     $little_herd_reg_list
     EOF
@@ -1343,9 +1346,39 @@ nonisolated enum AgentTaskProbe {
               idle) claude_signal=completed ;;
             esac
             [ "$claude_said" = "waiting" ] || claude_needs=""
+            claude_remote=""
+            case " $little_herd_remote " in
+              *" $claude_id="*)
+                claude_remote=${little_herd_remote##* "$claude_id"=}
+                claude_remote=${claude_remote%% *}
+                ;;
+            esac
+            # A turn that ended with a command still running in the background
+            # goes on by itself when the command does: Claude Code wakes the
+            # agent. It was shown as waiting on somebody for as long as a test
+            # run or an upload took. Starts, ends and stops are all in the
+            # transcript. Only starts in the last half hour count, because a
+            # server left running has no end and would hide a real wait.
+            claude_jobs=0
+            if [ "$claude_said" = "idle" ] && [ "$claude_live" = "1" ] && [ "$claude_age_ms" -le 1800000 ]; then
+              claude_jobs=$(tail -n 3000 "$claude_file" 2>/dev/null \
+                | little_herd_lines '"backgroundTaskId"|<task-id>|"(TaskStop|KillShell)"' - \
+                | jq -r --argjson since "$((little_herd_now_ms / 1000 - 1800))" '
+                  if .type == "user" and (.toolUseResult | type) == "object" and .toolUseResult.backgroundTaskId then
+                    select((.timestamp[:19] + "Z" | fromdateiso8601) >= $since) | "B " + .toolUseResult.backgroundTaskId
+                  elif .type == "queue-operation" and (.content | type) == "string" then
+                    .content | scan("<task-id>([^<]+)</task-id>") | "E " + .[0]
+                  elif .type == "assistant" then
+                    .message.content[]? | select(.type? == "tool_use" and (.name == "TaskStop" or .name == "KillShell")) |
+                    "E " + (.input.task_id // .input.shell_id // "")
+                  else empty end
+                ' 2>/dev/null | awk '$1 == "B" { open[$2] = 1 } $1 == "E" { delete open[$2] } END { n = 0; for (id in open) n++; print n }')
+            fi
             if [ -n "$claude_needs" ]; then
               claude_status=waiting
             elif [ "$claude_live" = "1" ] && [ "$claude_signal" != "completed" ]; then
+              claude_status=active
+            elif [ "${claude_jobs:-0}" -gt 0 ]; then
               claude_status=active
             elif [ "$claude_helpers" -gt 0 ] && { [ "$claude_live" = "1" ] || [ "$little_herd_liveness" != "known" ]; }; then
               # It ended its own turn and is waiting on agents it started.
@@ -1481,11 +1514,11 @@ nonisolated enum AgentTaskProbe {
             ' 2>/dev/null | tail -n 1)
 
             claude_id64=$(printf '%s' "$claude_id" | base64 | tr -d '\n')
-            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
               "$claude_id64" "$claude_status" "$((claude_mtime * 1000))" "$claude_cwd64" \
               "$claude_completed" "$claude_total" "$claude_current" "$claude_step64" \
               "$claude_context" "$claude_title64" "$claude_tool" "$claude_detail64" \
-              "$claude_model" "" "$claude_helpers" "$claude_org" "$claude_needs" "$claude_asked"
+              "$claude_model" "" "$claude_helpers" "$claude_org" "$claude_needs" "$claude_asked" "$claude_remote"
           fi
         fi
       done

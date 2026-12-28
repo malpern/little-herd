@@ -167,6 +167,28 @@ struct AgentProbeShellTests {
         #expect(isMovable == (state == .waiting && needs == nil))
     }
 
+    /// An agent that ends its turn while its own command runs goes on by itself,
+    /// so it waits for nobody. The records are the ones Claude Code 2.1.355 wrote.
+    @Test(arguments: [
+        ([.begun(60)], AgentSessionState.active),
+        ([.begun(60), .ended], .waiting),
+        ([.begun(60), .stopped], .waiting),
+        // A server left running has no end.
+        ([.begun(45 * 60)], .waiting),
+    ] as [([FixtureHome.Job], AgentSessionState)])
+    func anAgentWaitingForItsOwnCommandWaitsForNobody(job: [FixtureHome.Job], state: AgentSessionState) async throws {
+        let home = try FixtureHome()
+        try home.writeLiveSession(
+            projectPath: "/Users/tester/code/a", sessionID: "session-job", lastWroteSecondsAgo: 30,
+            saying: #""status":"idle","bridgeSessionId":"session_01Ab""#
+        )
+        try home.add(job, toSession: "session-job")
+
+        let session = try #require(await AgentTaskProbe.readSnapshot(homeDirectory: home.path).sessions.first)
+        #expect(session.state == state)
+        #expect(session.remoteID == "session_01Ab")
+    }
+
     /// The registry is empty once the last session closes, which is an answer.
     @Test
     func nothingWaitsOnceTheLastSessionHasClosed() async throws {
@@ -698,6 +720,26 @@ struct FixtureHome {
             atomically: true,
             encoding: .utf8
         )
+    }
+
+    enum Job { case begun(TimeInterval), ended, stopped }
+
+    /// What a command run in the background leaves in a transcript.
+    func add(_ records: [Job], toSession sessionID: String) throws {
+        let lines = records.map { record in
+            switch record {
+            case .begun(let ago):
+                let time = Date(timeIntervalSinceNow: -ago).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+                return #"{"type":"user","timestamp":"\#(time)","message":{"role":"user","content":[]},"toolUseResult":{"stdout":"","backgroundTaskId":"job1"}}"#
+            case .ended:
+                return #"{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>job1</task-id>\n</task-notification>"}"#
+            case .stopped:
+                return #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"TaskStop","input":{"task_id":"job1"}}]}}"#
+            }
+        }
+        let file = "\(path)/.claude/projects/fixture/\(sessionID).jsonl"
+        try (String(contentsOfFile: file, encoding: .utf8) + lines.joined(separator: "\n") + "\n")
+            .write(toFile: file, atomically: true, encoding: .utf8)
     }
 
     func writeClaudeSession(
