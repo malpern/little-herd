@@ -736,8 +736,9 @@ nonisolated enum AgentSessionOutputParser {
         // The sixteenth is how many agents it has working for it, which only
         // Claude Code's transcripts say. The seventeenth is the organisation it
         // ran under. The eighteenth is what it needs from a person, and the
-        // nineteenth when it was last asked for something.
-        guard (15 ... 19).contains(fields.count),
+        // nineteenth when it was last asked for something. The twentieth is
+        // what claude.ai calls it.
+        guard (15 ... 20).contains(fields.count),
               fields[0].hasPrefix("agent_session="),
               let provider = AgentTaskProvider(
                   rawValue: String(fields[0].dropFirst("agent_session=".count))
