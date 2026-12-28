@@ -310,6 +310,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
     let need: String?
     /// When the person last asked it for something, which is when this turn began.
     let askedAt: Date?
+    /// What claude.ai calls it, once it can be reached from a phone.
+    let remoteID: String?
 
     init(
         id: String,
@@ -329,7 +331,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         helpers: Int = 0,
         accountOrganization: String? = nil,
         need: String? = nil,
-        askedAt: Date? = nil
+        askedAt: Date? = nil,
+        remoteID: String? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -349,6 +352,7 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         self.accountOrganization = accountOrganization
         self.need = need
         self.askedAt = askedAt
+        self.remoteID = remoteID
     }
 
     /// The same session with what its checkout says attached.
@@ -371,7 +375,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             helpers: helpers,
             accountOrganization: accountOrganization,
             need: need,
-            askedAt: askedAt
+            askedAt: askedAt,
+            remoteID: remoteID
         )
     }
 
@@ -395,7 +400,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             helpers: helpers,
             accountOrganization: accountOrganization,
             need: need,
-            askedAt: askedAt
+            askedAt: askedAt,
+            remoteID: remoteID
         )
     }
 
@@ -724,7 +730,7 @@ nonisolated enum AgentSessionOutputParser {
     private static func parseLine(_ line: Substring) -> AgentSession? {
         let fields = line.split(
             separator: "\t",
-            maxSplits: 18,
+            maxSplits: 19,
             omittingEmptySubsequences: false
         )
         // The sixteenth is how many agents it has working for it, which only
@@ -802,7 +808,8 @@ nonisolated enum AgentSessionOutputParser {
                 ? ClaudeAccountOutputParser.organization(fields[16]) : nil,
             need: fields.count >= 18 && !fields[17].isEmpty ? String(fields[17]) : nil,
             askedAt: fields.count >= 19
-                ? Double(fields[18]).map { Date(timeIntervalSince1970: $0 / 1_000) } : nil
+                ? Double(fields[18]).map { Date(timeIntervalSince1970: $0 / 1_000) } : nil,
+            remoteID: fields.count >= 20 && !fields[19].isEmpty ? String(fields[19]) : nil
         )
     }
 

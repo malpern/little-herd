@@ -1,5 +1,16 @@
 # Little Herd — handoff
 
+**Dec 27 · An agent waiting for its own command is not waiting for you.** Claude Code
+says `idle` when a turn ends, even when a test run or an upload it started goes on in
+the background and will wake it. Those read as waiting. A start
+(`toolUseResult.backgroundTaskId`), an end (`<task-id>` in a `queue-operation`) and a
+stop (`TaskStop`) are all in the transcript, so one still open now means active.
+- **Only starts in the last half hour count.** A server left running has no end, and
+  would hide a real wait.
+- The server also passes on `remoteID`, the name claude.ai has for a session, from
+  `bridgeSessionId` in Claude's registry. Underway's iPhone app opens it. Seen from the
+  Mini and the Air; linux had no session open to look at.
+
 **Dec 26 · Watching a machine is one login, not one every ten seconds.** Little Herd's
 logins were most of Linux's journal, which held ten hours before dropping entries.
 The sampler (`SSHCommandRunner.sharedConnection`), `herd collect` and the job inbox
