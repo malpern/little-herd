@@ -1083,7 +1083,7 @@ nonisolated enum AgentTaskProbe {
       if sqlite3 "$codex_db" "SELECT json_valid('{}');" 2>/dev/null | grep -qx 1; then
         codex_hidden="$codex_hidden OR CASE WHEN json_valid(source) THEN json_type(source, '$.subagent') IS NOT NULL ELSE 0 END"
       else
-        codex_hidden="$codex_hidden OR replace(source, ' ', '') LIKE '{\\"subagent\\"%'"
+        codex_hidden="$codex_hidden OR replace(source, ' ', '') LIKE '{\"subagent\"%'"
       fi
       if sqlite3 "$codex_db" "PRAGMA table_info(threads);" 2>/dev/null | cut -d'|' -f2 | grep -qx thread_source; then
         codex_hidden="$codex_hidden OR coalesce(thread_source, '') IN ('guardian_review','subagent')"
@@ -1203,7 +1203,13 @@ nonisolated enum AgentTaskProbe {
     EOF
             if [ "${codex_at:-0}" -gt 0 ] && [ "$codex_at" -le "$((little_herd_now_ms + 1000))" ]; then
               if [ "$codex_prompt" -gt "${codex_asked:-0}" ] && [ "$codex_prompt" -le "$codex_at" ]; then codex_asked=$codex_prompt; fi
-              if [ "$codex_at" -ge "${codex_event_ms:-0}" ]; then
+              # Tool B finishing while A awaits a decision is not an answer to A.
+              # A terminal event, a later prompt or expiry does supersede that request.
+              if [ "$codex_at" -ge "${codex_event_ms:-0}" ] || {
+                [ "$codex_state" = permission ] && [ "$codex_signal" != completed ] &&
+                [ "${codex_asked:-0}" -le "$codex_at" ] &&
+                [ "$((little_herd_now_ms - codex_at))" -le "$little_herd_recent_turn_ms" ]
+              }; then
                 case "$codex_state" in
                   permission) codex_signal=permission ;;
                   ended) codex_signal=completed ;;

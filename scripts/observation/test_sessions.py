@@ -77,10 +77,13 @@ def check(case):
             assert rows["finished"][2] == "completed"
             assert int(rows["new"][18]) == NOW-3000
         if case == "events":
-            add("mine")
+            path = add("mine")
             hook("UserPromptSubmit", 60)
             hook("PermissionRequest", 20)
             hook("PostToolUse", 19, tool_use_id="another")
+            with path.open("a") as out:
+                print(json.dumps(dict(type="event_msg", payload=dict(type="item_completed",
+                    completed_at_ms=NOW-18000, item=dict(type="CommandExecution",id="another")))), file=out)
             row = probe(home)[0]["mine"]
             assert row[2] == "waiting" and row[17] == "permission-prompt" and int(row[18]) == NOW-60000
             hook("PostToolUse", 17)
