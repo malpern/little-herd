@@ -85,6 +85,8 @@ nonisolated enum HerdWire {
         let diskUsedPercent: Double?
         let volumes: [Volume]
         let sessions: [Session]
+        /// Recent archived and internal IDs, without any conversation content.
+        var retiredSessions: [String]? = nil
         /// Recent readings, oldest first, thinned to a few dozen points.
         var cpuHistory: [Point]? = nil
         var memoryHistory: [Point]? = nil

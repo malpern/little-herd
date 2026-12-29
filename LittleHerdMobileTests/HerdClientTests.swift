@@ -115,6 +115,19 @@ struct HerdClientTests {
         #expect(HerdNotifier.machine(fromCollapseID: "nonsense") == nil)
     }
 
+    @Test func onlyAnExplicitDecisionAsksForAttention() {
+        func row(_ state: String, _ need: String? = nil) -> HerdWire.Session {
+            HerdWire.Session(id: "codex:sample", short: "sample", provider: "codex", state: state,
+                title: "Sample", updatedAt: Date(timeIntervalSince1970: 1), activity: nil,
+                needs: need, workingDirectory: nil, contextTokens: nil, model: nil)
+        }
+        #expect(!row("stalled").needsYou)
+        #expect(!row("waiting").needsYou)
+        let request = row("waiting", "Needs permission in Codex")
+        #expect(request.needsYou)
+        #expect(AIOverview.order(request, row("waiting")))
+    }
+
     /// Waiting before stalled before working, oldest first within each — the
     /// session kept waiting longest is the one to answer.
     @Test

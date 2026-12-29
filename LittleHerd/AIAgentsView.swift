@@ -105,6 +105,7 @@ struct AIAgentPanelContent: View {
 
             section(.running, label: machineName, rows: layout.active)
             section(.waiting, rows: layout.waiting)
+            section(.stalled, rows: layout.finished.filter { $0.session.session.state == .stalled })
             cloudSection
         }
         .padding(.horizontal, 14)
@@ -306,6 +307,7 @@ nonisolated enum AgentRowMetrics {
 nonisolated enum AgentPanelSection: String, CaseIterable, Sendable {
     case running
     case waiting
+    case stalled
     /// Where a parked session could go, and why the rest of the herd could
     /// not. Not a group of sessions like the other three, but it folds the
     /// same way — a header that behaves differently from its neighbours
@@ -328,6 +330,7 @@ nonisolated enum AgentPanelSection: String, CaseIterable, Sendable {
         switch self {
         case .running: "waveform"
         case .waiting: "clock"
+        case .stalled: "pause.circle"
         case .destinations: "arrowshape.turn.up.right"
         case .cloud: "cloud"
         case .finished: "checkmark"
@@ -340,6 +343,7 @@ nonisolated enum AgentPanelSection: String, CaseIterable, Sendable {
         switch self {
         case .running: nil
         case .waiting: "Waiting"
+        case .stalled: "Stalled"
         case .destinations: "Destinations"
         case .cloud: "Cloud"
         case .finished: "Finished"
@@ -351,6 +355,7 @@ nonisolated enum AgentPanelSection: String, CaseIterable, Sendable {
         switch self {
         case .running: "Running"
         case .waiting: "Waiting"
+        case .stalled: "Stalled"
         case .destinations: "Destinations"
         case .cloud: "Cloud"
         case .finished: "Finished"

@@ -1370,3 +1370,22 @@ extension PanelRenderHarness {
         )
     }
 }
+
+extension PanelRenderHarness {
+    @Test func sessionLifecyclePanel() throws {
+        let time = Date(timeIntervalSince1970: 1_800_000_000)
+        func row(_ title: String, _ state: AgentSessionState, _ need: String? = nil) -> MachineAgentSession {
+            MachineAgentSession(machine: .macBookAir, session: AgentSession(
+                id: "codex:" + title, provider: .codex, projectName: title,
+                state: state, updatedAt: time, progress: nil, title: title, need: need))
+        }
+        let sessions = [row("Run checks", .active), row("Preview changes", .waiting, "permission-prompt"),
+                        row("Review notes", .waiting), row("Index files", .stalled)]
+        let layout = AgentPanelLayout.make(from: sessions, showingFinished: false)
+        #expect(layout.finished.map(\.session.session.state) == [.stalled])
+        #expect(sessions[1].session.statusLine == "Needs permission in Codex")
+        let file = try render(panel(sessions: sessions), size: CGSize(width: 300, height: 400),
+                              named: "session-lifecycle-" + UUID().uuidString)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+}

@@ -269,6 +269,7 @@ actor RemoteMetricsSampler {
     private var previousNetworkTimestamp: ContinuousClock.Instant?
     private var cachedAgentTasks: [AgentTaskProvider: AgentTaskSummary] = [:]
     private var cachedAgentSessions: [AgentSession] = []
+    private var cachedRetired: [String] = []
     private var cachedUsage: MachineUsage?
     private var cachedDestination: DestinationReport?
     private var previousAgentTaskTimestamp: ContinuousClock.Instant?
@@ -337,6 +338,7 @@ actor RemoteMetricsSampler {
         if shouldRefreshAgentTasks {
             cachedAgentTasks = AgentTaskOutputParser.parse(output)
             cachedUsage = MachineUseOutputParser.parse(output, at: timestamp)
+            cachedRetired = AgentSessionOutputParser.retired(output)
             cachedAgentSessions = AgentResourceJoin.attach(
                 repoStates: AgentRepoStateOutputParser.parse(output),
                 to: AgentResourceJoin.attach(
@@ -430,6 +432,7 @@ actor RemoteMetricsSampler {
                 agentTasks: cachedAgentTasks
             ),
             agentSessions: cachedAgentSessions,
+            retiredSessions: cachedRetired,
             usage: cachedUsage,
             storageVolumes: storageVolumes,
             memoryPressure: memoryPressure,

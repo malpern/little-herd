@@ -31,6 +31,7 @@ final class MachineMonitorModel: Identifiable {
     private(set) var lastUpdated: Date?
     private(set) var activities: [MachineActivity] = []
     private(set) var agentSessions: [AgentSession] = []
+    private(set) var retiredSessions: [String] = []
     private(set) var usage: MachineUsage?
     private(set) var storageVolumes: [StorageVolume] = []
     /// What this account last said it can run and which repositories it has.
@@ -125,6 +126,7 @@ final class MachineMonitorModel: Identifiable {
         }
         activities = snapshot.activities
         agentSessions = snapshot.agentSessions
+        retiredSessions = snapshot.retiredSessions
         usage = snapshot.usage
         storageVolumes = snapshot.storageVolumes
         // Kept across samples: the probe runs every thirty seconds and the

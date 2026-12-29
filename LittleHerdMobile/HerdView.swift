@@ -649,6 +649,7 @@ struct AIOverview: View {
     /// Waiting, then stalled, then working; oldest first within each, since
     /// the session kept waiting longest is the one to answer.
     static func order(_ a: HerdWire.Session, _ b: HerdWire.Session) -> Bool {
+        if a.needsYou != b.needsYou { return a.needsYou }
         let rank = ["waiting": 0, "stalled": 1, "active": 2]
         let ra = rank[a.state] ?? 3
         let rb = rank[b.state] ?? 3
@@ -686,7 +687,7 @@ struct AISessionRow: View {
                 }
                 Text(detail)
                     .font(.subheadline)
-                    .foregroundStyle(session.state == "stalled" ? .orange : .secondary)
+                    .foregroundStyle(session.needsYou ? .orange : .secondary)
                     .lineLimit(2)
             }
         }
@@ -697,7 +698,7 @@ struct AISessionRow: View {
 
     private var detail: String {
         switch session.state {
-        case "waiting": "Waiting on you"
+        case "waiting": session.needs ?? "Your turn"
         case "stalled": "Stalled — no word for a while"
         default: session.activity ?? "Working"
         }
@@ -706,8 +707,8 @@ struct AISessionRow: View {
     private var stateColor: Color {
         switch session.state {
         case "active": .green
-        case "waiting": .orange
-        case "stalled": .red
+        case "waiting": session.needsYou ? .orange : .secondary
+        case "stalled": .secondary
         default: .gray
         }
     }

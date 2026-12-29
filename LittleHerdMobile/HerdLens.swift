@@ -96,8 +96,8 @@ enum HerdLens: String, CaseIterable, Identifiable {
 }
 
 extension HerdWire.Session {
-    /// Holding for a person: waiting wants a message, stalled wants a look.
-    var needsYou: Bool { state == "waiting" || state == "stalled" }
+    /// Only a reported decision warrants the attention colour or a notification.
+    var needsYou: Bool { state == "waiting" && needs != nil }
 }
 
 /// The brand palette, read from the same color sets the Mac draws with.

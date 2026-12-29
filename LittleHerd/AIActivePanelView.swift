@@ -29,6 +29,7 @@ struct AIActiveAgentRow: View {
             AgentProviderBadge(
                 provider: session.provider,
                 state: session.state,
+                needsDecision: session.needPhrase != nil,
                 size: Self.iconSize
             )
 
@@ -70,10 +71,9 @@ struct AIActiveAgentRow: View {
                         .truncationMode(.tail)
                 }
 
-                AIActiveProgressLine(
-                    progress: session.progress,
-                    cpuPercent: cpuPercent
-                )
+                if session.state == .active {
+                    AIActiveProgressLine(progress: session.progress, cpuPercent: cpuPercent)
+                }
             }
         }
         .padding(.vertical, 7)
@@ -156,6 +156,7 @@ private struct SegmentedProgressBar: View {
 private struct AgentProviderBadge: View {
     let provider: AgentTaskProvider
     let state: AgentSessionState
+    let needsDecision: Bool
     let size: CGFloat
 
     var body: some View {
@@ -184,8 +185,9 @@ private struct AgentProviderBadge: View {
     private var tint: Color {
         switch state {
         case .active: LittleHerdTheme.loadGreen
-        case .waiting: .orange
-        case .completed, .stalled: .blue
+        case .waiting: needsDecision ? .orange : .secondary
+        case .completed: .blue
+        case .stalled: .secondary
         }
     }
 }

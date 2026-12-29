@@ -270,7 +270,7 @@ struct MachineLensDetail: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 18) {
-                sessionGroup("WAITING ON YOU", state: "waiting")
+                sessionGroup("WAITING", state: "waiting")
                 sessionGroup("STALLED", state: "stalled")
                 sessionGroup("WORKING", state: "active")
                 sessionGroup("FINISHED", state: "completed")

@@ -239,6 +239,7 @@ nonisolated struct SystemSnapshot: Equatable, Sendable {
     let readings: [MetricKind: MetricReading]
     let activities: [MachineActivity]
     let agentSessions: [AgentSession]
+    let retiredSessions: [String]
     /// What was using the machine when the agent probe last looked. Nil where no
     /// probe runs or it did not answer, which is not an idle machine.
     let usage: MachineUsage?
@@ -273,6 +274,7 @@ nonisolated struct SystemSnapshot: Equatable, Sendable {
         readings: [MetricKind: MetricReading],
         activities: [MachineActivity] = [],
         agentSessions: [AgentSession] = [],
+        retiredSessions: [String] = [],
         usage: MachineUsage? = nil,
         storageVolumes: [StorageVolume] = [],
         memoryPressure: MemoryPressureLevel? = nil,
@@ -295,6 +297,7 @@ nonisolated struct SystemSnapshot: Equatable, Sendable {
         // snapshot every reader shares, because the dashboard and the command
         // line read it by different routes and only one of them would have
         // remembered.
+        self.retiredSessions = retiredSessions
         self.agentSessions = agentSessions.filter {
             // Both providers: Claude's probe is known by its pinned id, Codex's only
             // by the sentence it sends, which becomes the thread's title.
@@ -316,6 +319,7 @@ actor MetricsSampler {
         let activities: [MachineActivity]
         let memoryConsumers: [MemoryConsumer]
         let agentSessions: [AgentSession]
+        let retiredSessions: [String]
         let usage: MachineUsage?
         var codexUsage: AIUsageLimit?
         var destination: DestinationReport?
@@ -339,6 +343,7 @@ actor MetricsSampler {
     private var previousActivityTimestamp: ContinuousClock.Instant?
     private var cachedAgentTasks: [AgentTaskProvider: AgentTaskSummary] = [:]
     private var cachedAgentSessions: [AgentSession] = []
+    private var cachedRetired: [String] = []
     private var cachedUsage: MachineUsage?
     private var cachedCodexUsage: AIUsageLimit?
     private var cachedDestination: DestinationReport?
@@ -385,6 +390,7 @@ actor MetricsSampler {
             ],
             activities: processHighlights.activities,
             agentSessions: processHighlights.agentSessions,
+            retiredSessions: processHighlights.retiredSessions,
             usage: processHighlights.usage,
             storageVolumes: storageVolumes,
             memoryPressure: memoryPressure,
@@ -402,6 +408,7 @@ actor MetricsSampler {
             activities: cachedActivities,
             memoryConsumers: cachedMemoryConsumers,
             agentSessions: cachedAgentSessions,
+            retiredSessions: cachedRetired,
             usage: cachedUsage,
             codexUsage: cachedCodexUsage,
             destination: cachedDestination
@@ -434,6 +441,7 @@ actor MetricsSampler {
             let agentSnapshot = await AgentTaskProbe.readLocalSnapshot()
             cachedAgentTasks = agentSnapshot.tasksByProvider
             cachedAgentSessions = agentSnapshot.sessions
+            cachedRetired = agentSnapshot.retiredSessions
             cachedUsage = agentSnapshot.usage
             // Kept even when nil is returned, so a probe that ran while no
             // rollout carried a limit does not erase a reading taken earlier.
@@ -466,6 +474,7 @@ actor MetricsSampler {
             activities: cachedActivities,
             memoryConsumers: cachedMemoryConsumers,
             agentSessions: cachedAgentSessions,
+            retiredSessions: cachedRetired,
             usage: cachedUsage,
             codexUsage: cachedCodexUsage,
             destination: cachedDestination

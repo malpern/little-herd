@@ -591,3 +591,16 @@ alone cannot prove execution. Only a linked worker execution timestamp
 confirms the destination. A failed test can still have run on the
 recommended machine. Reuse, plans and build detection never prove this.
 Build guidance applies to subsequent work and has no decision ID.
+
+### Codex session status
+
+Run `herd sessions enable` on a Mac with the Little Herd commands installed.
+In Codex review the new hooks under Settings → Hooks or `/hooks` in the CLI.
+Start a new conversation. The hooks record session, turn and tool-call
+identifiers, status and times locally. They do not store prompts, arguments
+or tool results. They never approve, deny or run a request.
+
+`herd sessions status` checks configuration only. `herd sessions disable`
+removes these entries and keeps unrelated hooks. Without hooks, the watcher
+uses Codex’s thread index and recent rollout events. A quiet conversation
+can be stalled without needing anyone’s permission.
