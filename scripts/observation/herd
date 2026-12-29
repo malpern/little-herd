@@ -1134,7 +1134,7 @@ def main():
     if sys.argv[1:] in (["lab"], ["lab", "--json"]):
         show_lab(json.loads(CONFIG.read_text())["role"])
         return
-    if sys.argv[1:2] in (["updates"], ["observe"], ["live"], ["handoff"], ["hook"], ["effectiveness"], ["decision"]):
+    if sys.argv[1:2] in (["sessions"], ["updates"], ["observe"], ["live"], ["handoff"], ["hook"], ["effectiveness"], ["decision"]):
         adapter = Path(__file__).resolve().with_name("herd-handoff")
         os.execv(adapter, [str(adapter), *sys.argv[1:]])
     if sys.argv[1:2] == ["job"]:
@@ -1142,7 +1142,7 @@ def main():
         os.execv(job, [str(job), *sys.argv[2:]])
     p = argparse.ArgumentParser(
         description=__doc__,
-        epilog="See herd ci --help, herd updates --help, herd observe --help, herd live, herd job --help, herd handoff --help herd hook --help, herd effectiveness or herd decision --help.",
+        epilog="See herd sessions --help, herd ci --help, herd updates --help, herd observe --help, herd live, herd job --help, herd handoff --help herd hook --help, herd effectiveness or herd decision --help.",
     )
     p.add_argument(
         "action",

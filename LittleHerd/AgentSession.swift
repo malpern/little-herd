@@ -21,7 +21,7 @@ nonisolated enum AgentSessionState: String, Equatable, Sendable {
         case .active: "Active"
         case .completed: "Finished"
         case .waiting: "Waiting"
-        case .stalled: "Stopped"
+        case .stalled: "Stalled"
         }
     }
 }
@@ -451,6 +451,7 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         guard state == .waiting, let need else { return nil }
         switch need {
         case "permission-prompt", "sandbox-request", "worker-request":
+            if provider == .codex { return "Needs permission in Codex" }
             guard let activity, activity.tool != "AskUserQuestion", activity.tool != "ExitPlanMode" else { break }
             return "Asks permission: \(activity.phrase)"
         case "input-needed": break
@@ -576,10 +577,9 @@ nonisolated struct AgentPanelLayout: Equatable, Sendable {
 
         let waiting = rows(in: .waiting)
         let active = rows(in: .active)
-        // Stalled runs join the finished pile rather than getting a group of
-        // their own. Nothing draws that pile, which is the point: they are
-        // worth counting and not worth a row.
-        let finished = (rows(in: .completed) + rows(in: .stalled))
+        // A panel hiding history still shows stalled work. Completed turns
+        // must not crowd it out of the bounded list.
+        let finished = ((showingFinished ? rows(in: .completed) : []) + rows(in: .stalled))
             .sorted { $0.session.updatedAt > $1.session.updatedAt }
             .prefix(max(maximumFinishedCount, 0))
             .map { $0 }
@@ -590,7 +590,7 @@ nonisolated struct AgentPanelLayout: Equatable, Sendable {
         // not across hidden rows either: marking a row because it collides
         // with something folded inside the finished group explains nothing,
         // since you cannot see the thing it is being distinguished from.
-        let visible = waiting + active + (showingFinished ? finished : [])
+        let visible = waiting + active + finished
         var counts: [String: Int] = [:]
         for row in visible {
             counts[Self.identity(of: row), default: 0] += 1
@@ -694,6 +694,7 @@ nonisolated enum MachineAgentSessionBuilder {
 nonisolated struct AgentProbeSnapshot: Equatable, Sendable {
     let tasksByProvider: [AgentTaskProvider: AgentTaskSummary]
     let sessions: [AgentSession]
+    let retiredSessions: [String]
     let usage: MachineUsage?
     /// What this machine last saw of the Codex account's limits.
     let codexUsage: AIUsageLimit?
@@ -705,12 +706,14 @@ nonisolated struct AgentProbeSnapshot: Equatable, Sendable {
     init(
         tasksByProvider: [AgentTaskProvider: AgentTaskSummary],
         sessions: [AgentSession],
+        retiredSessions: [String] = [],
         usage: MachineUsage? = nil,
         codexUsage: AIUsageLimit? = nil,
         destination: DestinationReport? = nil
     ) {
         self.tasksByProvider = tasksByProvider
         self.sessions = sessions
+        self.retiredSessions = retiredSessions
         self.usage = usage
         self.codexUsage = codexUsage
         self.destination = destination
@@ -720,6 +723,14 @@ nonisolated struct AgentProbeSnapshot: Equatable, Sendable {
 }
 
 nonisolated enum AgentSessionOutputParser {
+    static func retired(_ output: String) -> [String] {
+        let prefix = "agent_retired="
+        return output.split(whereSeparator: \.isNewline).compactMap { line in
+            guard line.hasPrefix(prefix + "codex:") else { return nil }
+            return String(line.dropFirst(prefix.count))
+        }
+    }
+
     static func parse(_ output: String) -> [AgentSession] {
         output
             .split(whereSeparator: \.isNewline)

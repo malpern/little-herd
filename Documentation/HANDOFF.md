@@ -1,5 +1,13 @@
 # Little Herd — handoff
 
+**Dec 29 · Codex lifecycle and stale work.** The optional `herd sessions enable`
+command registers observation hooks. Review them in Codex. Configuration is
+not proof of event delivery. The watcher still reads database and rollout
+state on machines without hooks. A newer turn wins over an old stop, and only
+a reported request calls for attention. Internal and archived IDs go to the
+companion as optional `retiredSessions` on each machine, never as agent rows.
+An absent row alone is not evidence of closure.
+
 **Dec 27 · An agent waiting for its own command is not waiting for you.** Claude Code
 says `idle` when a turn ends, even when a test run or an upload it started goes on in
 the background and will wake it. Those read as waiting. A start

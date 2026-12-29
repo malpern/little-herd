@@ -322,7 +322,7 @@ struct MobileActivityView: View {
                 switch agent.state {
                 case "active": .running
                 case "waiting": .waiting
-                case "stalled": .blocked
+                case "stalled": .stopped
                 default: .stopped
                 }
             }
@@ -333,6 +333,8 @@ struct MobileActivityView: View {
             case .check(let check) where check.status == .suggested:
                 if check.waitSuggested { return "Wait suggested" }
                 if let suggested = check.suggested { return "\(suggested.title) suggested" }
+            case .agent(_, let agent) where agent.state == "stalled": return "Stalled"
+            case .agent(_, let agent) where agent.state == "waiting": return agent.needs ?? "Your turn"
             case .agent(_, let agent) where agent.state == "active":
                 return agent.activity ?? "Working"
             default: break
@@ -353,7 +355,8 @@ struct MobileActivityView: View {
         }
 
         var color: Color {
-            switch status {
+            if case .agent(_, let agent) = self, agent.needsYou { return .orange }
+            return switch status {
             case .running, .verifying: .blue
             case .passed: .green
             case .failed: .red

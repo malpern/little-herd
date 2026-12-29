@@ -45,8 +45,8 @@ extension AgentSession {
 
     var liveStateTitle: LocalizedStringResource {
         switch state {
-        case .waiting: "Ready for a message"
-        case .stalled: "Stopped mid-task"
+        case .waiting: needPhrase == nil ? "Ready for a message" : "Needs you"
+        case .stalled: "Stalled"
         case .active, .completed: state.title
         }
     }
@@ -55,7 +55,7 @@ extension AgentSession {
         switch state {
         case .active: "waveform"
         case .waiting: "bubble.left"
-        case .stalled: "exclamationmark.circle"
+        case .stalled: "pause.circle"
         case .completed: "checkmark.circle"
         }
     }
@@ -63,8 +63,8 @@ extension AgentSession {
     var liveStateColor: Color {
         switch state {
         case .active: .accentColor
-        case .waiting: .secondary
-        case .stalled: .orange
+        case .waiting: needPhrase == nil ? .secondary : .orange
+        case .stalled: .secondary
         case .completed: .green
         }
     }

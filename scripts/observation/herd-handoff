@@ -8,6 +8,7 @@ import shlex
 import contextlib
 import sqlite3
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -213,7 +214,71 @@ def entry(provider):
     )
 
 
-def configure(path, root, provider, action, completion=False):
+# Opt-in and independent of placement hints. Never return a decision, log the
+# input, or retain arguments, prompts, paths or results.
+SESSION_EVENTS = ("SessionStart", "UserPromptSubmit", "PermissionRequest",
+                  "PostToolUse", "Stop", "Interrupt", "SessionEnd")
+
+
+def track_session(home, event, now):
+    sid = event.get("session_id")
+    kind = event.get("hook_event_name")
+    if (kind not in SESSION_EVENTS or event.get("agent_id")
+            or not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", sid)):
+        return
+    root = home / ".local/state/little-herd-observe/sessions"
+    turn = event.get("turn_id")
+    call = event.get("tool_use_id")
+    for key in (turn, call):
+        if key is not None and (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,200}", key)):
+            return
+    # Some permission events omit the call ID. Compare inputs without
+    # saving commands. An unidentified completion cannot settle a decision.
+    fallback = None
+    if event.get("tool_input") is not None:
+        inputs = json.dumps([event.get("tool_name"), event["tool_input"]], sort_keys=True)
+        fallback = "#" + hashlib.sha256(inputs.encode()).hexdigest()
+    with transaction(root, sid) as record:
+        if now < record.get("at", 0):
+            return
+        # Opening a conversation isn't asking it to work.
+        if kind == "SessionStart":
+            record["opened"] = now
+            return
+        if kind == "UserPromptSubmit":
+            record.clear()
+            record.update(asked=now, turn=turn)
+        elif turn and record.get("turn") and turn != record["turn"]:
+            return
+        elif kind == "PostToolUse":
+            if record.get("state") in ("ended", "closed"):
+                return
+            if record.get("pending"):
+                pending = record["pending"]
+                match = call if call in pending else fallback
+                if not match or match not in pending:
+                    return
+                pending.remove(match)
+                if pending:
+                    return
+        if kind == "PermissionRequest":
+            if record.get("state") in ("ended", "closed"):
+                return
+            pending = record.setdefault("pending", [])
+            if not call or call not in pending:
+                pending.append(call or fallback or "*")
+            state = "permission"
+        elif kind in ("Stop", "Interrupt", "SessionEnd"):
+            record.pop("pending", None)
+            state = "closed" if kind == "SessionEnd" else "ended"
+        else:
+            state = "active"
+        record.update(at=now, state=state)
+        if turn:
+            record["turn"] = turn
+
+
+def configure(path, root, provider, action, completion=False, lifecycle=False):
     # Keep unrelated hooks, including other commands for the same event.
     with transaction(root, "settings"):
         require(not path.is_symlink(), "Edit linked settings manually")
@@ -247,6 +312,11 @@ def configure(path, root, provider, action, completion=False):
             items = {"PostToolUse": post}
             if provider == "claude":
                 items["PostToolUseFailure"] = post
+        if lifecycle:
+            require(provider == "codex", "Only Codex has session hooks")
+            items = {name: dict(hooks=[dict(type="command",
+                     command='"$HOME/.local/bin/herd-handoff" sessions record', timeout=1)])
+                     for name in SESSION_EVENTS}
         for name in items:
             require(isinstance(hooks.get(name, []), list), "Unexpected hook settings")
         present = [item in hooks.get(name, []) for name, item in items.items()]
@@ -1697,6 +1767,15 @@ def update_status(role, command, local=False):
 
 def main():
     os.umask(0o077)
+    if sys.argv[1:2] == ["sessions"]:
+        if sys.argv[2:] == ["record"]:
+            track_session(Path.home(), json.loads(sys.stdin.buffer.read(1048576)), time.time_ns() // 1000000)
+            return {}
+        parser = argparse.ArgumentParser(prog="herd sessions")
+        parser.add_argument("action", choices=["enable", "disable", "status"])
+        action = parser.parse_args(sys.argv[2:]).action
+        configured = configure(hook_path("codex"), ROOT, "codex", action, lifecycle=True)
+        return dict(configured=configured, note="Review these hooks in Codex before use." if configured else "Off")
     role = json.loads(H["CONFIG"].read_text())["role"]
     require(role in OTHER, "Mac pilot only")
     if sys.argv[1:] == ["inbox"]:
@@ -1817,7 +1896,7 @@ if __name__ == "__main__":
     try:
         print(json.dumps(main()))
     except Exception as exc:
-        if sys.argv[-1:] == ["hint"]:
+        if sys.argv[-1:] == ["hint"] or sys.argv[1:] == ["sessions", "record"]:
             print("{}")
         else:
             message = (

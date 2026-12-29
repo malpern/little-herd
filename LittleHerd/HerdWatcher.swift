@@ -314,6 +314,7 @@ extension MachineMonitorModel {
                     }
                 )
             },
+            retiredSessions: retiredSessions.isEmpty ? nil : retiredSessions,
             cpuHistory: Self.thinned(series(for: .cpu).points),
             memoryHistory: Self.thinned(series(for: .memory).points),
             processes: state == .live

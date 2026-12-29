@@ -1077,15 +1077,26 @@ nonisolated enum AgentTaskProbe {
       then
         codex_name_column=", replace(replace(COALESCE(name, ''), char(10), ' '), char(9), ' ')"
       fi
-      # **Codex's helpers are threads too, and nobody can answer one.** Its
-      # "Guardian review" checks and the agents a thread starts are kept in the
-      # same table, and on 26 December nine of the mini's newest twelve were
-      # reviews: listed as waiting on somebody, and pushing real threads out of
-      # the twelve places. `source` is JSON for a helper and a word otherwise.
-      sqlite3 -separator "$(printf '\t')" "$codex_db" "SELECT id, cwd, rollout_path, recency_at_ms$codex_name_column FROM threads WHERE archived = 0 AND source NOT LIKE '{\"subagent\"%' AND recency_at_ms >= $codex_cutoff_ms ORDER BY recency_at_ms DESC LIMIT 12;" 2>/dev/null | while IFS="$(printf '\t')" read -r codex_id codex_cwd codex_path codex_recency_ms codex_name; do
+      # Apply exclusions before LIMIT. Source can be plain text or JSON,
+      # and newer databases identify helpers independently in thread_source.
+      codex_hidden="archived = 1 OR instr(rollout_path, '/archived_sessions/') > 0 OR source IN ('subagent','guardian_review')"
+      if sqlite3 "$codex_db" "SELECT json_valid('{}');" 2>/dev/null | grep -qx 1; then
+        codex_hidden="$codex_hidden OR CASE WHEN json_valid(source) THEN json_type(source, '$.subagent') IS NOT NULL ELSE 0 END"
+      else
+        codex_hidden="$codex_hidden OR replace(source, ' ', '') LIKE '{\"subagent\"%'"
+      fi
+      if sqlite3 "$codex_db" "PRAGMA table_info(threads);" 2>/dev/null | cut -d'|' -f2 | grep -qx thread_source; then
+        codex_hidden="$codex_hidden OR coalesce(thread_source, '') IN ('guardian_review','subagent')"
+      fi
+      # Tell the companion which recent IDs to retire. No titles, paths or prompts.
+      sqlite3 "$codex_db" "SELECT 'agent_retired=codex:' || id FROM threads WHERE recency_at_ms >= $((little_herd_now_ms - 86400000)) AND ($codex_hidden) AND id NOT GLOB '*[^A-Za-z0-9_-]*' ORDER BY recency_at_ms DESC LIMIT 512;" 2>/dev/null
+      sqlite3 -separator "$(printf '\t')" "$codex_db" "SELECT id, cwd, rollout_path, recency_at_ms$codex_name_column FROM threads WHERE NOT coalesce(($codex_hidden),0) AND recency_at_ms >= $codex_cutoff_ms ORDER BY recency_at_ms DESC LIMIT 12;" 2>/dev/null | while IFS="$(printf '\t')" read -r codex_id codex_cwd codex_path codex_recency_ms codex_name; do
         if [ -n "$codex_id" ] && [ -n "$codex_cwd" ] && [ -n "$codex_recency_ms" ]; then
           codex_updated_ms=$codex_recency_ms
           codex_signal=""
+          codex_asked=""
+          codex_need=""
+          codex_event_ms=0
           codex_completed=0
           codex_total=0
           codex_current=0
@@ -1101,14 +1112,26 @@ nonisolated enum AgentTaskProbe {
             if [ "$codex_mtime_ms" -gt "$codex_updated_ms" ]; then codex_updated_ms=$codex_mtime_ms; fi
 
             if command -v jq >/dev/null 2>&1; then
-              codex_signal=$(tail -n 180 "$codex_path" 2>/dev/null | jq -r '
-                if .type == "event_msg" and .payload.type == "task_complete" then "completed"
-                elif .type == "event_msg" and .payload.type == "turn_aborted" then "waiting"
-                elif .type == "event_msg" and .payload.type == "agent_reasoning" then "working"
-                elif .type == "response_item" and
-                  (.payload.type == "reasoning" or .payload.type == "custom_tool_call" or .payload.type == "function_call") then "working"
-                else empty end
-              ' 2>/dev/null | tail -n 1)
+              # A later turn supersedes a stop. Ignore incomplete final lines
+              # and don't let a rename, compaction or token update restart work.
+              codex_events=$(tail -n 300 "$codex_path" 2>/dev/null | jq -Rn -r '
+                reduce (inputs | fromjson? | select(.type=="event_msg" or .type=="response_item")) as $row
+                  ({at:0,signal:"none",asked:0};
+                   $row.payload as $p |
+                   ($p.completed_at_ms // (try ($row.timestamp | sub("\\.[0-9]+Z$";"Z") | fromdateiso8601 * 1000) catch null)
+                      // (if $p.type=="task_started" then (($p.started_at // 0) * 1000) else 0 end)) as $at |
+                   if ($at|type)!="number" then .
+                   elif $p.type=="task_complete" or $p.type=="turn_aborted" then .signal="completed" | .at=$at
+                   elif $p.type=="task_started" or $p.item.type?=="UserMessage" then .asked=$at | .signal="working" | .at=$at
+                   elif (["agent_reasoning","reasoning","custom_tool_call","function_call","function_call_output","custom_tool_call_output","item_completed"] | index($p.type)) != null
+                     and .signal!="completed" then .signal="working" | .at=$at
+                   else . end) |
+                [.signal,(.at|floor),(.asked|floor)] | @tsv' 2>/dev/null)
+              IFS="$(printf '\t')" read -r codex_signal codex_event_ms codex_asked <<EOF
+    $codex_events
+    EOF
+              if [ "${codex_event_ms:-0}" -gt 0 ]; then codex_updated_ms=$codex_event_ms; fi
+              if [ "$codex_asked" = 0 ]; then codex_asked=""; fi
 
               codex_plan=$(tail -n 500 "$codex_path" 2>/dev/null | jq -r '
                 select(.type == "response_item" and
@@ -1166,15 +1189,50 @@ nonisolated enum AgentTaskProbe {
             fi
           fi
 
+          # A hook observes a request. Only the user can answer in Codex.
+          # Missing or untrusted hooks leave transcript tracking intact.
+          case "$codex_id" in
+            *[!A-Za-z0-9_-]*) continue ;;
+          esac
+          codex_file="$HOME/.local/state/little-herd-observe/sessions/$codex_id.json"
+          if [ -r "$codex_file" ] && command -v jq >/dev/null 2>&1; then
+            codex_hook=$(jq -r 'select((.at | type)=="number" and ((.asked // 0)|type)=="number") |
+              [.state,(.at|floor),((.asked // 0)|floor)] | @tsv' "$codex_file" 2>/dev/null)
+            IFS="$(printf '\t')" read -r codex_state codex_at codex_prompt <<EOF
+    $codex_hook
+    EOF
+            if [ "${codex_at:-0}" -gt 0 ] && [ "$codex_at" -le "$((little_herd_now_ms + 1000))" ]; then
+              if [ "$codex_prompt" -gt "${codex_asked:-0}" ] && [ "$codex_prompt" -le "$codex_at" ]; then codex_asked=$codex_prompt; fi
+              # Tool B finishing while A awaits a decision is not an answer to A.
+              # A terminal event, a later prompt or expiry does supersede that request.
+              if [ "$codex_at" -ge "${codex_event_ms:-0}" ] || {
+                [ "$codex_state" = permission ] && [ "$codex_signal" != completed ] &&
+                [ "${codex_asked:-0}" -le "$codex_at" ] &&
+                [ "$((little_herd_now_ms - codex_at))" -le "$little_herd_recent_turn_ms" ]
+              }; then
+                case "$codex_state" in
+                  permission) codex_signal=permission ;;
+                  ended) codex_signal=completed ;;
+                  closed) codex_signal=closed ;;
+                  active) codex_signal=working ;;
+                esac
+                codex_updated_ms=$codex_at
+              fi
+            fi
+          fi
           codex_age_ms=$((little_herd_now_ms - codex_updated_ms))
-          # A turn somebody interrupted ages like one that finished.
-          if [ "$codex_signal" = "completed" ] || [ "$codex_signal" = "waiting" ]; then
-            if [ "$codex_age_ms" -ge 0 ] && [ "$codex_age_ms" -le "$little_herd_recent_turn_ms" ]; then
+          if [ "$codex_signal" = closed ]; then
+            codex_status=completed
+          elif [ "$codex_signal" = completed ]; then
+            if [ "$codex_age_ms" -le "$little_herd_recent_turn_ms" ]; then
               codex_status=waiting
             else
               codex_status=completed
             fi
-          elif [ "$codex_age_ms" -ge 0 ] && [ "$codex_age_ms" -le "$little_herd_active_window_ms" ]; then
+          elif [ "$codex_signal" = permission ] && [ "$codex_age_ms" -le "$little_herd_recent_turn_ms" ]; then
+            codex_status=waiting
+            codex_need=permission-prompt
+          elif [ "$codex_age_ms" -le 600000 ]; then
             codex_status=active
           else
             codex_status=stalled
@@ -1212,10 +1270,10 @@ nonisolated enum AgentTaskProbe {
             ' 2>/dev/null | tail -n 1)
           fi
 
-          printf "agent_session=codex\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+          printf "agent_session=codex\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
             "$codex_id64" "$codex_status" "$codex_updated_ms" "$codex_cwd64" \
             "$codex_completed" "$codex_total" "$codex_current" "$codex_step64" \
-            "$codex_context" "$codex_name64" "$codex_tool" "" "$codex_model" "$codex_window"
+            "$codex_context" "$codex_name64" "$codex_tool" "" "$codex_model" "$codex_window" "" "" "$codex_need" "$codex_asked"
         fi
       done
     fi
@@ -1560,6 +1618,7 @@ nonisolated enum AgentTaskProbe {
                     to: AgentSessionOutputParser.parse(output)
                 )
             ),
+            retiredSessions: AgentSessionOutputParser.retired(output),
             usage: usage,
             codexUsage: AgentUsageOutputParser.parse(output),
             destination: DestinationReport(
