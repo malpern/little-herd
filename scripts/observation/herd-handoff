@@ -8,6 +8,7 @@ import shlex
 import contextlib
 import sqlite3
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -231,6 +232,12 @@ def track_session(home, event, now):
     for key in (turn, call):
         if key is not None and (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,200}", key)):
             return
+    # Some permission events omit the call ID. Compare inputs without
+    # saving commands. An unidentified completion cannot settle a decision.
+    fallback = None
+    if event.get("tool_input") is not None:
+        inputs = json.dumps([event.get("tool_name"), event["tool_input"]], sort_keys=True)
+        fallback = "#" + hashlib.sha256(inputs.encode()).hexdigest()
     with transaction(root, sid) as record:
         if now < record.get("at", 0):
             return
@@ -248,20 +255,18 @@ def track_session(home, event, now):
                 return
             if record.get("pending"):
                 pending = record["pending"]
-                if call and call not in pending and "*" not in pending:
+                match = call if call in pending else fallback
+                if not match or match not in pending:
                     return
-                if call:
-                    pending.remove(call if call in pending else "*")
-                else:
-                    pending.clear()
+                pending.remove(match)
                 if pending:
                     return
         if kind == "PermissionRequest":
             if record.get("state") in ("ended", "closed"):
                 return
             pending = record.setdefault("pending", [])
-            if (call or "*") not in pending:
-                pending.append(call or "*")
+            if not call or call not in pending:
+                pending.append(call or fallback or "*")
             state = "permission"
         elif kind in ("Stop", "Interrupt", "SessionEnd"):
             record.pop("pending", None)

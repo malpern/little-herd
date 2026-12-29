@@ -88,6 +88,11 @@ def check(case):
             assert row[2] == "waiting" and row[17] == "permission-prompt" and int(row[18]) == NOW-60000
             hook("PostToolUse", 17)
             assert probe(home)[0]["mine"][2] == "active"
+            hook("PermissionRequest", 16, tool_use_id=None)
+            hook("PostToolUse", 15, tool_use_id="other", tool_input={"command":"different"})
+            assert probe(home)[0]["mine"][17] == "permission-prompt"
+            hook("PostToolUse", 14)
+            assert probe(home)[0]["mine"][2] == "active"
             hook("Stop", 12)
             hook("PostToolUse", 11)
             row = probe(home)[0]["mine"]
