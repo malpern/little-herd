@@ -1,0 +1,47 @@
+#!/usr/bin/python3 -IB
+"""Local opt-in only. Each start creates two new private disposable repositories."""
+from pathlib import Path
+import os
+import runpy
+import subprocess
+import sys
+import time
+import uuid
+
+
+def start(helper):
+    base = helper["rehearsal_base"]()
+    helper["api"]["private_folder"](base)
+    run = str(uuid.uuid4())
+    folder = base/run
+    folder.mkdir(mode=0o700)
+    for provider, (name, _, files) in helper["SAMPLES"].items():
+        root = folder/name
+        root.mkdir(mode=0o700)
+        def git(*args):
+            subprocess.run(["/usr/bin/git", "-c", "core.hooksPath=/dev/null",
+                            "-c","user.name=Example", "-c","user.email=sample@example.invalid", *args],
+                           cwd=root, check=True, stdin=subprocess.DEVNULL,
+                           env={"PATH":"/usr/bin:/bin","GIT_CONFIG_NOSYSTEM":"1",
+                                "GIT_CONFIG_GLOBAL":"/dev/null"})
+        git("init","-q","-b","main")
+        for filename, text in files.items():
+            (root/filename).write_text(text.split("# Pending")[0])
+        git("add","--",*files)
+        git("commit","-qm","Start sample")
+        for filename, text in files.items():
+            (root/filename).write_text(text)
+    helper["atomic"](base/"current.json",dict(run=run,started=int(time.time())))
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    h=runpy.run_path(str(Path(__file__).resolve().parent/"observation/herd-isolated"))
+    if sys.argv[1:]==["start"]:
+        start(h)
+        print("Two sample tasks enabled for 24 hours. Phone approvals use real subscriptions.")
+    elif sys.argv[1:]==["stop"]:
+        (h["rehearsal_base"]()/"current.json").unlink(missing_ok=True)
+        print("Rehearsal off. Sample checkouts preserved.")
+    else:
+        sys.exit("Usage: scripts/handoff-rehearsal start|stop")
