@@ -68,7 +68,7 @@ private struct WorkReport: Decodable {
 
 /// Read the local mirror or contact the coordinator for explicit job commands. Drain stdout before waiting so a large snapshot cannot fill the pipe.
 enum WorkReader {
-    nonisolated static func read(_ arguments: [String], input: String? = nil, executable: URL? = nil) throws -> Data {
+    nonisolated static func read(_ arguments: [String], input: String? = nil, executable: URL? = nil, timeout: TimeInterval? = nil) throws -> Data {
         let process = Process()
         process.executableURL = executable ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin/herd")
         process.arguments = arguments
@@ -78,6 +78,8 @@ enum WorkReader {
         let stdin = Pipe()
         if input != nil { process.standardInput = stdin }
         try process.run()
+        let watchdog = timeout.map { ProbeWatchdog(process: process, after: $0) }
+        defer { _ = watchdog?.finish() }
         if let input {
             try stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
             try stdin.fileHandleForWriting.close()

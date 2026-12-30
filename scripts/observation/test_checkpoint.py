@@ -6,6 +6,7 @@ import runpy
 import subprocess
 import tempfile
 import uuid
+import time
 from pathlib import Path
 
 api = runpy.run_path(str(Path(__file__).with_name("herd-handoff")))
@@ -53,6 +54,33 @@ def scenario(provider):
         assert absent.returncode != 0
         (settings / "projects.json").write_text(json.dumps({"units": {
             "root": str(p), "requires": {"swift": "6.1"}, "lanes": ["focused"]}}))
+        event = dict(session=source, directory=str(p), blocked=int(time.time()))
+
+        def blocked(value):
+            return subprocess.run(command[:2]+["blocked"], input=json.dumps(value).encode(),
+                                  cwd=root, env=env, capture_output=True)
+
+        auto = command[:2]+["automatic"]
+        def setting(mode):
+            r = subprocess.run(auto+[mode], cwd=root, env=env, capture_output=True, check=True)
+            return json.loads(r.stdout)["enabled"]
+        assert not setting("off")
+        assert blocked(event).returncode == 0
+        folder = root / ".local/state/little-herd-jobs/handoffs/checkpoints"
+        assert not list(folder.glob("*/checkpoint.json"))
+        assert setting("on") and setting("status")
+        assert blocked(dict(event, blocked=1)).returncode != 0
+        assert blocked(dict(event, directory=str(root))).returncode != 0
+        assert not list(folder.glob("*/checkpoint.json"))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as group:
+            for response in group.map(blocked, [event, event]):
+                assert response.returncode == 0 and json.loads(response.stdout) == {"handled": True}
+        saved, = folder.glob("*/checkpoint.json")
+        automatic = json.loads(saved.read_bytes())
+        assert automatic["source"] == source and automatic["facts"] == {}
+        assert automatic["reason"] == "usage" and automatic["project"] == state
+        assert blocked(event).returncode == 0
+        assert list(folder.glob("*/checkpoint.json")) == [saved]
         response = subprocess.run(command, cwd=p, env=env, capture_output=True)
         assert response.returncode == 0, (response.stdout,response.stderr)
         reply = json.loads(response.stdout)

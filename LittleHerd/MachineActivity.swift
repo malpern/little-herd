@@ -1122,7 +1122,7 @@ nonisolated enum AgentTaskProbe {
                    ($p.completed_at_ms // (try ($row.timestamp | sub("\\.[0-9]+Z$";"Z") | fromdateiso8601 * 1000) catch null)
                       // (if $p.type=="task_started" then (($p.started_at // 0) * 1000) else 0 end)) as $at |
                    if ($at|type)!="number" then .
-                   elif $row.type=="event_msg" and $p.type=="error" and
+                   elif $at > 0 and $row.type=="event_msg" and $p.type=="error" and
                      (["usage_limit_exceeded","usageLimitExceeded"] | index($p.codex_error_info)) != null
                      then .signal="usage" | .at=$at
                    elif .signal=="usage" and $p.type!="task_started" and $p.item.type?!="UserMessage" then .
