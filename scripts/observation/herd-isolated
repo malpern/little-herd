@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""One reviewed desktop snapshot, one isolated reply. No checkout write path."""
+"""Isolated desktop drafting and separately authorized single-file edits."""
 from contextlib import contextmanager
 from pathlib import Path
 import fcntl
@@ -331,10 +331,11 @@ def from_claude(base, projects, sid, directory, actor):
 
     check(confirmed, "No verified Claude organization for this history.")
 
-def source_excerpt(root, project):
+def source_excerpt(root, project, preferred=None, choices=None):
+    found = None
     # One small, tracked text file. Never follow a link or fall back to
     # untracked files. No repository script, external diff or build runs.
-    for change in project["changes"]:
+    for change in project["changes"][:100]:
         name = change["path"]
         if (change["status"] not in (" M", "M ", "MM") or
                 not re.fullmatch(r"[a-zA-Z0-9_/-]+\.(?:swift|py|js|ts|rs|go|kt|cpp|css)", name)):
@@ -353,31 +354,63 @@ def source_excerpt(root, project):
         except UnicodeError:
             continue
         if excerpt("File", body):
-            return "Source file " + name + "\n" + body
-    return None
+            key = digest(["file", name])
+            if choices is not None:
+                choices[key] = name
+            if found is None and preferred in (None, key):
+                found = "Source file " + name + "\n" + body
+            if choices is None and found is not None:
+                break
+    check(preferred is None or found is not None, "The selected file is unavailable. Review again.")
+    return found
 
 
-def draft(answer, selected):
-    # Provider output is inert text. A complete replacement is stored in the
-    # private result only. A generated filename is never opened or executed.
+def suggestion(answer, selected):
     files = [s for s in selected if s.startswith("Source file ")]
-    if not files:
-        return answer
+    if len(files) != 1:
+        return dict(answer=answer)
     name, old = files[0].split("\n", 1)
     match = re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```", answer.strip(), re.S)
     try:
         item = json.loads(match[1] if match else answer)
     except ValueError:
-        return "Unstructured proposal. No replacement prepared.\n\n" + answer
+        return dict(answer="Unstructured proposal. No replacement prepared.\n\n"+answer)
     check(isinstance(item, dict) and isinstance(item.get("summary"), str))
     new = item.get("replacement")
     if new in (None, "", old):
-        return item["summary"]
+        return dict(answer=item["summary"])
     check(isinstance(new, str) and len(new.encode()) <= 12000 and "\0" not in new)
-    return item["summary"] + "\n\nProposed replacement · " + name[12:] + "\n" + new
+    result = dict(answer=item["summary"]+"\n\nProposed replacement · "+name[12:]+"\n"+new)
+    if new.strip() and all(c.isprintable() or c in "\n\t" for c in new):
+        result["change"] = [name[12:], old, new]
+    return result
 
 
-def snapshot(session, directory, accounts, include_file=False):
+def draft(answer, selected):
+    return suggestion(answer, selected)["answer"]
+
+
+def registered(specs):
+    # Never accept a filesystem path from iCloud. Show only unambiguous
+    # local project names, in a requested private preview.
+    roots = set(Path(spec["root"]).expanduser() for spec in specs.values())
+    return {digest(["project", str(root)]): root for root in roots if
+            root.is_absolute() and root.parent == home/"local-code" and
+            not root.name.startswith(".") and excerpt("Project", root.name) and
+            root.resolve() == root and (root/".git").is_dir() and not (root/".git").is_symlink()}
+
+
+def personal_checkout(root):
+    # Only inspect local repository configuration. Never display remote URLs.
+    config = sp.run(["/usr/bin/git", "--no-optional-locks", "config", "--local",
+                     "--includes", "--list", "-z"], cwd=root, stdin=-3, stdout=-1, stderr=-3,
+                    timeout=4, check=True, env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
+                                                "GIT_CONFIG_GLOBAL": "/dev/null"}).stdout
+    check(b"smirk" not in config.lower() and "smirk" not in str(root).lower(),
+          "Protected repositories cannot use a personal handoff.")
+
+
+def snapshot(session, directory, accounts, include_file=False, selected_root=None, file_key=None, choices=None):
     provider, sid = session.split(":")
     identifier(sid)
     check(provider in ("codex", "claude") and Path(directory).is_absolute()
@@ -402,8 +435,9 @@ def snapshot(session, directory, accounts, include_file=False):
     check(any(e.startswith("Request\n") for e in selected),
           "No short, shareable request was found in this conversation.")
     project = None
-    root = Path(directory)
+    root = selected_root or Path(directory)
     if any(root == Path(p["root"]).expanduser() for p in api["H"]["profiles"]().values()):
+        personal_checkout(root)
         project = api["inspect_checkout"](root)
         details = ["Branch " + project["branch"], "Revision " + project["commit"][:12]]
         details.extend(x["status"]+" "+x["path"] for x in project["changes"][:30])
@@ -411,23 +445,55 @@ def snapshot(session, directory, accounts, include_file=False):
         if git:
             selected.append(git)
         if include_file:
-            file = source_excerpt(root, project)
+            file = source_excerpt(root, project, file_key, choices)
             if file:
                 selected.append(file)
             check(api["inspect_checkout"](root) == project)
     return selected, digest([session, directory, fingerprint.hexdigest(), project, accounts])
 
 
-def proposal(request, directory, accounts, capture=snapshot):
+def origin_checkout(directory):
+    # Resolve the source independently of any phone choice, including linked
+    # checkouts and sessions opened inside a subdirectory. Fail on unreadable data.
+    path = Path(directory)
+    check(path.is_absolute() and path.resolve() == path)
+    for root in (path, *path.parents):
+        marker = root/".git"
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        check(not marker.is_symlink() and (marker.is_dir() or marker.is_file()))
+        personal_checkout(root)
+        return root
+    return None
+
+
+def proposal(request, directory, accounts, capture=snapshot, projects=None):
     session = request["session"]
     source = session.split(":")[0]
     target = "codex" if source == "claude" else "claude"
-    excerpts, stamp = capture(session, directory, accounts, request.get("includeFile") is True)
+    key = request.get("projectKey")
+    include = request.get("includeFile") is True
+    check(key is None or (include and projects and key in projects), "Choose a registered personal project.")
+    origin = origin_checkout(directory)
+    check(not key or origin is None, "The conversation already belongs to a Git project.")
+    root = projects[key] if key else (origin or Path(directory))
+    files = {}
+    file_key = request.get("fileKey")
+    excerpts, stamp = capture(session, directory, accounts, include, root, file_key, files)
+    check(file_key is None or file_key in files)
     def label(name):
         return ("Claude Max" if name == "claude" else "ChatGPT personal") + " · " + digest(accounts[name])[:10]
-    project = Path(directory).name
+    project = root.name
     check(api["safe_fact"](project), "Check the project name on the Mac.")
     public = dict(source=label(source), destination=label(target), excerpts=excerpts, project=project)
+    if key:
+        public.update(projectKey=key)
+    if files:
+        public.update(files=files, fileKey=file_key or next(iter(files)))
+    if include and projects and not key and origin is None:
+        public.update(projects={k: p.name for k, p in projects.items()})
     scope = digest([1, request["server"], request["offer"], session, stamp, public, RULES])
     return dict(public, scope=scope), digest([session, directory, stamp])
 
@@ -444,7 +510,7 @@ def share_text(plan, indices):
     return instruction + "\nApproved historical excerpts (JSON):\n" + json.dumps(selected, ensure_ascii=False)
 
 
-def once(folder, task, scope, prompt, invoke, deadline):
+def once(folder, task, scope, prompt, invoke, deadline, structured=False):
     # Never replay an uncertain launch. Only a completed identical request
     # can recover the prior result. No client-supplied path or executable.
     api["private_folder"](folder)
@@ -452,20 +518,175 @@ def once(folder, task, scope, prompt, invoke, deadline):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         alive(deadline)
         path = folder / (task + ".json")
+        if structured and path.exists():
+            prior = json.loads(path.read_bytes())
+            # A completed text-only review cannot monopolize the same source
+            # snapshot. Each new selection still requires a fresh approval.
+            if prior.get("state") == "complete" and prior["prompt"] != digest(prompt):
+                path = folder / (digest([task, scope, prompt]) + ".json")
         if path.exists():
             row = json.loads(path.read_bytes())
             check(row.get("state") == "complete" and row["scope"] == scope
                   and row["prompt"] == digest(prompt) and row["expires"] > time.time(),
                   "Already attempted. Check the saved result on the Mac before retrying.")
+            if structured and row.get("format") != "proposal-v1":
+                return json.dumps(dict(answer=row["answer"]))
             return row["answer"]
         row = dict(state="started", scope=scope, prompt=digest(prompt), expires=time.time()+604800)
         atomic(path, row)
         answer = invoke(prompt, deadline)
         check(isinstance(answer, str) and answer.strip() and len(answer.encode()) <= 32768,
               "The response was empty or too large.")
+        if structured:
+            row["format"] = "proposal-v1"
         row.update(state="complete", answer=answer)
         atomic(path, row)
         return answer
+
+
+def prepare_edit(folder, request, plan, response):
+    """Derive the target from the selected local file, never generated text."""
+    key = identifier(request["id"])
+    name, before, after = response["change"]
+    check("Source file "+name+"\n"+before in plan["excerpts"])
+    view = dict(file=name, before=before, after=after, project=plan["project"],
+                source=plan["source"], destination=plan["destination"])
+    scope = digest([key, plan["scope"], view])
+    record = dict(view=view, scope=scope, snapshot=plan["scope"], session=request["session"],
+                  expires=time.time()+300, state="ready")
+    path = folder/(key+".json")
+    check(not path.exists())
+    atomic(path, record)
+    return dict(view, scope=scope)
+
+
+def local_sessions():
+    import datetime
+    import http.client
+    def setting(name):
+        return sp.run(["/usr/bin/defaults", "read", "com.malpern.LittleHerd", name],
+                      stdout=-1, stderr=-3, env=env, timeout=3).stdout.decode().strip()
+    code = setting("herdPairingCode")
+    check(code and setting("watchesHerd") == "1")
+    conn = http.client.HTTPConnection("127.0.0.1", int(setting("herdServerPort") or 7841), timeout=4)
+    try:
+        conn.request("GET", "/herd", headers={"Authorization": "Bearer "+code})
+        reply = conn.getresponse()
+        check(reply.status == 200)
+        machines = json.loads(reply.read(8*1024*1024))["machines"]
+    finally:
+        conn.close()
+    watcher, = [m for m in machines if m["isWatcher"]]
+    stamp = datetime.datetime.fromisoformat(watcher["lastUpdated"].replace("Z", "+00:00"))
+    check(watcher["state"] == "live" and -3 <= time.time()-stamp.timestamp() < 15,
+          "The Mac needs a fresh update before applying this change.")
+    return watcher["sessions"]
+
+
+def no_writers(sessions, sid, root, origin):
+    source, = [s for s in sessions if s["id"] == sid]
+    check(source.get("workingDirectory") == str(origin) and source.get("state") == "waiting"
+          and not source.get("needs") and source.get("helpers") == 0
+          and "compact" not in str(source.get("activity", "")).lower(),
+          "The original task must finish its turn and resolve pending decisions first.")
+    for s in sessions:
+        if s is source or not s.get("workingDirectory"):
+            continue
+        if s.get("state") in ("waiting", "completed") and not s.get("needs") and s.get("helpers") == 0:
+            continue
+        other = Path(str(Path(s["workingDirectory"]).resolve()).casefold())
+        project = Path(str(root).casefold())
+        check(not (other.is_relative_to(project) or project.is_relative_to(other)),
+                  "Another task may be working here. Wait for it to stop.")
+
+
+def exchange(parent, name, private, backup):
+    # Preserve the displaced inode even if an outside writer races the swap.
+    import ctypes
+    lib = ctypes.CDLL(None, use_errno=True)
+    swap = lib.renameatx_np if sys.platform == "darwin" else lib.renameat2
+    check(swap(parent, os.fsencode(name), private, os.fsencode(backup), 2) == 0,
+          "Couldn't exchange the files safely. Check the local receipt.")
+
+
+def apply_edit(folder, root, request, plan, sessions, unchanged, origin=None):
+    import stat
+    from contextlib import ExitStack
+    key = identifier(request["ticket"])
+    receipt = folder/(key+".json")
+    check(request["action"] == "apply" and request.get("stopped") is True)
+    with (folder/"flight.lock").open("a") as lock, ExitStack() as stack:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        stack.callback(fcntl.flock, lock, fcntl.LOCK_UN)
+        record = json.loads(receipt.read_bytes())
+        view = record["view"]
+        check(record["state"] == "ready" and record["session"] == request["session"]
+              and record["snapshot"] == plan["scope"] and
+              request["scope"] == record["scope"] == digest([key, plan["scope"], view]),
+              "This edit was used or the task changed. Review current work.")
+        def fresh():
+            check(time.time()-45 < request["issued"] <= time.time()+5 and time.time() < record["expires"],
+                  "This edit expired. Review current work.")
+        fresh()
+        name = view["file"]
+        check(re.fullmatch(r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*\.(?:swift|py|js|ts|rs|go|kt|cpp|css)", name))
+        check("Source file "+name+"\n"+view["before"] in plan["excerpts"])
+        check(root.resolve() == root and not folder.is_relative_to(root))
+        git = root/".git"
+        check(git.is_dir() and not git.is_symlink())
+        target = local_file(root/name, root)
+        def opened(path, flags, directory=None):
+            fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=directory)
+            stack.callback(os.close, fd)
+            return fd
+        parent = opened(root, os.O_RDONLY | os.O_DIRECTORY)
+        for part in Path(name).parts[:-1]:
+            parent = opened(part, os.O_RDONLY | os.O_DIRECTORY, parent)
+        private = opened(folder, os.O_RDONLY | os.O_DIRECTORY)
+        original = opened(target.name, os.O_RDONLY, parent)
+        info = os.fstat(original)
+        check(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1 and
+              info.st_gid == os.getgid() and stat.S_IMODE(info.st_mode) in (0o600, 0o644, 0o664)
+              and not getattr(info, "st_flags", 0))
+        fcntl.flock(original, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        before = view["before"].encode()
+        after = view["after"].encode()
+        check(os.pread(original, len(before)+1, 0) == before)
+        # A stale agent, Git operation or unverified checkout overrides consent.
+        check(not api["inspect_checkout"](root)["excluded"], "Review excluded files on your Mac first.")
+        started = time.monotonic()
+        no_writers(sessions(), request["session"], root, origin or root)
+        check(unchanged(), "The project changed during review. Check your Mac.")
+        backup = key+".original"
+        new = opened(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, private)
+        check(os.write(new, after) == len(after))
+        os.fchmod(new, stat.S_IMODE(info.st_mode))
+        if sys.platform == "darwin":
+            # Preserve ACLs and extended attributes without copying old data.
+            import ctypes
+            check(ctypes.CDLL(None).fcopyfile(original, new, None, 1 | 4) == 0)
+        os.fsync(new)
+        record.update(state="applying", approval=request["id"], original=backup)
+        check(unchanged(), "The project changed during review. Check your Mac.")
+        check(not any(os.path.lexists(git/n) for n in ("index.lock", "HEAD.lock", "MERGE_HEAD",
+              "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge",
+              "rebase-apply", "sequencer")), "Wait for the Git operation to finish.")
+        atomic(receipt, record)
+        fresh()
+        check(time.monotonic() - started < 8, "The watcher check took too long. Review again.")
+        check(os.path.samestat(os.fstat(parent), target.parent.stat()) and target.resolve() == target and
+              os.path.samestat(info, os.stat(target.name, dir_fd=parent, follow_symlinks=False)) and
+              os.fstat(original).st_ctime_ns == info.st_ctime_ns and os.pread(original, len(before)+1, 0) == before,
+              "The original file changed. Check your Mac.")
+        exchange(parent, target.name, private, backup)
+        os.fsync(parent)
+        check(os.path.samestat(info, os.stat(backup, dir_fd=private, follow_symlinks=False)) and
+              os.pread(original, len(before)+1, 0) == before and
+              os.path.samestat(os.fstat(new), target.lstat()) and target.read_bytes() == after,
+              "A concurrent change was detected. Check the saved original on your Mac before continuing.")
+        record.update(state="applied", completed=time.time())
+        atomic(receipt, record)
+        return dict(applied=name)
 
 
 def signed_parent():
@@ -493,8 +714,22 @@ def coordinate(request, directory):
     issued = request["issued"]
     check(time.time()-45 < issued <= time.time()+5)
     deadline = issued+45
-    check(request["action"] in ("preview", "continue"))
+    check(request["action"] in ("preview", "continue", "apply"))
+    editing = request["action"] == "apply"
+    edits = vault/"edits"
     api["private_folder"](vault)
+    api["private_folder"](edits)
+    for old in edits.glob("*.json"):
+        if old.stat().st_mtime < time.time()-604800 and re.fullmatch("[a-f0-9-]{36}", old.stem):
+            saved = json.loads(old.read_bytes())
+            if saved.get("state") in ("ready", "applied"):
+                backup = old.with_suffix(".original")
+                if backup.exists():
+                    if saved["state"] != "applied" or backup.is_symlink() or backup.stat().st_size > 3200 or (
+                            backup.read_bytes() != saved["view"]["before"].encode()):
+                        continue
+                    backup.unlink()
+                old.unlink()
     for old in vault.glob("*.json"):
         if re.fullmatch("[a-f0-9]{64}", old.stem) and old.stat().st_mtime < time.time()-604800:
             old.unlink(missing_ok=True)
@@ -502,11 +737,23 @@ def coordinate(request, directory):
             work, "codex", "app-server", "--forced-login-method", "chatgpt") as process:
         codex = Codex(process)
         to_codex = request["session"].startswith("claude:")
-        accounts = dict(claude=claude_account(work), codex=codex.account(to_codex))
+        accounts = dict(claude=claude_account(work), codex=codex.account(to_codex and not editing))
         check(accounts["claude"][0].casefold() == codex.email.casefold(),
               "The two personal logins do not match.")
-        plan, task = proposal(request, directory, accounts)
+        projects = registered(api["H"]["profiles"]()) if request.get("includeFile") else {}
+        plan, task = proposal(request, directory, accounts, projects=projects)
         alive(deadline)
+        if editing:
+            check(request.get("includeFile") is True)
+            def same():
+                return os.getppid() == caller and proposal(request, directory, accounts, projects=projects) == (plan, task)
+            try:
+                root = projects.get(request.get("projectKey")) or origin_checkout(directory) or Path(directory)
+                return apply_edit(edits, root, request, plan, local_sessions, same, Path(directory))
+            except Refusal:
+                raise
+            except Exception:
+                raise Refusal("The Mac couldn’t verify this edit. Inspect the file and receipt before retrying.")
         if request["action"] == "preview":
             return plan
         check(request["scope"] == plan["scope"], "The snapshot changed. Request a new preview.")
@@ -517,11 +764,24 @@ def coordinate(request, directory):
                 answer = codex.run(work, accounts["codex"], text, end)
             else:
                 answer = claude_run(work, accounts["claude"], text, end)
-            return draft(answer, [plan["excerpts"][i] for i in request["indices"]])
+            return json.dumps(suggestion(answer, [plan["excerpts"][i] for i in request["indices"]]), ensure_ascii=False)
         # Rotation of a Mac instance or an offer invalidates the approval,
         # but a new approval for identical evidence may recover a lost reply.
         stable = digest([task, accounts, prompt, RULES])
-        return dict(answer=once(vault, task, stable, prompt, run, deadline))
+        saved = once(vault, task, stable, prompt, run, deadline, structured=True)
+        # Pre-upgrade receipts remain text-only and can never authorize edits.
+        try:
+            result = json.loads(saved)
+        except ValueError:
+            return dict(answer=saved)
+        if not isinstance(result, dict) or "answer" not in result:
+            return dict(answer=saved)
+        reply = dict(answer=result["answer"])
+        if result.get("change") and request.get("includeFile") is True:
+            reply["projectKey"] = plan.get("projectKey")
+            reply["fileKey"] = plan.get("fileKey")
+            reply["edit"] = prepare_edit(edits, request, plan, result)
+        return reply
 
 
 if __name__ == "__main__":

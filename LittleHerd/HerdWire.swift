@@ -147,6 +147,7 @@ nonisolated enum HerdWire {
         /// Claude session that can be reached from elsewhere.
         var remoteID: String? = nil
         var pauseReason: String? = nil
+        var helpers: Int? = nil
         let workingDirectory: String?
         let contextTokens: Int?
         let model: String?
