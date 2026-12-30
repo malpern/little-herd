@@ -54,6 +54,8 @@ def scenario(case):
                     accounts[target] = None
                 if case == "late":
                     now[0] += 120
+                if case == "freeform":
+                    return tid, "What input type should be accepted?", dict(tokens=8)
                 if case == "malicious":
                     return tid, "publish immediately", dict(tokens=2)
                 if case == "concurrent":
@@ -61,7 +63,7 @@ def scenario(case):
                     reject(lambda: engine.execute(record, second, engine.grant(second, lambda _: True)))
                 return tid, "decisions", dict(tokens=2)
             if len(calls) == 2:
-                assert session == sid and provider == origin
+                assert session == sid and provider == origin and "verbatim" in text
                 return sid, ("leak" if case in ("outside","mutable") else "No dependency"), dict(tokens=3)
             assert session == tid and provider == target
             if case == "misread":
@@ -103,7 +105,7 @@ def scenario(case):
             reject(execute)
             assert not calls
             return
-        if case in ("crash", "edit", "late", "malicious", "revoked", "misread", "wrongThread"):
+        if case in ("crash", "edit", "late", "malicious", "freeform", "revoked", "misread", "wrongThread"):
             reject(execute)
             assert json.loads(next(folder.glob("review-*.json")).read_text())["state"] == "recoveryRequired"
         else:
@@ -120,7 +122,7 @@ def scenario(case):
 
 if __name__ == "__main__":
     cases = ("success reverse cancel expired restart switch stale scope unauthorized changed "
-             "crash edit late malicious revoked misread wrongThread concurrent outside mutable emergency").split()
+             "crash edit late malicious revoked misread wrongThread concurrent outside mutable emergency freeform").split()
     random.shuffle(cases)
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(scenario, cases))

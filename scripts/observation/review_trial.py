@@ -234,7 +234,10 @@ class ReviewCoordinator:
                 # Only a fixed question crosses back. Only an exact already
                 # approved string can cross forward, never a free-form answer.
                 _, reply = ask(source, rule + "Quote one exact original note for " + key +
-                               " or say UNKNOWN. No other text.", sid)
+                               " or say UNKNOWN. The key refers to your earlier JSON response. "
+                               "Return the single text value inside that array verbatim, without "
+                               "quotation marks, brackets, backticks, prefix, commentary, or "
+                               "added punctuation.", sid)
                 if reply in record["facts"][key]["values"]:
                     explanation = "Approved restatement of " + key + ": " + json.dumps(reply)
                 else:
