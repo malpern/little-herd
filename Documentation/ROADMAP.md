@@ -84,6 +84,9 @@ phone's move sheet cannot confirm a change of account, so it is refused there.
 
 ### 2. Codex keeps its conversation · `doing`
 
+Listing a thread does not prove the current server controls it. Keep desktop
+conversations intact and use a local checkpoint when control is unknown.
+
 Found on 26 December, before building it:
 
 - **Moving a Codex session never worked.** The successor gets Claude's arguments,
@@ -183,10 +186,12 @@ session, a clean checkout of the same repo, and the branch pushed.
 **Done when:** a cloud session started from the Claude app resumes on linux
 through Little Herd.
 
-### 5. Claude → Codex via Codex's import · `todo`
+### 5. Claude → Codex by checkpoint · `doing`
 
-Drive Codex's interactive `/import` under tmux to bring recent Claude Code chats
-across (up to 50 from the last 30 days, local only).
+Start with a private, same-checkout brief in both directions. The first slice
+prepares a local recovery file only. Do not automate the interactive import.
+The app-server schema accepts session paths, but has not proved single-chat
+isolation, tool-result fidelity or safe permission mapping.
 
 - First, test whether imported chats arrive in full or summarized; OpenAI's
   page does not say.
@@ -209,9 +214,11 @@ only its own conversation could answer.
 Start a new Claude cloud session (`claude --cloud "<brief>"`) or a Codex cloud
 task from the pushed branch and a brief. Verify Codex's cloud command line first.
 
-### 8. Codex → Claude by brief · `todo`
+### 8. Codex → Claude by brief · `doing`
 
-The departing Codex agent writes the brief; Claude starts on the same branch.
+A private checkpoint can now be built without a final Codex turn. Still needed
+are verified account binding, source review, scoped consent and editing ownership.
+Keep the old Move refusal in place. See the capability matrix in HANDOFF.md.
 Read claudeimportfromcodex for ideas when designing it.
 
 ### 9. Try CloudKit as the transport · `todo`
@@ -345,12 +352,12 @@ Check at the start of any session that touches moves, transport or sessions:
 `gh issue view <n> --repo <repo> --json state,updatedAt,comments`, and look for
 an answer from the vendor. Update the dates here.
 
-| Issue                                                                                  | Asks for                                | State, 29 December 2026                                                     |
+| Issue                                                                                  | Asks for                                | State, 30 December 2026                                                     |
 | -------------------------------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------- |
 | [anthropics/claude-code#11455](https://github.com/anthropics/claude-code/issues/11455) | Session handoff and continuity          | Open; last activity December 28, no maintainer reply in the current thread |
 | [openai/codex#19657](https://github.com/openai/codex/issues/19657)                     | Native remote session handoff           | Open; last activity 3 May                                                   |
 | [openai/codex#34804](https://github.com/openai/codex/issues/34804)                     | Workspace continuity across devices     | Open; last activity 7 September                                             |
-| [openai/codex#21803](https://github.com/openai/codex/issues/21803)                     | Cross-device sync of projects and chats | Open; last activity December 29                                              |
+| [openai/codex#21803](https://github.com/openai/codex/issues/21803)                     | Cross-device sync of projects and chats | Open; last activity December 30                                              |
 
 Docs to re-read on the same occasions:
 [Claude Code cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web),

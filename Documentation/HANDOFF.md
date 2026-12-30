@@ -1,5 +1,39 @@
 # Little Herd — handoff
 
+**Dec 30 · Handoff capability matrix.** A checkpoint is local recovery, never
+permission to start a successor. The old Move still declines Codex and now
+also declines a paused Claude session.
+
+| Origin or destination | Verified | Unsupported here | Unverified |
+| --- | --- | --- | --- |
+| Codex CLI | Login, account limits, listing and disposable read-only thread creation | Legacy Move with Claude arguments | Exclusive editing, persistent successor and phone link |
+| Codex desktop | Local socket and loaded-thread query | Controlling an unloaded thread through that connection | Safe pause, resumption and background work |
+| Claude CLI | Subscription status, session enumeration and structured weekly-limit failure | Asking an exhausted agent for another answer | Successful tool-free review, identity of earlier turns |
+| Claude desktop | Existing session reporting | Treating a PID as exclusive control | Stopping every writer and proving ownership |
+| Either direction | Synthetic checkout recovery, including staged and untracked paths | Automatic editing takeover, account crossing and bulk import | Cooperative review, provider resumption and native import quality |
+
+Use `herd handoff checkpoint claude:00000000-0000-4000-8000-000000000001`
+from a trusted checkout root with the actual conversation ID. Optional
+`--notes-stdin` accepts a JSON object of string lists such as
+`{"tests":["Conversion test failed"],"questions":["Round fractional inputs?"]}`.
+Supply only reviewed, non-sensitive notes. Patterns cannot detect every secret.
+No notes are inferred from raw transcripts. The helper stores checkpoint.json
+and brief.md in a private ID directory below
+`~/.local/state/little-herd-jobs/handoffs/checkpoints`. The next preparation
+prunes records after seven days. An interrupted write is never a ready record.
+No automatic preparation or provider launch is enabled. After interruption,
+inspect any completed record and reconcile operations before preparing again.
+The fingerprint covers the index and listed changes only. Ignored files,
+excluded contents and external actions require independent verification.
+
+The local Codex app server can supply an account-scoped reading. Rollouts
+and CodexBar remain display fallbacks. Do not attribute anonymous readings
+to a thread. Claude status-line windows are documented but not wired in.
+Only explicit terminal evidence can pause a thread. Context exhaustion and
+reset dates still need a verified producer. Test fixture errors are not proof
+of a provider writing that shape in every release.
+
+
 **Dec 29 · Codex lifecycle and stale work.** The optional `herd sessions enable`
 command registers observation hooks. Review them in Codex. Configuration is
 not proof of event delivery. The watcher still reads database and rollout

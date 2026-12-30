@@ -76,6 +76,22 @@ def check(case):
             assert rows["thinking"][2] == "active"
             assert rows["finished"][2] == "completed"
             assert int(rows["new"][18]) == NOW-3000
+        if case == "exhausted":
+            path = add("mine")
+            def append(kind, offset, **fields):
+                with path.open("a") as out:
+                    print(json.dumps(dict(type="event_msg", payload=dict(
+                        type=kind, completed_at_ms=NOW-offset, **fields))), file=out)
+            append("error", 30000, codex_error_info="server_error")
+            assert probe(home)[0]["mine"][20] == ""
+            append("error", 22000, codex_error_info="usage_limit_exceeded")
+            append("task_complete", 20000)
+            hook("Stop", 19)
+            row = probe(home)[0]["mine"]
+            assert row[2] == "waiting" and row[20] == "usage" and int(row[3]) == NOW-22000
+            append("task_started", 10000)
+            row = probe(home)[0]["mine"]
+            assert row[2] == "active" and row[20] == ""
         if case == "events":
             path = add("mine")
             hook("UserPromptSubmit", 60)
@@ -119,7 +135,7 @@ def check(case):
 
 
 if __name__ == "__main__":
-    cases = ["filter","stall","events","settings"]
+    cases = ["exhausted","filter","stall","events","settings"]
     random.shuffle(cases)
     with concurrent.futures.ThreadPoolExecutor() as pool:
         list(pool.map(check, cases))
