@@ -44,6 +44,8 @@ def case(mode):
         def invoke(prompt, deadline):
             assert "unrelated.py" not in prompt and "private.py" not in prompt and "Do not share" not in prompt
             calls.append(1)
+            if mode == "timeout":
+                h["watch_turn"]("Codex", lambda: False, 0)()
             if mode == "failure":
                 raise RuntimeError("interrupt")
             if mode == "version":
@@ -77,6 +79,14 @@ def case(mode):
             result = run()
         except (h["Refusal"],RuntimeError,ValueError):
             assert mode != "ok"
+        if mode == "timeout":
+            assert not result["finished"] and "Timed out" in result["taskSummary"]
+            assert json.loads((vault/(req["id"]+".json")).read_bytes())["state"]=="interrupted"
+            try:
+                run()
+                assert False
+            except h["Refusal"]:
+                assert len(calls)==1
         if mode == "ok":
             assert sorted(result["changed"]) == ["checks.py","more.py","units.py"]
             assert len(calls)==3
@@ -97,7 +107,7 @@ def case(mode):
 
 
 if __name__ == "__main__":
-    cases = "ok expired identity version resume cancel busy wrong consent drift hostile failure".split()
+    cases = "ok expired identity version resume cancel busy wrong consent drift hostile failure timeout".split()
     random.shuffle(cases)
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(case,cases))
