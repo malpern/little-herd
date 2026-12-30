@@ -551,6 +551,8 @@ def proposal(request, directory, accounts, capture=snapshot, projects=None, evid
     public = dict(source=label(source), destination=label(target), excerpts=excerpts, project=project)
     if sample:
         public["source"]="Simulated "+source.capitalize()+" · stopped"
+        if target=="claude":
+            public["destination"]+=" · May spend paid extra usage"
     if key:
         public.update(projectKey=key)
     if files:
@@ -1215,6 +1217,21 @@ def prepare_offers(folder, sessions, windows, accounts, projects, now):
     return offers
 
 
+def rehearsal_windows(source,started,windows,usage,now):
+    simulated=dict(windows)
+    simulated[source]=[("rehearsal",95,started+86400,None)]
+    # A phone rehearsal can show verified paid headroom separately when
+    # Claude actually reports exhaustion. Never change ordinary offers.
+    if source=="codex":
+        ordinary=limiting(windows["claude"],None,now)
+        extra=usage.get("extra_usage") or {}
+        used=extra.get("utilization") if isinstance(extra,dict) else None
+        if (ordinary and ordinary[0]==0 and type(used) in (int,float)
+                and 0<=used<95 and extra.get("is_enabled") is True):
+            simulated["claude"]=[("paid",round(used,1),None,None)]
+    return simulated
+
+
 def scan_offers(request):
     folder=vault/"previews"
     api["private_folder"](vault)
@@ -1261,9 +1278,10 @@ def scan_offers(request):
                 continue
             root,started=demos[sid]
             source=sid.split(":")[0]
-            simulated=dict(windows)
-            simulated[source]=[("rehearsal",95,started+86400,None)]
+            simulated=rehearsal_windows(source,started,windows,usage,now)
             offers.update(prepare_offers(folder,[row],simulated,accounts,{"sample":root},now))
+            if sid in offers and simulated["claude"][0][0]=="paid":
+                offers[sid]["extraUsage"]=True
         return dict(offers=offers)
 
 

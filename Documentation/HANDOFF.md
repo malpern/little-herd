@@ -4,7 +4,8 @@
 the coordinator to create two new private sample Git checkouts and enable their
 phone offers for 24 hours. Only the stopped source and its 5% reading are
 synthetic. Destination headroom, identity checks, phone consent and provider
-calls are real. A review must match the built-in files. Approvals can consume
+calls are real. When Claude reports zero ordinary capacity, a sample can show
+verified remaining paid extra usage, labeled on the task and preview. A review must match the built-in files. Approvals can consume
 subscription capacity or extra usage. Rehearsals never register a project or
 write a desktop transcript. Use `scripts/handoff-rehearsal stop` to remove
 the rows. Finish or cancel active work first. Sample checkouts are retained

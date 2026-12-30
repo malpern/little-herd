@@ -31,6 +31,13 @@ def case(provider):
         assert offer["remaining"]==5 and offer["alternate"]==70
         def uid():
             return str(uuid.uuid4())
+        limited = dict(windows,claude=[("weekly",100,None,None)])
+        simulate = h["rehearsal_windows"]
+        paid = dict(extra_usage=dict(is_enabled=True,utilization=20))
+        assert simulate("codex",stamp,limited,paid,stamp)["claude"]==[("paid",20,None,None)]
+        assert limited["claude"][0][1]==100
+        for extra in ({},dict(is_enabled=False,utilization=5),dict(is_enabled=True,utilization=100)):
+            assert simulate("codex",stamp,limited,dict(extra_usage=extra),stamp)["claude"]==limited["claude"]
         request = dict(id=uid(),session=sid,server=uid(),offer=uid(),taskMode=True,includeFile=True)
         def preview(directory=root, **kwargs):
             return h["proposal"](dict(request,**kwargs),str(directory),accounts,projects=projects)[0]
