@@ -49,7 +49,7 @@ targets:
           set -eu
           out="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Placement"
           mkdir -p "$out"
-          for command in herd herd-job herd-handoff; do
+          for command in herd herd-job herd-handoff herd-isolated; do
             /usr/bin/install -m 755 "$SRCROOT/scripts/observation/$command" "$out/$command"
           done
           if [ -n "${HERD_RELEASE_REVISION:-}" ]; then

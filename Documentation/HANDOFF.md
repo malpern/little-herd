@@ -1,5 +1,26 @@
 # Little Herd — handoff
 
+**Dec 30 · Desktop to private draft.** Signed Underway can request an
+isolated draft in either direction. The coordinator checks creator and
+workspace evidence in local Codex records or matching Claude desktop and
+transcript organization records. It requires matching personal logins and
+refuses missing evidence. These local formats can change. Provider account
+checks cannot freeze a login against concurrent changes.
+
+The phone requests a private preview first. Only explicitly checked excerpts
+go to the receiving subscription. No tools, resume, import or checkout access
+are granted. The receiver can propose a replacement for a small tracked
+file. Treat its response as untrusted text. The original agent keeps
+exclusive editing responsibility. A changed snapshot needs fresh consent.
+The signed caller can be checked with Underway's `--check-handoff`.
+
+On interruption, inspect the private JSON receipts under
+`~/.local/state/little-herd-jobs/handoffs/isolated`. A started receipt
+blocks another attempt for that snapshot. A completed identical request
+can recover its answer. Reconcile uncertain results before doing more work.
+Old receipts are pruned after seven days on use. Previews and responses
+travel separately from status in private encrypted iCloud fields.
+
 **Dec 30 · Automatic recovery and isolated CLI reviews.** The local sampler
 queues a Git checkpoint when a new, timestamped usage block arrives for an
 eligible session in a registered checkout. A block must be under 15 minutes
@@ -40,10 +61,10 @@ also declines a paused Claude session.
 | Origin or destination | Verified | Unsupported here | Unverified |
 | --- | --- | --- | --- |
 | Codex CLI | Login, account limits, listing, disposable read-only creation and exact resume | Legacy Move with Claude arguments | Exclusive editing, persistent successor and phone link |
-| Codex desktop | Local socket and loaded-thread query | Controlling an unloaded thread through that connection | Safe pause, resumption and background work |
+| Codex desktop | Local socket, loaded-thread query and creator metadata | Controlling an unloaded thread through that connection | Safe pause, resumption and background work |
 | Claude CLI | Subscription, enumeration, structured weekly-limit failure, tool-free review and exact resume | Asking an exhausted agent for another answer | Identity of earlier turns |
-| Claude desktop | Existing session reporting | Treating a PID as exclusive control | Stopping every writer and proving ownership |
-| Either direction | Synthetic checkout recovery, including staged and untracked paths | Automatic editing takeover, account crossing and bulk import | Desktop review, desktop resumption and native import quality |
+| Claude desktop | Session reporting and organization evidence | Treating a PID as exclusive control | Stopping every writer and proving ownership |
+| Either direction | Synthetic checkout recovery, including staged and untracked paths | Automatic editing takeover, account crossing and bulk import | Physical phone delivery, desktop resumption and native import quality |
 
 Use `herd handoff checkpoint claude:00000000-0000-4000-8000-000000000001`
 from a trusted checkout root with the actual conversation ID. Optional

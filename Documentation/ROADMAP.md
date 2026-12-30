@@ -190,8 +190,8 @@ through Little Herd.
 
 Start with a private, same-checkout brief in both directions. The first slice
 saves a local recovery file after a confirmed usage block. Disposable CLI
-review and clarification worked in both directions. Account pinning, live
-consent and writer control are still open. Do not automate the interactive import.
+review and clarification worked in both directions. Scoped phone consent and personal
+account checks now support isolated drafts. Editing takeover remains open. Do not automate the interactive import.
 The app-server schema accepts session paths, but has not proved single-chat
 isolation, tool-result fidelity or safe permission mapping.
 
@@ -219,8 +219,9 @@ task from the pushed branch and a brief. Verify Codex's cloud command line first
 ### 8. Codex → Claude by brief · `doing`
 
 A blocked local task can save a private checkpoint without a final Codex turn.
-A disposable Codex CLI source answered a Claude review question. Live tasks
-still need account binding, scoped consent and editing ownership.
+A disposable Codex CLI source answered a Claude review question. Personal desktop
+tasks with matching account evidence support a phone-approved draft.
+The original remains the writer.
 Keep the old Move refusal in place. See the capability matrix in HANDOFF.md.
 Read claudeimportfromcodex for ideas when designing it.
 

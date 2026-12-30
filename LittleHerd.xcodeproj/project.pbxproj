@@ -1081,7 +1081,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nout=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Placement\"\nmkdir -p \"$out\"\nfor command in herd herd-job herd-handoff; do\n  /usr/bin/install -m 755 \"$SRCROOT/scripts/observation/$command\" \"$out/$command\"\ndone\nif [ -n \"${HERD_RELEASE_REVISION:-}\" ]; then\n  printf '%s\\n' \"$HERD_RELEASE_REVISION\" > \"$out/revision\"\n  printf '%s\\n' \"$HERD_RELEASE_TIME\" > \"$out/revision-time\"\nelif [ -f \"$out/revision\" ]; then\n  unlink \"$out/revision\"\nfi\n";
+			shellScript = "set -eu\nout=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Placement\"\nmkdir -p \"$out\"\nfor command in herd herd-job herd-handoff herd-isolated; do\n  /usr/bin/install -m 755 \"$SRCROOT/scripts/observation/$command\" \"$out/$command\"\ndone\nif [ -n \"${HERD_RELEASE_REVISION:-}\" ]; then\n  printf '%s\\n' \"$HERD_RELEASE_REVISION\" > \"$out/revision\"\n  printf '%s\\n' \"$HERD_RELEASE_TIME\" > \"$out/revision-time\"\nelif [ -f \"$out/revision\" ]; then\n  unlink \"$out/revision\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
