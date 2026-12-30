@@ -101,11 +101,26 @@ struct SSHCommandRunnerTests {
     /// report what it did hear rather than nothing at all.
     @Test
     func whatWasSaidBeforeTheHangSurvivesIt() async throws {
-        let path = try stub("echo 'partial answer'; sleep 120")
+        let path = try stub("""
+            echo started > "$0.phase"
+            echo 'partial answer'
+            echo written > "$0.phase"
+            exec sleep 120
+            """)
+        let phase = path + ".phase"
+        defer {
+            try? FileManager.default.removeItem(atPath: phase)
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        // Launching even a shell stub can take over two seconds on a busy
+        // machine. Give it the same startup allowance as the stdin test.
+        // The separate two-second watchdog test still owns the timing bound.
         let result = await SSHCommandRunner.runCapturingAll(
-            host: "example", command: "x", timeout: 2, executable: path
+            host: "example", command: "x", timeout: 15, executable: path
         )
         #expect(result.timedOut)
+        let reached = (try? String(contentsOfFile: phase, encoding: .utf8)) ?? "not started"
+        #expect(reached == "written\n", "Stub phase at timeout: \(reached)")
         #expect(result.output.contains("partial answer"))
     }
 
