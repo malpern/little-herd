@@ -161,6 +161,7 @@ actor AIUsageLimitsSampler {
     private var nextPoll = Date.distantPast
 
     private func localLimit(now: Date) async -> AIUsageLimit? {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return nil }
         if nextPoll <= now {
             nextPoll = now + 300
             let reading = await Task.detached(priority: .utility) { HandoffCapacity.read() }.value
@@ -304,7 +305,7 @@ actor AIUsageLimitsSampler {
             .appending(path: "Library/Caches/CodexBar/Cache.db")
 
         var database: OpaquePointer?
-        guard sqlite3_open_v2(
+        guard FileManager.default.fileExists(atPath: url.path), sqlite3_open_v2(
             url.path,
             &database,
             SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX,

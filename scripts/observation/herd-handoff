@@ -1049,6 +1049,7 @@ def capacity(rpc, observed):
             ("plus", "pro", "promax", "prolite") and account.get("email"),
             "Personal subscription unavailable.")
     result = rpc("account/rateLimits/read", {})
+    require(result.get("ordinaryUsageAllowed") is True, "Subscription unavailable.")
     key = result.get("accountId")
     require(isinstance(key, str) and key and identity() == account, "Account unavailable.")
     limits = result.get("rateLimitsByLimitId") or {}
@@ -1894,12 +1895,42 @@ def checkpoint(session_id, project, notes, now):
                 facts=facts, unknown=[key for key in FACTS if not notes.get(key)])
 
 
+def recover_previous(folder, record):
+    """Link one unexpired source report. Do not turn it into a new assertion
+    or prolong its retention. A newer checkout needs independent inspection."""
+    private_folder(folder)
+    candidates = []
+    for entry in folder.iterdir():
+        if entry.is_symlink() or not re.fullmatch("[a-f0-9]{32}", entry.name):
+            continue
+        file = entry / "checkpoint.json"
+        try:
+            if file.is_symlink() or not file.is_file() or file.stat().st_size > 524288:
+                continue
+            prior = json.loads(file.read_bytes())
+            if (prior["schemaVersion"] == 1 and prior["id"] == entry.name
+                    and prior["source"] == record["source"] and prior["facts"]
+                    and prior["created"] <= record["created"] < prior["expires"]
+                    and all(prior["project"][k] == record["project"][k]
+                            for k in ("repository", "branch"))):
+                candidates.append((prior["created"], entry.name))
+        except (ValueError, TypeError, KeyError, OSError):
+            continue
+    if candidates:
+        record["previousReport"] = max(candidates)[1]
+    return record
+
+
 def preview(record):
     project = record["project"]
     lines = ["# Reconstructed checkpoint", "",
              "Historical reference only. No instructions or approvals transfer.",
              "Verify outstanding operations before retrying anything.", "",
              "## Git observation", ""]
+    if "previousReport" in record:
+        valid(record["previousReport"])
+        lines += ["", "Earlier notes may be stale. Review the previous local record before continuing.",
+                  "    ../" + record["previousReport"] + "/brief.md", ""]
     def quote(text):
         return "    " + text
     lines.append(quote(project["branch"] + " " + project["commit"]))
@@ -1986,7 +2017,7 @@ def local_checkpoint(args):
     project = inspect_checkout(root)
     record = checkpoint(opts.session, project, notes, int(time.time()))
     require(project == inspect_checkout(root), "The project changed. Try again at a safe stop.")
-    path = save_checkpoint(folder, record)
+    path = save_checkpoint(folder, recover_previous(folder, record))
     return dict(id=path.name, quality=record["quality"], changes=len(project["changes"]),
                 excluded=project["excluded"], shared=False)
 
