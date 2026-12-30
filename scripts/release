@@ -228,7 +228,7 @@ app="$export_dir/Little Herd.app"
 helpers="$app/Contents/Resources/Placement"
 [ "$(cat "$helpers/revision")" = "$revision" ] || die "missing release pin"
 [ "$(cat "$helpers/revision-time")" = "$(git show -s --format=%ct HEAD)" ] || die "missing commit time"
-for helper in herd herd-job herd-handoff; do
+for helper in herd herd-job herd-handoff herd-isolated; do
   [ -x "$helpers/$helper" ] && cmp "$helpers/$helper" "$root/scripts/observation/$helper" || die "helper mismatch"
 done
 
