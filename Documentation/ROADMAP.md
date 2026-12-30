@@ -189,7 +189,9 @@ through Little Herd.
 ### 5. Claude → Codex by checkpoint · `doing`
 
 Start with a private, same-checkout brief in both directions. The first slice
-prepares a local recovery file only. Do not automate the interactive import.
+saves a local recovery file after a confirmed usage block. Disposable CLI
+review and clarification worked in both directions. Account pinning, live
+consent and writer control are still open. Do not automate the interactive import.
 The app-server schema accepts session paths, but has not proved single-chat
 isolation, tool-result fidelity or safe permission mapping.
 
@@ -216,8 +218,9 @@ task from the pushed branch and a brief. Verify Codex's cloud command line first
 
 ### 8. Codex → Claude by brief · `doing`
 
-A private checkpoint can now be built without a final Codex turn. Still needed
-are verified account binding, source review, scoped consent and editing ownership.
+A blocked local task can save a private checkpoint without a final Codex turn.
+A disposable Codex CLI source answered a Claude review question. Live tasks
+still need account binding, scoped consent and editing ownership.
 Keep the old Move refusal in place. See the capability matrix in HANDOFF.md.
 Read claudeimportfromcodex for ideas when designing it.
 

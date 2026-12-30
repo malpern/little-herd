@@ -84,6 +84,8 @@ def check(case):
                         type=kind, completed_at_ms=NOW-offset, **fields))), file=out)
             append("error", 30000, codex_error_info="server_error")
             assert probe(home)[0]["mine"][20] == ""
+            append("error", NOW, codex_error_info="usage_limit_exceeded")
+            assert probe(home)[0]["mine"][20] == ""
             append("error", 22000, codex_error_info="usage_limit_exceeded")
             append("task_complete", 20000)
             hook("Stop", 19)

@@ -342,6 +342,22 @@ actor MetricsSampler {
     private var cachedMemoryConsumers: [MemoryConsumer] = []
     private var previousActivityTimestamp: ContinuousClock.Instant?
     private var cachedAgentTasks: [AgentTaskProvider: AgentTaskSummary] = [:]
+    private var tried: [String: (BlockedCheckpoint, Date)] = [:]
+    private var saving = false
+
+    private func saveBlockedCheckpoint(_ current: [BlockedCheckpoint], now: Date) {
+        guard !saving, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              Bundle.main.bundleIdentifier == "com.malpern.LittleHerd" else { return }
+        tried = tried.filter { $0.value.1 > now }
+        guard let candidate = current.first(where: { tried[$0.session]?.0 != $0 }) else { return }
+        saving = true
+        Task {
+            let handled = await Task.detached(priority: .background) { candidate.save() }.value
+            tried[candidate.session] = (candidate, now.addingTimeInterval(handled ? 900 : 60))
+            saving = false
+        }
+    }
+
     private var cachedAgentSessions: [AgentSession] = []
     private var cachedRetired: [String] = []
     private var cachedUsage: MachineUsage?
@@ -442,6 +458,9 @@ actor MetricsSampler {
             cachedAgentTasks = agentSnapshot.tasksByProvider
             cachedAgentSessions = agentSnapshot.sessions
             cachedRetired = agentSnapshot.retiredSessions
+            let observed = Date.now
+            saveBlockedCheckpoint(BlockedCheckpoint.candidates(cachedAgentSessions,
+                retired: cachedRetired, now: observed), now: observed)
             cachedUsage = agentSnapshot.usage
             // Kept even when nil is returned, so a probe that ran while no
             // rollout carried a limit does not erase a reading taken earlier.

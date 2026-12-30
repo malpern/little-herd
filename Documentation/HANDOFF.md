@@ -1,16 +1,49 @@
 # Little Herd — handoff
 
+**Dec 30 · Automatic recovery and isolated CLI reviews.** The local sampler
+queues a Git checkpoint when a new, timestamped usage block arrives for an
+eligible session in a registered checkout. A block must be under 15 minutes
+old. The helper serializes saves and derives a stable record ID from the
+session, root and block time. No agent, model, transcript read or remote
+request is needed to save it. A shared account reading alone never triggers
+this path. No automatic preparation at 5% yet.
+
+Use `herd handoff automatic status`, `herd handoff automatic off` or
+`herd handoff automatic on` on the coordinator. The default is on. Turning
+it off leaves saved records and manual recovery available. Inspect the
+private folder below for a finished checkpoint. If the checkout changes
+or the helper fails, prepare another from the project root after it settles.
+A checkpoint describes the working tree and cannot restore missing files.
+
+Development trials only, outside the application bundle. Both providers
+resumed disposable CLI conversations by exact ID. The Codex fresh-session
+option for disabling subagents must be omitted on resume. A Claude weekly
+limit event can coexist with a successful overage-backed response. Treat
+only an actual terminal failure as a block. In both directions the source
+and receiver clarified an input constraint, the receiver recovered 12
+fixture markers, and a harness applied a strictly validated one-line answer
+to the fixture. No model was given editing access. These were isolated tests
+with a known task, not an unattended transfer or proof of desktop control.
+
+`scripts/observation/test_review.py` exercises the development coordinator
+without network access. Only synthetic sessions may be used with the
+adapters in `review_trial.py`. Preflight and postflight login checks cannot
+lock the account during a request. No authenticated client consent channel
+or editing grant connects the trial to the apps. After an ambiguous launch
+the local receipt blocks further attempts. Reconcile the session before any
+new work. Never reuse a review receipt as permission.
+
 **Dec 30 · Handoff capability matrix.** A checkpoint is local recovery, never
 permission to start a successor. The old Move still declines Codex and now
 also declines a paused Claude session.
 
 | Origin or destination | Verified | Unsupported here | Unverified |
 | --- | --- | --- | --- |
-| Codex CLI | Login, account limits, listing and disposable read-only thread creation | Legacy Move with Claude arguments | Exclusive editing, persistent successor and phone link |
+| Codex CLI | Login, account limits, listing, disposable read-only creation and exact resume | Legacy Move with Claude arguments | Exclusive editing, persistent successor and phone link |
 | Codex desktop | Local socket and loaded-thread query | Controlling an unloaded thread through that connection | Safe pause, resumption and background work |
-| Claude CLI | Subscription status, session enumeration and structured weekly-limit failure | Asking an exhausted agent for another answer | Successful tool-free review, identity of earlier turns |
+| Claude CLI | Subscription, enumeration, structured weekly-limit failure, tool-free review and exact resume | Asking an exhausted agent for another answer | Identity of earlier turns |
 | Claude desktop | Existing session reporting | Treating a PID as exclusive control | Stopping every writer and proving ownership |
-| Either direction | Synthetic checkout recovery, including staged and untracked paths | Automatic editing takeover, account crossing and bulk import | Cooperative review, provider resumption and native import quality |
+| Either direction | Synthetic checkout recovery, including staged and untracked paths | Automatic editing takeover, account crossing and bulk import | Desktop review, desktop resumption and native import quality |
 
 Use `herd handoff checkpoint claude:00000000-0000-4000-8000-000000000001`
 from a trusted checkout root with the actual conversation ID. Optional
@@ -21,7 +54,7 @@ No notes are inferred from raw transcripts. The helper stores checkpoint.json
 and brief.md in a private ID directory below
 `~/.local/state/little-herd-jobs/handoffs/checkpoints`. The next preparation
 prunes records after seven days. An interrupted write is never a ready record.
-No automatic preparation or provider launch is enabled. After interruption,
+No automatic provider launch is enabled. After interruption,
 inspect any completed record and reconcile operations before preparing again.
 The fingerprint covers the index and listed changes only. Ignored files,
 excluded contents and external actions require independent verification.

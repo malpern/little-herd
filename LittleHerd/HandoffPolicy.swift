@@ -140,3 +140,36 @@ nonisolated struct HandoffCapacity: Decodable, Sendable {
         return base
     }
 }
+
+/// Only the local sampler supplies candidates. A limit for a whole account
+/// can never establish that a particular task stopped.
+nonisolated struct BlockedCheckpoint: Encodable, Sendable, Equatable {
+    let session: String
+    let directory: String
+    let blocked: Int
+
+    static func candidates(_ sessions: [AgentSession], retired: [String], now: Date) -> [Self] {
+        let counts = Dictionary(grouping: sessions, by: \.id)
+        return sessions.compactMap { task -> Self? in
+            guard task.pauseReason == "usage", task.state == .waiting, task.need == nil,
+                  task.helpers == 0, !retired.contains(task.id), counts[task.id]?.count == 1,
+                  (0..<900).contains(now.timeIntervalSince(task.updatedAt)),
+                  !AgentAuthProbe.isProbe(sessionID: task.id, title: task.title),
+                  let path = task.workingDirectory, path.hasPrefix("/"),
+                  task.id.hasPrefix(task.provider.rawValue + ":"),
+                  UUID(uuidString: String(task.id.dropFirst(task.provider.rawValue.count + 1))) != nil
+            else { return nil }
+            return Self(session: task.id, directory: path,
+                        blocked: Int(task.updatedAt.timeIntervalSince1970))
+        }.sorted { $0.blocked > $1.blocked }
+    }
+
+    func save() -> Bool {
+        guard let tool = Bundle.main.resourceURL?.appending(path: "Placement/herd-handoff"),
+              let data = try? JSONEncoder().encode(self),
+              let reply = try? WorkReader.read(["handoff", "blocked"],
+                    input: String(decoding: data, as: UTF8.self), executable: tool, timeout: 30)
+        else { return false }
+        return (try? JSONDecoder().decode([String: Bool].self, from: reply))?["handled"] == true
+    }
+}

@@ -1997,6 +1997,53 @@ def save_checkpoint(folder, record):
     return path
 
 
+def automatic_setting(mode):
+    require(mode in ("on", "off", "status"), "Choose on, off or status.")
+    private_folder(ROOT)
+    with transaction(ROOT, "automatic") as policy:
+        if mode != "status":
+            policy["enabled"] = mode == "on"
+        return dict(enabled=policy.get("enabled", True) is True)
+
+
+def blocked_checkpoint(event):
+    # Local sampler input only. Reuse the checkpoint builder and never
+    # launch a provider, import notes, or follow an unregistered path.
+    require(isinstance(event, dict) and set(event) == {"session", "directory", "blocked"},
+            "Invalid local block.")
+    session, directory, stamp = event["session"], event["directory"], event["blocked"]
+    now = int(time.time())
+    require(type(stamp) is int and 0 <= now - stamp < 900, "Stale block.")
+    checkpoint(session, {}, {}, now)  # validate the source before any Git operation
+    private_folder(ROOT)
+    with transaction(ROOT, "blocked-save"):
+        if not automatic_setting("status")["enabled"]:
+            return dict(handled=True)
+        require(isinstance(directory, str) and Path(directory).is_absolute()
+                and any(directory == str(Path(spec["root"]).expanduser())
+                        for spec in H["profiles"]().values()), "Unregistered checkout.")
+        root = Path(directory)
+        folder = ROOT / "checkpoints"
+        require(root.resolve() == root and not folder.resolve().is_relative_to(root)
+                and (root / ".git").is_dir() and not (root / ".git").is_symlink(),
+                "Use a registered checkout root.")
+        prune_checkpoints(folder, now)
+        # The immutable record itself is the receipt. A crash between its
+        # rename and the reply cannot create another for the same block.
+        key = J["identity"]([session, directory, stamp])[:32]
+        if (folder / key).exists():
+            return dict(handled=True)
+        project = inspect_checkout(root)
+        record = checkpoint(session, project, {}, now)
+        record.update(id=key, reason="usage", blocked=stamp)
+        require(project == inspect_checkout(root), "Project changed.")
+        record = recover_previous(folder, record)
+        with transaction(ROOT, "automatic") as policy:
+            if policy.get("enabled", True) is True and 0 <= int(time.time()) - stamp < 900:
+                save_checkpoint(folder, record)
+        return dict(handled=True)
+
+
 def local_checkpoint(args):
     parser = argparse.ArgumentParser(prog="herd handoff checkpoint")
     parser.add_argument("session")
@@ -2035,6 +2082,12 @@ def main():
         return dict(configured=configured, note="Review these hooks in Codex before use." if configured else "Off")
     role = json.loads(H["CONFIG"].read_text())["role"]
     require(role in OTHER, "Mac pilot only")
+    if sys.argv[1:] == ["handoff", "blocked"]:
+        require(role == "mini", "Only the Mini coordinates sessions")
+        return blocked_checkpoint(json.loads(sys.stdin.buffer.read(8192)))
+    if sys.argv[1:3] == ["handoff", "automatic"] and len(sys.argv) == 4:
+        require(role == "mini", "Only the Mini coordinates sessions")
+        return automatic_setting(sys.argv[3])
     if sys.argv[1:] == ["handoff", "capacity"]:
         require(role == "mini", "Only the Mini coordinates sessions")
         return local_capacity()

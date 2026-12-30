@@ -80,3 +80,25 @@ struct HandoffPolicyTests {
         #expect(policy.offer("x", source: model, destination: target, canWait: false, now: now))
     }
 }
+
+extension HandoffPolicyTests {
+    @Test func onlyNewExplicitLocalBlocksQualify() {
+        let id = "codex:" + UUID().uuidString.lowercased()
+        func row(_ reason: String? = "usage", _ state: AgentSessionState = .waiting,
+                 need: String? = nil, age: Double = 1, helpers: Int = 0) -> AgentSession {
+            AgentSession(id: id, provider: .codex, projectName: "fixture", state: state,
+                         updatedAt: now.addingTimeInterval(-age), progress: nil,
+                         workingDirectory: "/fixture", helpers: helpers, need: need, pauseReason: reason)
+        }
+        func selected(_ tasks: [AgentSession], retired: [String] = []) -> [BlockedCheckpoint] {
+            BlockedCheckpoint.candidates(tasks, retired: retired, now: now)
+        }
+        #expect(selected([row()]).map(\.session) == [id])
+        for invalid in [row(nil), row("usage", .active), row("usage", .completed),
+                        row(need: "permission"), row(age: 900), row(age: -1), row(helpers: 1)] {
+            #expect(selected([invalid]).isEmpty)
+        }
+        #expect(selected([row(), row()]).isEmpty)
+        #expect(selected([row()], retired: [id]).isEmpty)
+    }
+}
