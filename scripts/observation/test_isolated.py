@@ -151,6 +151,11 @@ def check(case):
                 reject(run)
             else:
                 assert run() == run() == "Draft"
+                extra = []
+                def again():
+                    return h["once"](root, "a"*64, "file", "with a file",
+                        lambda text, _: extra.append(text) or "Second", 1e10, structured=True)
+                assert again() == again() == "Second" and extra == ["with a file"]
             reject(lambda: run("changed"))
             assert calls == ["brief"]
             assert all(not path.stat().st_mode & 0o077 for path in root.glob("*.json"))

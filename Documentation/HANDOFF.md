@@ -1,5 +1,31 @@
 # Little Herd — handoff
 
+**Dec 30 · Phone-confirmed editing.** Underway can request that Little Herd
+apply a single reviewed replacement proposed by the other subscription.
+The user must first stop the original agent and check for outstanding work.
+An explicit stop confirmation and a separate Replace file action cover
+only the displayed project, accounts, session, snapshot and file contents.
+The preview expires in five minutes. An approval must arrive within 45 seconds.
+The original conversation stays available. Each new change needs fresh review.
+
+A chat outside Git can choose a registered personal checkout in the private
+phone preview. Project and file choices resolve on the Mac. The phone cannot
+supply a path, replacement text or executable. Eligible files are small,
+tracked, changed source files. The coordinator rechecks the watcher, helper
+count, accounts, branch, commit, index and changes. A known conflict,
+question, stale reading or Git operation blocks the edit even after confirmation.
+A desktop agent can still resume independently. Keep it stopped and check
+for deployments, background tasks and unsaved editor buffers yourself.
+
+The Mac exchanges the reviewed file with a private copy using an atomic
+swap. It does not commit, stage, run code or change branches. The displaced
+original and receipt are in the private folder below under `edits/`. Match
+the JSON receipt name to the `.original` backup. Check the working file and
+receipt before retrying an interrupted operation. An applying receipt can
+mean the swap completed before the reply. Inspect both files first. Keep any
+concurrent changes. Uncertain receipts are retained for manual reconciliation.
+Completed originals are pruned after seven days on use if unchanged.
+
 **Dec 30 · Desktop to private draft.** Signed Underway can request an
 isolated draft in either direction. The coordinator checks creator and
 workspace evidence in local Codex records or matching Claude desktop and
@@ -10,8 +36,7 @@ checks cannot freeze a login against concurrent changes.
 The phone requests a private preview first. Only explicitly checked excerpts
 go to the receiving subscription. No tools, resume, import or checkout access
 are granted. The receiver can propose a replacement for a small tracked
-file. Treat its response as untrusted text. The original agent keeps
-exclusive editing responsibility. A changed snapshot needs fresh consent.
+file. Treat its response as untrusted text. A draft alone grants no write access. A changed snapshot needs fresh consent.
 The signed caller can be checked with Underway's `--check-handoff`.
 
 On interruption, inspect the private JSON receipts under
@@ -64,7 +89,7 @@ also declines a paused Claude session.
 | Codex desktop | Local socket, loaded-thread query and creator metadata | Controlling an unloaded thread through that connection | Safe pause, resumption and background work |
 | Claude CLI | Subscription, enumeration, structured weekly-limit failure, tool-free review and exact resume | Asking an exhausted agent for another answer | Identity of earlier turns |
 | Claude desktop | Session reporting and organization evidence | Treating a PID as exclusive control | Stopping every writer and proving ownership |
-| Either direction | Synthetic checkout recovery, including staged and untracked paths | Automatic editing takeover, account crossing and bulk import | Physical phone delivery, desktop resumption and native import quality |
+| Either direction | Synthetic checkout recovery, including staged and untracked paths | Unattended editing takeover, account crossing and bulk import | Physical phone delivery, desktop resumption and native import quality |
 
 Use `herd handoff checkpoint claude:00000000-0000-4000-8000-000000000001`
 from a trusted checkout root with the actual conversation ID. Optional
