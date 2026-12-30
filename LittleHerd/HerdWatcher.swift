@@ -306,6 +306,7 @@ extension MachineMonitorModel {
                     needs: session.needPhrase,
                     askedAt: session.askedAt,
                     remoteID: session.remoteID,
+                    pauseReason: session.pauseReason,
                     workingDirectory: session.workingDirectory,
                     contextTokens: session.contextTokens,
                     model: session.model,

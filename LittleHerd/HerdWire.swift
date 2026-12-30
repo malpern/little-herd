@@ -146,6 +146,7 @@ nonisolated enum HerdWire {
         /// What claude.ai calls it, so that a phone can open it. Only for a
         /// Claude session that can be reached from elsewhere.
         var remoteID: String? = nil
+        var pauseReason: String? = nil
         let workingDirectory: String?
         let contextTokens: Int?
         let model: String?

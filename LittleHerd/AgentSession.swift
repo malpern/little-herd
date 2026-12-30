@@ -312,6 +312,7 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
     let askedAt: Date?
     /// What claude.ai calls it, once it can be reached from a phone.
     let remoteID: String?
+    let pauseReason: String?
 
     init(
         id: String,
@@ -332,7 +333,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         accountOrganization: String? = nil,
         need: String? = nil,
         askedAt: Date? = nil,
-        remoteID: String? = nil
+        remoteID: String? = nil,
+        pauseReason: String? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -353,6 +355,7 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
         self.need = need
         self.askedAt = askedAt
         self.remoteID = remoteID
+        self.pauseReason = pauseReason
     }
 
     /// The same session with what its checkout says attached.
@@ -376,7 +379,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             accountOrganization: accountOrganization,
             need: need,
             askedAt: askedAt,
-            remoteID: remoteID
+            remoteID: remoteID,
+            pauseReason: pauseReason
         )
     }
 
@@ -401,7 +405,8 @@ nonisolated struct AgentSession: Equatable, Identifiable, Sendable {
             accountOrganization: accountOrganization,
             need: need,
             askedAt: askedAt,
-            remoteID: remoteID
+            remoteID: remoteID,
+            pauseReason: pauseReason
         )
     }
 
@@ -741,15 +746,15 @@ nonisolated enum AgentSessionOutputParser {
     private static func parseLine(_ line: Substring) -> AgentSession? {
         let fields = line.split(
             separator: "\t",
-            maxSplits: 19,
+            maxSplits: 20,
             omittingEmptySubsequences: false
         )
         // The sixteenth is how many agents it has working for it, which only
         // Claude Code's transcripts say. The seventeenth is the organisation it
         // ran under. The eighteenth is what it needs from a person, and the
         // nineteenth when it was last asked for something. The twentieth is
-        // what claude.ai calls it.
-        guard (15 ... 20).contains(fields.count),
+        // what claude.ai calls it. The twenty-first is a confirmed pause.
+        guard (15 ... 21).contains(fields.count),
               fields[0].hasPrefix("agent_session="),
               let provider = AgentTaskProvider(
                   rawValue: String(fields[0].dropFirst("agent_session=".count))
@@ -821,7 +826,9 @@ nonisolated enum AgentSessionOutputParser {
             need: fields.count >= 18 && !fields[17].isEmpty ? String(fields[17]) : nil,
             askedAt: fields.count >= 19
                 ? Double(fields[18]).map { Date(timeIntervalSince1970: $0 / 1_000) } : nil,
-            remoteID: fields.count >= 20 && !fields[19].isEmpty ? String(fields[19]) : nil
+            remoteID: fields.count >= 20 && !fields[19].isEmpty ? String(fields[19]) : nil,
+            pauseReason: fields.count == 21 && state == .waiting && fields[17].isEmpty &&
+                ["usage", "context"].contains(String(fields[20])) ? String(fields[20]) : nil
         )
     }
 

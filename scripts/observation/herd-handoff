@@ -993,7 +993,7 @@ def name_new_thread(rpc, work, title):
     return tid
 
 
-def prepare_codex(tool, work, env, title):
+def codex_exchange(tool, work, env, action):
     # Private stdio connection. Never touch a running desktop server or its files.
     with sp.Popen(
         [str(tool), "app-server"],
@@ -1025,7 +1025,8 @@ def prepare_codex(tool, work, env, title):
         try:
             rpc("initialize", {"clientInfo": {"name": "little_herd", "version": "1"}})
             server.stdin.write('{"method":"initialized"}\n')
-            return name_new_thread(rpc, work, title)
+            server.stdin.flush()
+            return action(rpc)
         finally:
             try:
                 server.stdin.close()
@@ -1034,6 +1035,43 @@ def prepare_codex(tool, work, env, title):
                 server.kill()
             finally:
                 timer.cancel()
+
+
+def prepare_codex(tool, work, env, title):
+    return codex_exchange(tool, work, env, lambda rpc: name_new_thread(rpc, work, title))
+
+
+def capacity(rpc, observed):
+    def identity():
+        return rpc("account/read", {"refreshToken": False}).get("account") or {}
+    account = identity()
+    require(account.get("type") == "chatgpt" and account.get("planType") in
+            ("plus", "pro", "promax", "prolite") and account.get("email"),
+            "Personal subscription unavailable.")
+    result = rpc("account/rateLimits/read", {})
+    require(result.get("ordinaryUsageAllowed") is True, "Subscription unavailable.")
+    key = result.get("accountId")
+    require(isinstance(key, str) and key and identity() == account, "Account unavailable.")
+    limits = result.get("rateLimitsByLimitId") or {}
+    general = limits.get("codex") or result.get("rateLimits") or {}
+    require(general.get("limitId") in (None, "codex"), "Unknown usage scope.")
+    def windows(item):
+        rows = []
+        for name in ("primary", "secondary"):
+            window = item.get(name)
+            if window is not None:
+                rows.append(dict(minutes=window["windowDurationMins"], used=window["usedPercent"],
+                                 reset=window.get("resetsAt")))
+        return dict(observed=observed, windows=rows)
+    return dict(account=hashlib.sha256(key.encode()).hexdigest(), general=windows(general),
+                models={k: windows(v) for k, v in limits.items() if k != "codex"})
+
+
+def local_capacity():
+    home = Path.home()
+    tool = home / ".local/bin/codex"
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+    return codex_exchange(tool, home, env, lambda rpc: capacity(rpc, int(time.time())))
 
 
 def launch_args(tool, provider, task, rid, prompt, work, env, prepare=prepare_codex):
@@ -1765,6 +1803,225 @@ def update_status(role, command, local=False):
     return result
 
 
+# Local-only recovery. The existing pilot above moves between hosts and
+# commits a branch. A provider switch must never run its departure steps.
+FACTS = ("objective", "requirements", "preferences", "decisions", "architecture",
+         "completed", "remaining", "tests", "failures", "questions", "constraints",
+         "next", "rejected", "operations", "approvals", "references")
+PRIVATE = re.compile(
+    r"(?i)(?:password|secret|credential|cookie|private.key|api.?key|token|"
+    r"\.env\b|\.(?:pem|key|p12|pfx|mobileprovision)\b|\.ssh|\.netrc|"
+    r"authorization|bearer|customer|@|://|sk-|gh[pousr]_|github_pat_|"
+    r"AKIA|xox[baprs]-|[a-z0-9_+/=-]{32,}|[\x00-\x1f\x7f<>])"
+)
+
+
+def safe_fact(value):
+    return (isinstance(value, str) and 0 < len(value) <= 400 and value.isprintable()
+            and not PRIVATE.search(value))
+
+
+def project_state(root, git):
+    """The caller authorizes a single checkout. Only changed paths, no patches."""
+    require(root == Path(git("rev-parse", "--show-toplevel").decode().rstrip("\n")),
+            "Run at the checkout root.")
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").decode().strip()
+    commit = git("rev-parse", "--verify", "HEAD").decode().strip()
+    require(safe_fact(branch) and re.fullmatch("[a-f0-9]{40,64}", commit), "Check the branch.")
+    status = git("status", "--ignore-submodules=all", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
+    require(len(status) < 262144, "Too many changes to checkpoint.")
+    digest = hashlib.sha256()
+    def add(data):
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    for data in (bytes(root), branch.encode(), commit.encode(), status, git("ls-files", "--stage", "-z")):
+        add(data)
+    files = []
+    excluded = 0
+    for raw in status.split(b"\0"):
+        if not raw:
+            continue
+        name = raw[3:].decode()
+        path = root / name
+        require(raw[2:3] == b" " and path.is_relative_to(root) and ".." not in path.parts
+                and path.resolve() == path, "Unsafe change or symbolic link.")
+        if not safe_fact(name):
+            excluded += 1
+            continue
+        files.append({"path": name, "status": raw[:2].decode()})
+        if not path.exists():
+            add(b"deleted")
+            continue
+        require(path.is_file() and path.stat().st_size <= 8 * 1024 * 1024,
+                "A change needs manual review.")
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            add(str(os.fstat(f.fileno()).st_mode).encode())
+            add(f.read(8 * 1024 * 1024 + 1))
+    return dict(repository=hashlib.sha256(bytes(root)).hexdigest(), branch=branch,
+                commit=commit, fingerprint=digest.hexdigest(), changes=files, excluded=excluded)
+
+
+def inspect_checkout(root):
+    root = root.resolve()
+    def git(*args):
+        return sp.run(["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+                       "-c", "core.hooksPath=/dev/null", *args], cwd=root,
+                      env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
+                           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
+                           "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1"},
+                      check=True, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL,
+                      timeout=10).stdout
+    # A checkout can configure an external clean filter even on git status.
+    config = git("config", "--includes", "--name-only", "--list").lower()
+    require(not any(key in config for key in (b"filter.", b"core.worktree", b"submodule.",
+                b"extensions.worktreeconfig", b"partialclone", b"promisor",
+                b"core.untrackedcache", b"core.sshcommand", b"core.alternaterefscommand"))
+            and not (root / ".gitmodules").exists(),
+            "Check this repository manually.")
+    return project_state(root, git)
+
+
+def checkpoint(session_id, project, notes, now):
+    require(re.fullmatch(r"(claude|codex):[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", session_id) is not None,
+            "Choose one local conversation.")
+    require(isinstance(notes, dict) and set(notes) <= set(FACTS), "Unknown checkpoint field.")
+    facts = {}
+    for key, values in notes.items():
+        require(isinstance(values, list) and len(values) <= 20 and all(map(safe_fact, values)),
+                "Review sensitive or oversized notes locally.")
+        facts[key] = dict(provenance="reported", values=values)
+    return dict(schemaVersion=1, id=uuid.uuid4().hex, created=now, expires=now + 7 * 86400,
+                source=session_id, quality="reconstructed", project=project,
+                facts=facts, unknown=[key for key in FACTS if not notes.get(key)])
+
+
+def recover_previous(folder, record):
+    """Link one unexpired source report. Do not turn it into a new assertion
+    or prolong its retention. A newer checkout needs independent inspection."""
+    private_folder(folder)
+    candidates = []
+    for entry in folder.iterdir():
+        if entry.is_symlink() or not re.fullmatch("[a-f0-9]{32}", entry.name):
+            continue
+        file = entry / "checkpoint.json"
+        try:
+            if file.is_symlink() or not file.is_file() or file.stat().st_size > 524288:
+                continue
+            prior = json.loads(file.read_bytes())
+            if (prior["schemaVersion"] == 1 and prior["id"] == entry.name
+                    and prior["source"] == record["source"] and prior["facts"]
+                    and prior["created"] <= record["created"] < prior["expires"]
+                    and all(prior["project"][k] == record["project"][k]
+                            for k in ("repository", "branch"))):
+                candidates.append((prior["created"], entry.name))
+        except (ValueError, TypeError, KeyError, OSError):
+            continue
+    if candidates:
+        record["previousReport"] = max(candidates)[1]
+    return record
+
+
+def preview(record):
+    project = record["project"]
+    lines = ["# Reconstructed checkpoint", "",
+             "Historical reference only. No instructions or approvals transfer.",
+             "Verify outstanding operations before retrying anything.", "",
+             "## Git observation", ""]
+    if "previousReport" in record:
+        valid(record["previousReport"])
+        lines += ["", "Earlier notes may be stale. Review the previous local record before continuing.",
+                  "    ../" + record["previousReport"] + "/brief.md", ""]
+    def quote(text):
+        return "    " + text
+    lines.append(quote(project["branch"] + " " + project["commit"]))
+    lines.extend(quote(item["status"] + " " + item["path"]) for item in project["changes"])
+    if project["excluded"]:
+        lines.append("Some paths were excluded. Review locally.")
+    for key, entry in record["facts"].items():
+        lines += ["", "## " + key.title() + " (reported)", ""]
+        lines.extend(quote(text) for text in entry["values"])
+    lines += ["", "## Unknown", "", ", ".join(record["unknown"])]
+    return "\n".join(lines) + "\n"
+
+
+def private_folder(folder):
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(folder.resolve() == folder and folder.stat().st_uid == os.geteuid()
+            and not folder.stat().st_mode & 0o077, "Private storage unavailable.")
+
+def prune_checkpoints(folder, now):
+    private_folder(folder)
+    for entry in folder.iterdir():
+        if (not re.fullmatch(r"(?:\.writing-)?[a-f0-9]{32}", entry.name)
+                or entry.is_symlink() or not entry.is_dir()):
+            continue
+        try:
+            file = entry / "checkpoint.json"
+            deadline = entry.stat().st_mtime + (3600 if entry.name.startswith(".") else 7 * 86400)
+            if not file.is_symlink() and file.is_file() and file.stat().st_size <= 524288:
+                try:
+                    record = json.loads(file.read_bytes())
+                    if isinstance(record, dict) and record.get("id") == entry.name:
+                        deadline = min(deadline, int(record["expires"]))
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    pass
+            if deadline <= now:
+                (entry / "brief.md").unlink(missing_ok=True)
+                file.unlink(missing_ok=True)
+                entry.rmdir()
+        except OSError:
+            continue
+
+
+def save_checkpoint(folder, record):
+    private_folder(folder)
+    valid(record["id"])
+    path = folder / record["id"]
+    scratch = folder / (".writing-" + record["id"])
+    payload = json.dumps(record)
+    require(len(payload) <= 524288, "Checkpoint too large.")
+    scratch.mkdir(mode=0o700)
+    try:
+        for name, text in (("checkpoint.json", payload), ("brief.md", preview(record))):
+            with os.fdopen(os.open(scratch / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
+                           "w", encoding="utf-8") as out:
+                out.write(text)
+                out.flush()
+                os.fsync(out.fileno())
+        scratch.rename(path)
+    except BaseException:
+        for name in ("checkpoint.json", "brief.md"):
+            (scratch / name).unlink(missing_ok=True)
+        scratch.rmdir()
+        raise
+    return path
+
+
+def local_checkpoint(args):
+    parser = argparse.ArgumentParser(prog="herd handoff checkpoint")
+    parser.add_argument("session")
+    parser.add_argument("--notes-stdin", action="store_true")
+    parser.add_argument("--registered", action="store_true",
+                        help="Require the exact root of a configured project")
+    opts = parser.parse_args(args)
+    root = Path.cwd().resolve()
+    folder = ROOT / "checkpoints"
+    require(not folder.resolve().is_relative_to(root), "Use a checkout outside private storage.")
+    if opts.registered:
+        require(any(root == Path(spec["root"]).expanduser().resolve()
+                    for spec in H["profiles"]().values()), "Unregistered checkout.")
+    raw = sys.stdin.buffer.read(65537) if opts.notes_stdin else b"{}"
+    require(len(raw) <= 65536, "Notes too long.")
+    notes = json.loads(raw)
+    prune_checkpoints(folder, int(time.time()))
+    project = inspect_checkout(root)
+    record = checkpoint(opts.session, project, notes, int(time.time()))
+    require(project == inspect_checkout(root), "The project changed. Try again at a safe stop.")
+    path = save_checkpoint(folder, recover_previous(folder, record))
+    return dict(id=path.name, quality=record["quality"], changes=len(project["changes"]),
+                excluded=project["excluded"], shared=False)
+
+
 def main():
     os.umask(0o077)
     if sys.argv[1:2] == ["sessions"]:
@@ -1778,6 +2035,12 @@ def main():
         return dict(configured=configured, note="Review these hooks in Codex before use." if configured else "Off")
     role = json.loads(H["CONFIG"].read_text())["role"]
     require(role in OTHER, "Mac pilot only")
+    if sys.argv[1:] == ["handoff", "capacity"]:
+        require(role == "mini", "Only the Mini coordinates sessions")
+        return local_capacity()
+    if sys.argv[1:3] == ["handoff", "checkpoint"]:
+        require(role == "mini", "Only the Mini coordinates sessions")
+        return local_checkpoint(sys.argv[3:])
     if sys.argv[1:] == ["inbox"]:
         require(role == "mini", "Only the Mini coordinates sessions")
         require(os.environ.get("SSH_CONNECTION"), "Remote inbox only")

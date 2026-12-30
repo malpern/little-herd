@@ -1096,6 +1096,7 @@ nonisolated enum AgentTaskProbe {
           codex_signal=""
           codex_asked=""
           codex_need=""
+          codex_pause=""
           codex_event_ms=0
           codex_completed=0
           codex_total=0
@@ -1121,6 +1122,10 @@ nonisolated enum AgentTaskProbe {
                    ($p.completed_at_ms // (try ($row.timestamp | sub("\\.[0-9]+Z$";"Z") | fromdateiso8601 * 1000) catch null)
                       // (if $p.type=="task_started" then (($p.started_at // 0) * 1000) else 0 end)) as $at |
                    if ($at|type)!="number" then .
+                   elif $row.type=="event_msg" and $p.type=="error" and
+                     (["usage_limit_exceeded","usageLimitExceeded"] | index($p.codex_error_info)) != null
+                     then .signal="usage" | .at=$at
+                   elif .signal=="usage" and $p.type!="task_started" and $p.item.type?!="UserMessage" then .
                    elif $p.type=="task_complete" or $p.type=="turn_aborted" then .signal="completed" | .at=$at
                    elif $p.type=="task_started" or $p.item.type?=="UserMessage" then .asked=$at | .signal="working" | .at=$at
                    elif (["agent_reasoning","reasoning","custom_tool_call","function_call","function_call_output","custom_tool_call_output","item_completed"] | index($p.type)) != null
@@ -1212,7 +1217,7 @@ nonisolated enum AgentTaskProbe {
               }; then
                 case "$codex_state" in
                   permission) codex_signal=permission ;;
-                  ended) codex_signal=completed ;;
+                  ended) if [ "$codex_signal" = usage ]; then codex_at=$codex_event_ms; else codex_signal=completed; fi ;;
                   closed) codex_signal=closed ;;
                   active) codex_signal=working ;;
                 esac
@@ -1221,7 +1226,10 @@ nonisolated enum AgentTaskProbe {
             fi
           fi
           codex_age_ms=$((little_herd_now_ms - codex_updated_ms))
-          if [ "$codex_signal" = closed ]; then
+          if [ "$codex_signal" = usage ]; then
+            codex_status=waiting
+            codex_pause=usage
+          elif [ "$codex_signal" = closed ]; then
             codex_status=completed
           elif [ "$codex_signal" = completed ]; then
             if [ "$codex_age_ms" -le "$little_herd_recent_turn_ms" ]; then
@@ -1270,10 +1278,10 @@ nonisolated enum AgentTaskProbe {
             ' 2>/dev/null | tail -n 1)
           fi
 
-          printf "agent_session=codex\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+          printf "agent_session=codex\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
             "$codex_id64" "$codex_status" "$codex_updated_ms" "$codex_cwd64" \
             "$codex_completed" "$codex_total" "$codex_current" "$codex_step64" \
-            "$codex_context" "$codex_name64" "$codex_tool" "" "$codex_model" "$codex_window" "" "" "$codex_need" "$codex_asked"
+            "$codex_context" "$codex_name64" "$codex_tool" "" "$codex_model" "$codex_window" "" "" "$codex_need" "$codex_asked" "" "$codex_pause"
         fi
       done
     fi
@@ -1368,10 +1376,17 @@ nonisolated enum AgentTaskProbe {
     EOF
           if [ -n "$claude_id" ] && [ -n "$claude_cwd64" ] && [ -n "$claude_mtime" ]; then
             claude_signal=$(tail -n 180 "$claude_file" 2>/dev/null | jq -r '
-              if .type == "assistant" and .message.stop_reason == "end_turn" then "completed"
+              if .type == "assistant" and .isApiErrorMessage == true and .error == "rate_limit"
+                and ((.message.content[0].text // "") | test("^You.ve hit your (weekly |session )?limit · resets "))
+                then "usage:" + ((.timestamp[:19] + "Z" | fromdateiso8601) | tostring)
+              elif .type == "assistant" and .message.stop_reason == "end_turn" then "completed"
               elif .type == "assistant" or .type == "user" then "working"
               else empty end
             ' 2>/dev/null | tail -n 1)
+            claude_pause=""
+            case "$claude_signal" in
+              usage:*) claude_pause=usage; claude_paused_at=${claude_signal#usage:}; claude_signal=completed ;;
+            esac
             claude_age_ms=$((little_herd_now_ms - claude_mtime * 1000))
             claude_helpers=0
             if [ -d "${claude_file%.jsonl}/subagents" ]; then
@@ -1466,6 +1481,13 @@ nonisolated enum AgentTaskProbe {
               # "waiting" put fourteen dead runs of one scheduled job in the
               # group meant for things that need a person.
               claude_status=stalled
+            fi
+
+            if [ -n "$claude_pause" ] && [ -z "$claude_needs" ] && [ "$claude_status" != active ]; then
+              claude_status=waiting
+              claude_mtime=$claude_paused_at
+            else
+              claude_pause=""
             fi
 
             # Every TaskCreate must be seen, not just recent ones. taskId is an
@@ -1572,11 +1594,11 @@ nonisolated enum AgentTaskProbe {
             ' 2>/dev/null | tail -n 1)
 
             claude_id64=$(printf '%s' "$claude_id" | base64 | tr -d '\n')
-            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+            printf "agent_session=claude\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
               "$claude_id64" "$claude_status" "$((claude_mtime * 1000))" "$claude_cwd64" \
               "$claude_completed" "$claude_total" "$claude_current" "$claude_step64" \
               "$claude_context" "$claude_title64" "$claude_tool" "$claude_detail64" \
-              "$claude_model" "" "$claude_helpers" "$claude_org" "$claude_needs" "$claude_asked" "$claude_remote"
+              "$claude_model" "" "$claude_helpers" "$claude_org" "$claude_needs" "$claude_asked" "$claude_remote" "$claude_pause"
           fi
         fi
       done

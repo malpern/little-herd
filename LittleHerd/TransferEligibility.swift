@@ -46,6 +46,7 @@ nonisolated enum TransferEligibility {
     ) -> Verdict {
         // First, because Handoff is the answer whatever state the chat is in.
         guard session.provider != .codex else { return .refused(.codexHandsOffItself) }
+        guard session.pauseReason == nil else { return .refused(.cannotBeAsked) }
         guard hasRepository else { return .refused(.noRepository) }
 
         // Stopped in the middle of a turn, on a person. The question would not

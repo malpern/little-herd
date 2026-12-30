@@ -72,10 +72,8 @@ nonisolated struct AIUsageLimit: Equatable, Sendable {
 /// where naming a tool the user has never heard of as having *failed* is the
 /// wrong sentence entirely.
 ///
-/// Little Herd does not read usage from the providers: neither CLI exposes a
-/// limit and neither writes one to disk, so the figures come from CodexBar's
-/// files. That is a scrape of another app rather than an interface, so being
-/// unable to read it is an ordinary state rather than an error.
+/// The local Codex app server can identify a subscription. Older rollouts and
+/// caches remain useful for display but cannot authorize a handoff.
 nonisolated enum AIUsageAvailability: Equatable, Sendable {
     /// A reading recent enough to show.
     case available(AIUsageLimit)
@@ -158,6 +156,24 @@ nonisolated struct AIUsageLimitsSnapshot: Equatable, Sendable {
 }
 
 actor AIUsageLimitsSampler {
+    private var policy = HandoffPolicy()
+    private var localScope: HandoffPolicy.Scope?
+    private var nextPoll = Date.distantPast
+
+    private func localLimit(now: Date) async -> AIUsageLimit? {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return nil }
+        if nextPoll <= now {
+            nextPoll = now + 300
+            let reading = await Task.detached(priority: .utility) { HandoffCapacity.read() }.value
+            localScope = reading?.apply(to: &policy, now: now)
+        }
+        guard let localScope, let value = policy.assess(localScope, now: now),
+              let observed = policy.observation(localScope) else { return nil }
+        return AIUsageLimit(provider: .codex, remainingPercent: value.remaining,
+                            windowMinutes: value.window.minutes, resetsAt: value.window.reset,
+                            updatedAt: observed)
+    }
+
     private let freshnessInterval: TimeInterval = 15 * 60
 
     /// The best Codex reading any machine in the herd has reported.
@@ -181,7 +197,12 @@ actor AIUsageLimitsSampler {
 
     func sample(now: Date = .now) async -> AIUsageLimitsSnapshot {
         let installed = isSourceInstalled
-        let codex = await codexLimit()
+        let codex: AIUsageLimit?
+        if let verified = await localLimit(now: now) {
+            codex = verified
+        } else {
+            codex = await codexLimit()
+        }
 
         return AIUsageLimitsSnapshot(
             // Codex is no longer subject to CodexBar being *installed* — its
@@ -284,7 +305,7 @@ actor AIUsageLimitsSampler {
             .appending(path: "Library/Caches/CodexBar/Cache.db")
 
         var database: OpaquePointer?
-        guard sqlite3_open_v2(
+        guard FileManager.default.fileExists(atPath: url.path), sqlite3_open_v2(
             url.path,
             &database,
             SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX,
