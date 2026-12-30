@@ -5,9 +5,11 @@ from pathlib import Path
 import fcntl
 import hashlib
 import json
+from itertools import chain
 import os
 import re
 import runpy
+import select
 import signal
 import sqlite3
 import subprocess as sp
@@ -44,17 +46,53 @@ def alive(deadline):
 
 
 def send(process, data):
-    process.stdin.write(json.dumps(data) + "\n")
-    process.stdin.flush()
+    data = memoryview((json.dumps(data) + "\n").encode())
+    fd = process.stdin.fileno()
+    os.set_blocking(fd, False)
+    while data:
+        if getattr(process, "watch", None):
+            process.watch()
+        if not select.select([], [fd], [], 0.5)[1]:
+            continue
+        try:
+            data = data[os.write(fd, data):]
+        except BlockingIOError:
+            continue
+
+
+def watch_turn(provider, stopped, remaining, clock=time.monotonic):
+    deadline = clock() + min(90, remaining)
+    def poll():
+        check(not stopped(), "Stopped at your request.")
+        check(clock() < deadline, f"Timed out waiting for {provider}. No edits applied. Review again.")
+    return poll
 
 
 def events(process):
+    # Preserve read-ahead across RPC calls. A partial frame must never
+    # block cancellation, even if the provider keeps its pipe open.
+    limit = 4 * 1024 * 1024
+    if not hasattr(process, "pending"):
+        process.pending = bytearray()
+    pending = process.pending
     while True:
-        line = process.stdout.readline(4 * 1024 * 1024)
-        if not line:
-            break
-        check(line.endswith("\n"))
-        yield json.loads(line)
+        if getattr(process, "watch", None):
+            process.watch()
+        end = pending.find(b"\n")
+        if end >= 0:
+            check(end < limit)
+            line = pending[:end]
+            del pending[:end+1]
+            yield json.loads(line.decode("utf-8"))
+            continue
+        check(len(pending) < limit)
+        if not select.select([process.stdout], [], [], 0.5)[0]:
+            continue
+        chunk = os.read(process.stdout.fileno(), 65536)
+        if not chunk:
+            check(not pending)
+            return
+        pending.extend(chunk)
 
 
 @contextmanager
@@ -103,6 +141,8 @@ class Codex:
 
     def rpc(self, method, params):
         key = uuid.uuid4().hex
+        if method == "turn/start":
+            self.early = []
         send(self.proc, dict(id=key, method=method, params=params))
         for event in events(self.proc):
             check(not self.bound or event.get("method") != "account/updated", "Codex account changed.")
@@ -110,6 +150,9 @@ class Codex:
                 check("result" in event, "Codex couldn’t verify the request.")
                 return event["result"]
             check("id" not in event)
+            if method == "turn/start" and event.get("method") in ("item/completed","turn/completed","error"):
+                check(len(self.early) < 32)
+                self.early.append(event)
         raise Refusal("Codex is unavailable.")
 
     def account(self, destination):
@@ -146,7 +189,7 @@ class Codex:
         alive(deadline)
         turn = self.rpc("turn/start", dict(threadId=tid, input=[dict(type="text", text=prompt)]))
         answer = None
-        for event in events(self.proc):
+        for event in chain(self.early, events(self.proc)):
             check("id" not in event and event.get("method") not in ("account/updated", "error"))
             params = event.get("params", {})
             if params.get("threadId") != tid:
@@ -174,11 +217,12 @@ def claude_account(work):
     return a["email"], identifier(a["orgId"]), a["orgName"]
 
 
-def claude_run(work, expected, prompt, deadline, rules=None):
+def claude_run(work, expected, prompt, deadline, rules=None, watch=None):
     with client(work, "claude", "--safe-mode", "-p", "--tools", "", "--strict-mcp-config",
                 "--disable-slash-commands", "--permission-mode", "dontAsk", "--no-session-persistence",
                 "--output-format", "stream-json", "--verbose", "--input-format", "stream-json",
                 "--max-budget-usd", "0.30", "--system-prompt", rules or RULES) as proc:
+        proc.watch = watch
         key = uuid.uuid4().hex
         send(proc, dict(type="control_request", request_id=key, request=dict(subtype="initialize")))
         sent = False
@@ -986,7 +1030,7 @@ def run_task(folder, root, origin, request, plan, files, invoke, sessions, curre
             alive(end)
             check(not (folder/(key+".stop")).exists(),"Stopped at your request.")
         def progress(turn):
-            state.update(turn=turn)
+            state.update(turn=turn, stepStarted=time.time())
             save()
         guard()
         check(time.time()-45<request["issued"])
@@ -1419,7 +1463,10 @@ def coordinate(request, directory):
         state=json.loads(journal.read_bytes())
         check(state["session"]==request["session"])
         if state["state"]=="review":
-            return dict(progress="Working on the task · Step "+str(state.get("turn",1)))
+            provider = "Codex" if request["session"].startswith("claude:") else "Claude"
+            seconds = max(0, int(time.time()-state.get("stepStarted",state["started"])))
+            elapsed = f" · {seconds//10*10}s" if seconds >= 10 else ""
+            return dict(progress=f"Waiting for {provider} · Step {state.get('turn',1)}{elapsed}")
         if state["state"]=="writing":
             return dict(progress="Applying changes · "+str(len(state["changed"]))+" of "+str(len(state["planned"])))
         return dict(progress="Checking the result…")
@@ -1472,6 +1519,9 @@ def coordinate(request, directory):
             old.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as work, client(
             work, "codex", "app-server", "--forced-login-method", "chatgpt") as process:
+        if granting and process is not None:
+            stop = tasks/(identifier(request["id"])+".stop")
+            process.watch = watch_turn("account verification", stop.exists, deadline-time.time())
         codex = Codex(process)
         to_codex = request["session"].startswith("claude:")
         reading=request["action"] in ("open","recover","conversations")
@@ -1502,9 +1552,14 @@ def coordinate(request, directory):
                 return ((origin_checkout(directory) or root)==root and
                         source_evidence(request["session"],directory,accounts)==source)
             def invoke(text,end):
+                stop = tasks/(identifier(request["id"])+".stop")
+                watch = watch_turn("Codex" if to_codex else "Claude", stop.exists, end-time.time())
+                if process is not None:
+                    process.watch = watch
+                watch()
                 check(claude_account(work)==accounts["claude"] and codex.account(to_codex)==accounts["codex"])
                 answer = (codex.run(work,accounts["codex"],text,end,TASK_RULES) if to_codex else
-                          claude_run(work,accounts["claude"],text,end,TASK_RULES))
+                          claude_run(work,accounts["claude"],text,end,TASK_RULES,watch))
                 check(claude_account(work)==accounts["claude"] and codex.account(False)==accounts["codex"])
                 return answer
             signal.alarm(610)

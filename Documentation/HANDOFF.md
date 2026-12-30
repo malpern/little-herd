@@ -1,5 +1,11 @@
 # Little Herd — handoff
 
+**Dec 30 · Waiting on a provider.** Each whole-task provider step has a 90-second
+limit within the existing ten minutes. Progress identifies the destination and
+reports elapsed time in ten-second intervals. Stop is checked even on partial
+provider frames. A timeout during review records an interruption before writes.
+Start a new review to try again. Never replay the previous approval.
+
 **Dec 30 · Phone rehearsal.** Run `scripts/handoff-rehearsal start` locally on
 the coordinator to create two new private sample Git checkouts and enable their
 phone offers for 24 hours. Only the stopped source and its 5% reading are
