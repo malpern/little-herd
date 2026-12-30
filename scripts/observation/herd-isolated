@@ -1084,7 +1084,11 @@ def offer_for(row,windows,accounts,now):
     source=sid.split(":")[0]
     target="codex" if source=="claude" else "claude"
     src=limiting(windows[source],row.get("model"),now)
-    dst=limiting(windows[target],None,now)
+    # The destination chooses its model on launch. Require an account
+    # reading and use the least headroom across possible model windows.
+    if not any(not w[3] for w in windows[target]):
+        return None
+    dst=limiting([(k,u,r,None) for k,u,r,_ in windows[target]],None,now)
     if not src or not dst or src[0]>5 or dst[0]<=0 or dst[0]<=src[0]:
         return None
     remaining,key,reset=src

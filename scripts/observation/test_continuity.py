@@ -118,6 +118,8 @@ def check(case):
         both={source:[("short",97,now+300,None),("weekly",96,now+6000,None)],
               target:[("short",10,None,None)]}
         assert h["offer_for"](dict(row,state="waiting"),both,who,now)
+        both[target].append(("model-week",100,now+1800,"special"))
+        assert not h["offer_for"](row,both,who,now)
         h["api"]["automatic_setting"]=lambda *_:dict(enabled=True)
         h["local_sessions"]=lambda:[row]
         assert h["scan_offers"](dict(action="scan", candidates=[])) == dict(offers={})
