@@ -75,7 +75,24 @@ eligible session in a registered checkout. A block must be under 15 minutes
 old. The helper serializes saves and derives a stable record ID from the
 session, root and block time. No agent, model, transcript read or remote
 request is needed to save it. A shared account reading alone never triggers
-this path. No automatic preparation at 5% yet.
+this path.
+
+**Dec 30 · Five percent and continuing on the phone.** With Underway running,
+the signed helper can check first-party subscription windows every two minutes
+for eligible recent personal desktop tasks. At 5% remaining or less, with more
+capacity on the other account, it prepares filtered local excerpts. A waiting
+task can skip an imminent reset. No model call or automatic sharing. Turn this
+off with `herd handoff automatic off` or back on with `herd handoff automatic on`.
+Missing identity or usage evidence suppresses the suggestion.
+
+The phone requests a fresh preview before consent. A new Underway conversation
+uses only selected material and later messages on the verified destination.
+The Mac stores it privately and prunes idle conversations after seven days on
+access. Follow-ups have no tools. Reopen the conversation after a disconnect.
+If a reply was interrupted, clear its pending state before sending a new
+message. Recovery never retries a provider turn automatically. No desktop
+import or native thread link. The restricted Codex configuration required an
+ephemeral thread in a disposable persistence trial.
 
 Use `herd handoff automatic status`, `herd handoff automatic off` or
 `herd handoff automatic on` on the coordinator. The default is on. Turning
