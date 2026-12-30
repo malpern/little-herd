@@ -1,0 +1,104 @@
+"""Synthetic, isolated multi-turn task grants. No provider, user files or system actions."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import json
+import random
+import runpy
+import subprocess
+import tempfile
+import time
+import uuid
+
+h = runpy.run_path(str(Path(__file__).with_name("herd-isolated")))
+
+
+def case(mode):
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        root, vault = base/"demo", base/"state"
+        root.mkdir()
+        vault.mkdir(mode=0o700)
+        def git(*args):
+            return subprocess.check_output(["/usr/bin/git","-c","user.name=Test","-c",
+                "user.email=fixture@example.invalid",*args],cwd=root,
+                env=dict(PATH="/usr/bin:/bin",HOME=str(base),GIT_CONFIG_NOSYSTEM="1"))
+        git("init","-qb","main")
+        for name in ("units.py","checks.py","unrelated.py","private.py"):
+            (root/name).write_text("value = 1\n")
+        (root/"private.py").write_text('password = "fixture"\n')
+        git("add",".")
+        git("commit","-qm","fixture")
+        (root/"units.py").write_text("value = 2\n")
+        git("add","units.py")
+        (root/"notes.txt").write_text("untracked")
+        index = git("ls-files","--stage")
+        files = h["task_files"](root)
+        assert sorted(files) == ["checks.py","units.py","unrelated.py"]
+        sid = "claude:"+str(uuid.uuid4())
+        req = dict(id=str(uuid.uuid4()),session=sid,issued=time.time(),scope="verified",
+            indices=[0],stopped=True,excluded=[2],ticket=str(uuid.uuid4()),action="takeover")
+        plan = dict(scope="verified",project=root.name,source="A",destination="B",taskFiles=sorted(files),
+                    excerpts=["Request\nFix units","Response\nDo not share"])
+        sessions = [dict(state="waiting",id=sid,workingDirectory=str(root),helpers=0)]
+        calls = []
+        def invoke(prompt, deadline):
+            assert "unrelated.py" not in prompt and "private.py" not in prompt and "Do not share" not in prompt
+            calls.append(1)
+            if mode == "failure":
+                raise RuntimeError("interrupt")
+            if mode == "version":
+                sessions[0]["updatedAt"]=1
+            if mode == "resume":
+                sessions[0]["state"] = "active"
+            if mode == "drift":
+                (root/"notes.txt").write_text("changed")
+            if mode == "cancel":
+                h["stop_task"](vault, req["id"])
+            if len(calls) == 1:
+                if mode == "hostile":
+                    return json.dumps(dict(read=["../outside.py"]))
+                return json.dumps(dict(read=["units.py","checks.py"]))
+            if len(calls) == 2:
+                return json.dumps(dict(edits=[dict(file="units.py",old="value = 2",new="value = 3"),
+                    dict(file="checks.py",old="value = 1",new="value = 3")],
+                    create=[dict(file="more.py",body="value = 3\n")]))
+            return json.dumps(dict(done="Updated the conversion and checks."))
+        def run():
+            return h["run_task"](vault,root,root,req,plan,files,invoke,lambda:sessions,lambda:mode!="identity" or not calls)
+        if mode == "busy":
+            sessions[0]["state"]="active"
+        if mode == "consent":
+            req["stopped"]=False
+        if mode == "expired":
+            req["issued"]-=46
+        if mode == "wrong":
+            req["scope"]="other"
+        try:
+            result = run()
+        except (h["Refusal"],RuntimeError,ValueError):
+            assert mode != "ok"
+        if mode == "ok":
+            assert sorted(result["changed"]) == ["checks.py","more.py","units.py"]
+            assert len(calls)==3
+            for file in result["changed"]:
+                assert (root/file).read_text()=="value = 3\n"
+            try:
+                run()
+            except h["Refusal"]:
+                pass
+            assert len(calls)==3
+        else:
+            assert (root/"units.py").read_text()=="value = 2\n"
+            assert not (root/"more.py").exists()
+            if mode in ("busy","consent","expired","wrong"):
+                assert not calls
+        assert git("ls-files","--stage")==index
+        assert (root/"unrelated.py").read_text()=="value = 1\n"
+
+
+if __name__ == "__main__":
+    cases = "ok expired identity version resume cancel busy wrong consent drift hostile failure".split()
+    random.shuffle(cases)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(case,cases))
+    print("Task handoff checks passed")
