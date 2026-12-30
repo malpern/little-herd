@@ -52,6 +52,20 @@ struct DesignatedWatcherTests {
         #expect(model.machines.first?.state == .stopped)
     }
 
+    // These tests check argument boundaries. Starting a shell and its
+    // atomic rename can take longer than five seconds under build load.
+    // Return as soon as the complete file appears, and fail on a lost launch.
+    private func publishedArguments(at file: URL) throws -> [String] {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(20))
+        while !FileManager.default.fileExists(atPath: file.path), clock.now < deadline {
+            usleep(50_000)
+        }
+        try #require(FileManager.default.fileExists(atPath: file.path), "No alert stub output")
+        return try String(contentsOf: file, encoding: .utf8)
+            .split(separator: "\n").map(String.init)
+    }
+
     /// **A machine name is user text and it reaches the command.** "Micah's MacBook Air"
     /// already carries an apostrophe; a name carrying `; rm -rf ~` would too. Passing
     /// arguments rather than building a shell string is what makes that a title instead
@@ -77,13 +91,7 @@ struct DesignatedWatcherTests {
         MachineAlertCenter.runAlertCommand(
             script.path, title: "\(hostile) is almost out of space", body: "Disk 98% full.")
 
-        // The process is spawned, so wait briefly for it to land.
-        let deadline = Date().addingTimeInterval(5)
-        while !FileManager.default.fileExists(atPath: seen.path), Date() < deadline {
-            usleep(50_000)
-        }
-        let lines = try String(contentsOf: seen, encoding: .utf8)
-            .split(separator: "\n").map(String.init)
+        let lines = try publishedArguments(at: seen)
         #expect(lines.count == 2, "exactly two arguments, however hostile the name")
         #expect(lines.first == "\(hostile) is almost out of space")
         #expect(lines.last == "Disk 98% full.")
@@ -117,12 +125,7 @@ struct DesignatedWatcherTests {
         }
 
         MachineAlertCenter.runAlertCommand("\(script.path) --urgent", title: "T", body: body)
-        let deadline = Date().addingTimeInterval(5)
-        while !FileManager.default.fileExists(atPath: seen.path), Date() < deadline {
-            usleep(50_000)
-        }
-        let lines = try String(contentsOf: seen, encoding: .utf8)
-            .split(separator: "\n").map(String.init)
+        let lines = try publishedArguments(at: seen)
         #expect(lines == ["--urgent", "T", body.isEmpty ? "T" : body])
     }
 
