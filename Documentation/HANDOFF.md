@@ -1,5 +1,28 @@
 # Little Herd — handoff
 
+**Dec 30 · Task handoff.** Select Review entire task on the phone for a
+registered personal checkout. Check the branch, account labels, included
+filenames and selected requests. Exclude sensitive files. Automatic filtering
+cannot recognize every secret. Stop the original agent and all other writers,
+check pending operations, then confirm once. Keep them stopped throughout.
+Desktop conversations remain available and can resume independently.
+
+The destination works through isolated, tool-free calls. It sees included
+names, chosen excerpts and requested source files. It may change eligible
+tracked text and create source or test files in included folders. Changes
+are held in memory until the provider finishes. The coordinator checks for
+conflicts before each write. Limits are 12 steps, ten minutes and 64 changed
+files. No shell, tests, deployment, Git writes or persistent provider thread.
+Stop takes effect at a safe check after delivery. A lost connection does
+not imply cancellation. Check the Mac before resuming.
+
+Writes are individually atomic. On interruption review the private
+`isolated/tasks` receipts including `inFlight`, `changed` and the ordered
+`edits` backup identifiers. Check the actual files and any displaced
+`.original` before retrying. A new file has no original. Never replay a
+partial grant. Completed backups are pruned after seven days on use.
+The following single-file option remains available separately.
+
 **Dec 30 · Phone-confirmed editing.** Underway can request that Little Herd
 apply a single reviewed replacement proposed by the other subscription.
 The user must first stop the original agent and check for outstanding work.
