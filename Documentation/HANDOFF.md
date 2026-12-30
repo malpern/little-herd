@@ -1,5 +1,16 @@
 # Little Herd — handoff
 
+**Dec 30 · Phone rehearsal.** Run `scripts/handoff-rehearsal start` locally on
+the coordinator to create two new private sample Git checkouts and enable their
+phone offers for 24 hours. Only the stopped source and its 5% reading are
+synthetic. Destination headroom, identity checks, phone consent and provider
+calls are real. When Claude reports zero ordinary capacity, a sample can show
+verified remaining paid extra usage, labeled on the task and preview. A review must match the built-in files. Approvals can consume
+subscription capacity or extra usage. Rehearsals never register a project or
+write a desktop transcript. Use `scripts/handoff-rehearsal stop` to remove
+the rows. Finish or cancel active work first. Sample checkouts are retained
+under Application Support/Handoff Rehearsal. Restarting uses new IDs.
+
 **Dec 30 · Task handoff.** Select Review entire task on the phone for a
 registered personal checkout. Check the branch, account labels, included
 filenames and selected requests. Exclude sensitive files. Automatic filtering

@@ -411,7 +411,57 @@ def personal_checkout(root):
           "Protected repositories cannot use a personal handoff.")
 
 
+# A rehearsal has no desktop identity. It can only supply a built-in request
+# and the matching two files in a newly generated private checkout.
+SAMPLES = {
+    "claude": ("Demo to Codex", "Fix grams(kg) in units.py to multiply by 1000. Add an assertion for 3 kg in test_units.py.",
+        {"units.py":"def grams(kg):\n    return kg * 100\n# Pending conversion fix\n",
+         "test_units.py":"from units import grams\nassert grams(1) == 1000\n"}),
+    "codex": ("Demo to Claude", "Fix minutes(hours) in clock.py to multiply by 60. Add an assertion for 3 hours in test_clock.py.",
+        {"clock.py":"def minutes(hours):\n    return hours * 10\n# Pending conversion fix\n",
+         "test_clock.py":"from clock import minutes\nassert minutes(1) == 60\n"})
+}
+
+
+def rehearsal_base():
+    return home/"Library/Application Support/Handoff Rehearsal"
+
+
+def samples():
+    try:
+        base=rehearsal_base()
+        path=local_file(base/"current.json",base)
+        check(not base.stat().st_mode & 0o077 and path.stat().st_size<256)
+        data=json.loads(path.read_bytes())
+        run=identifier(data["run"])
+        started=data["started"]
+        check(type(started) is int and 0<=time.time()-started<86400)
+        return {provider+":demo-"+run:(base/run/name,started)
+                for provider,(name,_,_) in SAMPLES.items()}
+    except Exception:
+        return {}
+
+
+def sample_root(session,directory):
+    if ":demo-" not in session:
+        return None
+    root,_=samples().get(session,(None,None))
+    check(root and str(root)==directory and root.resolve()==root and origin_checkout(directory)==root
+          and (root/".git").is_dir(), "This rehearsal has ended. Use the latest sample.")
+    return root
+
+
+def allowed_projects(session,directory):
+    root=sample_root(session,directory)
+    return {"sample":root} if root else registered(api["H"]["profiles"]())
+
+
 def source_evidence(session, directory, accounts):
+    root=sample_root(session,directory)
+    if root:
+        _,brief,_=SAMPLES[session.split(":")[0]]
+        text="Request\n5% rehearsal. The sample agent is stopped. "+brief+" Only change these two sample files. Do not deploy."
+        return [text],digest([session,text])
     provider, sid = session.split(":")
     identifier(sid)
     check(provider in ("codex", "claude") and Path(directory).is_absolute()
@@ -442,7 +492,7 @@ def snapshot(session, directory, accounts, include_file=False, selected_root=Non
     selected, version = source_evidence(session, directory, accounts)
     project = None
     root = selected_root or Path(directory)
-    if any(root == Path(p["root"]).expanduser() for p in api["H"]["profiles"]().values()):
+    if sample_root(session,directory) or any(root == Path(p["root"]).expanduser() for p in api["H"]["profiles"]().values()):
         personal_checkout(root)
         project = api["inspect_checkout"](root)
         details = ["Branch " + project["branch"], "Revision " + project["commit"][:12]]
@@ -485,6 +535,11 @@ def proposal(request, directory, accounts, capture=snapshot, projects=None, evid
     origin = origin_checkout(directory)
     check(not key or origin is None, "The conversation already belongs to a Git project.")
     root = projects[key] if key else (origin or Path(directory))
+    sample=sample_root(session,directory)
+    if sample:
+        check(not key and root==sample and task_files(root)==SAMPLES[source][2]
+              and set(p.name for p in root.iterdir())==set(SAMPLES[source][2])|{".git"},
+              "This sample has changed. Start a fresh rehearsal.")
     files = {}
     file_key = request.get("fileKey")
     excerpts, stamp = capture(session, directory, accounts, include, root, file_key, files)
@@ -494,6 +549,10 @@ def proposal(request, directory, accounts, capture=snapshot, projects=None, evid
     project = root.name
     check(api["safe_fact"](project), "Check the project name on the Mac.")
     public = dict(source=label(source), destination=label(target), excerpts=excerpts, project=project)
+    if sample:
+        public["source"]="Simulated "+source.capitalize()+" · stopped"
+        if target=="claude":
+            public["destination"]+=" · May spend paid extra usage"
     if key:
         public.update(projectKey=key)
     if files:
@@ -601,7 +660,11 @@ def local_sessions():
     stamp = datetime.datetime.fromisoformat(watcher["lastUpdated"].replace("Z", "+00:00"))
     check(watcher["state"] == "live" and -3 <= time.time()-stamp.timestamp() < 15,
           "The Mac needs a fresh update before applying this change.")
-    return watcher["sessions"]
+    result=watcher["sessions"]
+    for sid,(root,started) in samples().items():
+        result.append(dict(id=sid,state="waiting",helpers=0,workingDirectory=str(root),
+                           updatedAt=datetime.datetime.fromtimestamp(started,datetime.timezone.utc).isoformat()))
+    return result
 
 
 def no_writers(sessions, sid, root, origin):
@@ -1115,7 +1178,7 @@ def prepare_offers(folder, sessions, windows, accounts, projects, now):
             if (provider not in accounts or row.get("state") not in ("active","waiting") or
                     row.get("needs") or row.get("helpers")!=0 or
                     "compact" in str(row.get("activity","")).lower() or
-                    not -5<=now-epoch(row["updatedAt"])<3600):
+                    not -5<=now-epoch(row["updatedAt"])<(86400 if ":demo-" in sid else 3600)):
                 continue
             src=limiting(windows[provider],row.get("model"),now)
             path=folder/(digest(sid)+".json")
@@ -1152,6 +1215,21 @@ def prepare_offers(folder, sessions, windows, accounts, projects, now):
         except Exception:
             continue
     return offers
+
+
+def rehearsal_windows(source,started,windows,usage,now):
+    simulated=dict(windows)
+    simulated[source]=[("rehearsal",95,started+86400,None)]
+    # A phone rehearsal can show verified paid headroom separately when
+    # Claude actually reports exhaustion. Never change ordinary offers.
+    if source=="codex":
+        ordinary=limiting(windows["claude"],None,now)
+        extra=usage.get("extra_usage") or {}
+        used=extra.get("utilization") if isinstance(extra,dict) else None
+        if (ordinary and ordinary[0]==0 and type(used) in (int,float)
+                and 0<=used<95 and extra.get("is_enabled") is True):
+            simulated["claude"]=[("paid",round(used,1),None,None)]
+    return simulated
 
 
 def scan_offers(request):
@@ -1192,7 +1270,19 @@ def scan_offers(request):
                 windows["codex"]=[]
         check(time.time()-now<45)
         projects=registered(api["H"]["profiles"]())
-        return dict(offers=prepare_offers(folder,sessions,windows,accounts,projects,now))
+        demos=samples()
+        offers=prepare_offers(folder,[s for s in sessions if ":demo-" not in s["id"]],windows,accounts,projects,now)
+        for row in sessions:
+            sid=row["id"]
+            if sid not in demos:
+                continue
+            root,started=demos[sid]
+            source=sid.split(":")[0]
+            simulated=rehearsal_windows(source,started,windows,usage,now)
+            offers.update(prepare_offers(folder,[row],simulated,accounts,{"sample":root},now))
+            if sid in offers and simulated["claude"][0][0]=="paid":
+                offers[sid]["extraUsage"]=True
+        return dict(offers=offers)
 
 
 def consumed(folder,session,token):
@@ -1394,7 +1484,7 @@ def coordinate(request, directory):
                 return (codex.run(work,accounts["codex"],text,end,CHAT_RULES) if to_codex else
                         claude_run(work,accounts["claude"],text,end,CHAT_RULES))
             return continue_chat(request,accounts,respond,deadline)
-        projects = registered(api["H"]["profiles"]()) if request.get("includeFile") else {}
+        projects = allowed_projects(request["session"],directory) if request.get("includeFile") else {}
         evidence={}
         plan, task = proposal(request, directory, accounts, projects=projects, evidence=evidence)
         alive(deadline)
@@ -1406,7 +1496,7 @@ def coordinate(request, directory):
             source=source_evidence(request["session"],directory,accounts)
             check(proposal(request,directory,accounts,projects=projects)==(plan,task))
             def verify():
-                if os.getppid()!=caller or root not in registered(api["H"]["profiles"]()).values():
+                if os.getppid()!=caller or root not in allowed_projects(request["session"],directory).values():
                     return False
                 personal_checkout(root)
                 return ((origin_checkout(directory) or root)==root and
