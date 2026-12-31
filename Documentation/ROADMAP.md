@@ -186,6 +186,32 @@ session, a clean checkout of the same repo, and the branch pushed.
 **Done when:** a cloud session started from the Claude app resumes on linux
 through Little Herd.
 
+### 16. Explain Handoff eligibility · `todo`
+
+Show where the source runs (cloud, local Mac, another device or unknown)
+in Underway’s transfer sheet. Let a person check a missing session by link
+when supported. Explain what blocks a transfer and offer the next safe step.
+Keep private account details out of the message.
+
+**Done when:** on iPhone, someone can distinguish an eligible desktop task
+from a cloud session, unavailable Mac, oversized history, account mismatch
+or active writer before approval. Missing local history alone never proves
+a session runs in the cloud.
+
+### 17. Hand off a cloud task to another provider · `todo`
+
+Start with Claude Code cloud → Codex on the Mac from Underway. Verify a
+supported way to select one cloud session and recover its brief and pending
+changes. Evaluate #4 as a bridge. Verify both accounts, match the checkout,
+branch and revision, and reconcile cloud changes without overwriting local
+work. If a provider lacks a supported path, explain the limitation (#16).
+
+**Done when:** a phone user can review one cloud task, confirm the source
+and other writers have stopped, and approve the scope once. Codex continues
+the unfinished work in a verified successor conversation. The original stays
+available. Demonstrate this with an unmerged cloud edit, a local conflict
+that blocks takeover, and a repeated request that starts no second successor.
+
 ### 5. Claude → Codex by checkpoint · `doing`
 
 Start with a private, same-checkout brief in both directions. The first slice
