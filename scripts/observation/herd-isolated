@@ -530,7 +530,13 @@ def source_evidence(session, directory, accounts):
         text = excerpt(role, raw)
         if text and not SENSITIVE.search(text):
             entries.append(text)
-    selected = list(dict.fromkeys(reversed(entries[:1] + entries[-5:])))[::-1]
+    # Keep the latest request even after a long sequence of progress messages.
+    recent = entries[-5:]
+    if not any(e.startswith("Request\n") for e in recent):
+        last = next((e for e in reversed(entries) if e.startswith("Request\n")), None)
+        if last:
+            recent = [last] + entries[-4:]
+    selected = list(dict.fromkeys(reversed(entries[:1] + recent)))[::-1]
     check(any(e.startswith("Request\n") for e in selected),
           "No short, shareable request was found in this conversation.")
     return selected, fingerprint.hexdigest()

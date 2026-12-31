@@ -171,6 +171,10 @@ def test_last_request():
     with tempfile.TemporaryDirectory() as tmp:
         notes, _ = evidence("codex:"+str(uuid.uuid4()), str(Path(tmp).resolve()), {"codex": "test"})
         assert notes == ["Request\nChange layout", "Request\nFix units"]
+        evidence.__globals__["from_codex"] = lambda *args: [("Request","Start"), ("Request","Finish")] + [
+            ("Response", "Progress "+str(n)) for n in range(8)]
+        notes, _ = evidence("codex:"+str(uuid.uuid4()), str(Path(tmp).resolve()), {"codex":"test"})
+        assert notes[:2] == ["Request\nStart","Request\nFinish"] and len(notes)==6
 
 
 def test_unfinished():
