@@ -118,6 +118,9 @@ def case(mode):
                 assert len(calls)==1
         if mode.startswith("stale"):
             assert delays and len(calls)==3
+        if mode in ("stale-stop","stale-resume"):
+            assert not result["finished"] and result["changed"] == []
+            assert (root/"checks.py").read_text()=="value = 1\n"
         if mode in ("ok","stale","stale-final"):
             assert sorted(result["changed"]) == ["checks.py","more.py","units.py"]
             assert len(calls)==3
