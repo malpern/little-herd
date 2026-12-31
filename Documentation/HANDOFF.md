@@ -1,5 +1,11 @@
 # Little Herd — handoff
 
+**Dec 30 · Task freshness.** A live watcher report can age past 15 seconds
+mid-edit. Wait at most 25 seconds for a new observation, within the original
+task deadline. Never retry a model call or file operation. Stop on a non-live
+watcher or future clock skew. Recheck writers, source version and checkout
+before proceeding. A ready member receipt precedes the actual exchange.
+
 **Dec 30 · Codex startup.** Launch the isolated app server with
 `--disable plugins`. A GUI-launched server could verify the account and start
 a thread, then block opening a plugin marketplace manifest before the first

@@ -80,8 +80,22 @@ def case(mode):
                     dict(file="checks.py",old="value = 1",new="value = 3")],
                     create=[dict(file="more.py",body="value = 3\n")]))
             return json.dumps(dict(done="Updated the conversion and checks."))
+        delays = []
+        def read_sessions():
+            if mode.startswith("stale") and len(calls)==3 and not delays:
+                # Match an expiry between preparing a member receipt and
+                # exchanging its file. Never call a provider to retry a read.
+                stage = "applying" if mode=="stale-final" else "ready"
+                if any(json.loads(p.read_bytes()).get("state")==stage for p in vault.glob("*.json")):
+                    delays.append(stage)
+                    if mode=="stale-resume":
+                        sessions[0]["state"]="active"
+                    if mode=="stale-stop":
+                        h["stop_task"](vault, req["id"])
+                    raise h["StaleWatcher"]("stale")
+            return sessions
         def run():
-            return h["run_task"](vault,root,root,req,plan,files,invoke,lambda:sessions,lambda:mode!="identity" or not calls)
+            return h["run_task"](vault,root,root,req,plan,files,invoke,read_sessions,lambda:mode!="identity" or not calls)
         if mode == "busy":
             sessions[0]["state"]="active"
         if mode == "consent":
@@ -102,7 +116,9 @@ def case(mode):
                 assert False
             except h["Refusal"]:
                 assert len(calls)==1
-        if mode == "ok":
+        if mode.startswith("stale"):
+            assert delays and len(calls)==3
+        if mode in ("ok","stale","stale-final"):
             assert sorted(result["changed"]) == ["checks.py","more.py","units.py"]
             assert len(calls)==3
             for file in result["changed"]:
@@ -121,8 +137,22 @@ def case(mode):
         assert (root/"unrelated.py").read_text()=="value = 1\n"
 
 
+def test_report():
+    h = runpy.run_path(str(Path(__file__).with_name("herd-isolated")))
+    for state,age,count in [("live",14.9,0),("live",15,49),("offline",16,0),("live",-4,0)]:
+        waits=[]
+        try:
+            h["task_report"](lambda:h["check_watcher"](state,age), lambda:None,
+                             lambda:None, lambda:sum(waits), waits.append)
+            assert age==14.9
+        except h["Refusal"] as err:
+            assert age!=14.9 and isinstance(err,h["StaleWatcher"]) == bool(count)
+        assert len(waits)==count
+
+
 if __name__ == "__main__":
-    cases = "ok expired identity version resume cancel busy wrong consent drift hostile failure timeout".split()
+    test_report()
+    cases = "ok stale stale-final stale-resume stale-stop expired identity version resume cancel busy wrong consent drift hostile failure timeout".split()
     random.shuffle(cases)
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(case,cases))
