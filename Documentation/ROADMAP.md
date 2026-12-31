@@ -191,7 +191,7 @@ through Little Herd.
 Start with a private, same-checkout brief in both directions. The first slice
 saves a local recovery file after a confirmed usage block. Disposable CLI
 review and clarification worked in both directions. Scoped phone consent and personal
-account checks now support isolated drafts. One phone grant can cover a bounded multi-file task in a registered checkout with interruptible provider waits. The private Codex server runs without plugins to avoid blocking on marketplace files. Automatic 5% offers and new phone conversations now work by brief. Both directions support a local, disposable phone rehearsal. Do not automate the interactive import.
+account checks now support isolated drafts. One phone grant can cover a bounded multi-file task in a registered checkout with interruptible provider waits and bounded refresh of stale local watcher reports. The private Codex server runs without plugins to avoid blocking on marketplace files. Automatic 5% offers and new phone conversations now work by brief. Both directions support a local, disposable phone rehearsal. Do not automate the interactive import.
 The app-server schema accepts session paths, but has not proved single-chat
 isolation, tool-result fidelity or safe permission mapping.
 

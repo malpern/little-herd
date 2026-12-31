@@ -688,6 +688,39 @@ def prepare_edit(folder, request, plan, response):
     return dict(view, scope=scope)
 
 
+class StaleWatcher(Refusal):
+    pass
+
+
+def check_watcher(state, age):
+    message = "The Mac needs a fresh update before applying this change."
+    check(state == "live" and age >= -3, message)
+    if age >= 15:
+        raise StaleWatcher(message)
+
+
+def task_report(read, active, waiting, clock=time.monotonic, sleep=time.sleep):
+    # Retry only the local observation, never a provider turn or write.
+    limit = clock() + 25
+    while True:
+        active()
+        since = clock()
+        if since >= limit:
+            raise StaleWatcher("The Mac didn’t refresh in time. Review again.")
+        try:
+            rows = read()
+        except StaleWatcher:
+            active()
+            if clock() + 0.5 >= limit:
+                raise
+            waiting()
+            sleep(0.5)
+            continue
+        active()
+        check(clock() < limit, "The Mac didn’t refresh in time. Review again.")
+        return since, rows
+
+
 def local_sessions():
     import datetime
     import http.client
@@ -706,8 +739,7 @@ def local_sessions():
         conn.close()
     watcher, = [m for m in machines if m["isWatcher"]]
     stamp = datetime.datetime.fromisoformat(watcher["lastUpdated"].replace("Z", "+00:00"))
-    check(watcher["state"] == "live" and -3 <= time.time()-stamp.timestamp() < 15,
-          "The Mac needs a fresh update before applying this change.")
+    check_watcher(watcher["state"], time.time()-stamp.timestamp())
     result=watcher["sessions"]
     for sid,(root,started) in samples().items():
         result.append(dict(id=sid,state="waiting",helpers=0,workingDirectory=str(root),
@@ -788,8 +820,11 @@ def apply_edit(folder, root, request, plan, sessions, unchanged, origin=None, le
         check(os.pread(original, len(before)+1, 0) == before)
         # A stale agent, Git operation or unverified checkout overrides consent.
         check(not api["inspect_checkout"](root)["excluded"], "Review excluded files on your Mac first.")
-        started = time.monotonic()
-        no_writers(sessions(), request["session"], root, origin or root)
+        if lease:
+            started = fresh()
+        else:
+            started = time.monotonic()
+            no_writers(sessions(), request["session"], root, origin or root)
         check(unchanged(), "The project changed during review. Check your Mac.")
         backup = key+".original"
         new = opened(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, private)
@@ -806,8 +841,11 @@ def apply_edit(folder, root, request, plan, sessions, unchanged, origin=None, le
               "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge",
               "rebase-apply", "sequencer")), "Wait for the Git operation to finish.")
         atomic(receipt, record)
-        fresh()
         check(time.monotonic() - started < 8, "The watcher check took too long. Review again.")
+        # The task lease revalidates writers, source version, checkout, Git
+        # and all files after any wait. Standalone edits keep their first clock.
+        checked = fresh()
+        check(time.monotonic() - (checked if lease else started) < 8, "The watcher check took too long. Review again.")
         check(os.path.samestat(os.fstat(parent), target.parent.stat()) and target.resolve() == target and
               os.path.samestat(info, os.stat(target.name, dir_fd=parent, follow_symlinks=False)) and
               os.fstat(original).st_ctime_ns == info.st_ctime_ns and os.pread(original, len(before)+1, 0) == before,
@@ -1009,11 +1047,19 @@ def run_task(folder, root, origin, request, plan, files, invoke, sessions, curre
         initial=api["inspect_checkout"](root)
         check(evidence is None or (baseline==evidence["baseline"] and initial==evidence["checkout"]))
         version=[]
-        def guard():
+        def active():
             alive(end)
             check(not (folder/(key+".stop")).exists(),"Stopped at your request.")
-            since=time.monotonic()
-            local=sessions()
+        def waiting():
+            if not state.get("waitingForWatcher") and journal.exists():
+                state["waitingForWatcher"]=True
+                save()
+        def guard():
+            try:
+                since,local=task_report(sessions,active,waiting)
+            finally:
+                if state.pop("waitingForWatcher",False):
+                    save()
             no_writers(local,request["session"],root,origin)
             agent=next(s for s in local if s["id"]==request["session"])
             mark=(agent.get("askedAt"),agent.get("updatedAt"))
@@ -1033,8 +1079,8 @@ def run_task(folder, root, origin, request, plan, files, invoke, sessions, curre
                 "CHERRY_PICK_HEAD","REVERT_HEAD","BISECT_LOG","rebase-merge","rebase-apply","sequencer")),
                 "Wait for Git to finish.")
             check(time.monotonic()-since<8,"Watcher evidence expired. Review the project.")
-            alive(end)
-            check(not (folder/(key+".stop")).exists(),"Stopped at your request.")
+            active()
+            return since
         def progress(turn):
             state.update(turn=turn, stepStarted=time.time())
             save()
@@ -1081,7 +1127,9 @@ def run_task(folder, root, origin, request, plan, files, invoke, sessions, curre
             state["state"]="interrupted"
             save()
             reason=str(err) if isinstance(err,Refusal) else "The provider or Mac could not finish."
-            if "inFlight" in state:
+            if isinstance(err,StaleWatcher) and not state["changed"]:
+                reason+=" No edits applied."
+            elif "inFlight" in state:
                 reason+=" Inspect "+state["inFlight"]+" before retrying. This file may have changed."
             return dict(taskSummary=reason,changed=state["changed"],finished=False)
 
@@ -1468,6 +1516,8 @@ def coordinate(request, directory):
             return dict(progress="Verifying task and accounts…")
         state=json.loads(journal.read_bytes())
         check(state["session"]==request["session"])
+        if state.get("waitingForWatcher"):
+            return dict(progress="Waiting for a fresh Mac status…")
         if state["state"]=="review":
             provider = "Codex" if request["session"].startswith("claude:") else "Claude"
             seconds = max(0, int(time.time()-state.get("stepStarted",state["started"])))
