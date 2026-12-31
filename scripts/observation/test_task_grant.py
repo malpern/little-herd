@@ -81,6 +81,14 @@ def case(mode):
                     create=[dict(file="more.py",body="value = 3\n")]))
             return json.dumps(dict(done="Updated the conversion and checks."))
         delays = []
+        if mode == "stale-final":
+            # Advance only this case's clock past the original 8s check.
+            from types import SimpleNamespace
+            local = h["run_task"].__globals__
+            ticks = SimpleNamespace(offset=0, time=time.time)
+            ticks.monotonic = lambda: time.monotonic()+ticks.offset
+            local["time"] = ticks
+            local["task_report"] = lambda *args: h["task_report"](*args, clock=ticks.monotonic)
         def read_sessions():
             if mode.startswith("stale") and len(calls)==3 and not delays:
                 # Match an expiry between preparing a member receipt and
@@ -88,6 +96,8 @@ def case(mode):
                 stage = "applying" if mode=="stale-final" else "ready"
                 if any(json.loads(p.read_bytes()).get("state")==stage for p in vault.glob("*.json")):
                     delays.append(stage)
+                    if mode=="stale-final":
+                        ticks.offset += 10
                     if mode=="stale-resume":
                         sessions[0]["state"]="active"
                     if mode=="stale-stop":
