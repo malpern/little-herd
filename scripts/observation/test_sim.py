@@ -1,5 +1,6 @@
 """Isolated leases, clocks and simulated command responses. Run directly."""
 import concurrent.futures
+import fcntl
 import random
 import runpy
 import tempfile
@@ -22,6 +23,9 @@ class Fleet:
 
     def free(self, host):
         return not self.blocked.get(host)
+
+    def retire(self, item):
+        return sim["retire_local"](self, item, self.home)
 
     def call(self, host, *args):
         devices = self.devices[host]
@@ -46,6 +50,12 @@ class Fleet:
 def scenario(case):
     with tempfile.TemporaryDirectory() as tmp:
         fleet = Fleet()
+        fleet.home = Path(tmp)
+        local = fleet.home / ".local/state/build-slot/simulators"
+        shared = fleet.home / ".config/build-slot/simulator-lock"
+        for path in (local, shared):
+            path.parent.mkdir(parents=True)
+            path.touch()
         def act(key="a", verb="acquire", now=100, **kw):
             return sim["manage"](Path(tmp), fleet, dict(task=key * 64, action=verb,
                                  runtime="iOS-27.3@24C64", device="iPhone 18 Pro", **kw), now)
@@ -70,6 +80,11 @@ def scenario(case):
             lease = act()
             device = fleet.devices["mini"][0]
             original = device.copy()
+            for path in (local, shared):
+                with path.open("rb") as busy:
+                    fcntl.flock(busy, fcntl.LOCK_EX)
+                    assert act(verb="release", lease=lease["lease"])["state"] == "wait"
+                    assert len(fleet.devices["mini"]) == 1
             release = lambda: act(verb="release", lease=lease["lease"])
             for attr, value in [("state", "Booted"), ("name", "Personal"),
                                 ("udid", str(uuid.uuid4()).upper())]:
@@ -94,6 +109,16 @@ def scenario(case):
                 pass
             assert act()["udid"] == fleet.devices["mini"][0]["udid"]
             assert len(fleet.devices["mini"]) == 1
+        if case == "owner":
+            current = act(owner="one", underway="layout")
+            assert current["attached"] == 100 and current["underway"] == "layout"
+            assert act(owner="two")["state"] == "wait"
+            assert act(owner="one", now=150)["attached"] == 150
+        if case == "renew":
+            old, current = act(), act()
+            assert old["udid"] == current["udid"]
+            assert act(verb="release", lease=old["lease"])["state"] == "wait"
+            assert act(verb="forget", lease=old["lease"])["state"] == "wait"
         if case == "forget":
             original = act()
             assert act(verb="forget", lease="bad")["state"] == "wait"
@@ -110,7 +135,7 @@ def scenario(case):
 
 
 if __name__ == "__main__":
-    cases = ["race", "sticky", "release", "lost", "forget", "capacity"]
+    cases = ["race", "sticky", "release", "lost", "forget", "renew", "owner", "capacity"]
     random.shuffle(cases)
     with concurrent.futures.ThreadPoolExecutor() as pool:
         list(pool.map(scenario, cases))

@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -IB
 """Little Herd task simulators. The Mini owns assignments, build-slot owns execution."""
 import argparse
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
@@ -56,6 +57,15 @@ class Fleet:
         except (OSError, subprocess.SubprocessError):
             return False
 
+    def retire(self, item):
+        if item["host"] == "mini":
+            return retire_local(self, item, HOME)
+        # No user-supplied arguments are interpolated into a shell command.
+        reply = subprocess.check_output(
+            [*SSH, "air", "~/.local/bin/herd-sim _retire"], text=True,
+            input=json.dumps(item), timeout=90, stderr=subprocess.DEVNULL)
+        return json.loads(reply)["released"] is True
+
     def call(self, host, *args):
         command = ["/usr/bin/xcrun", "simctl", *args]
         output = run(*(command if host == "mini" else SSH + ["air", shlex.join(command)]),
@@ -95,6 +105,31 @@ def locate(fleet, item):
             and (not item.get("udid") or item["udid"] == d["udid"])]
 
 
+def retire_local(fleet, item, home):
+    # Match build-slot's lock order. Keep both locks through verification
+    # and deletion, including the shared console/CI lock when configured.
+    if (not re.fullmatch(r"LittleHerd-[a-f0-9]{32}", item["name"])
+            or not valid_id(item["udid"])):
+        return False
+    with ExitStack() as stack:
+        local = home / ".local/state/build-slot/simulators"
+        shared = home / ".config/build-slot/simulator-lock"
+        try:
+            for path in (local, shared):
+                if path == shared and not os.path.lexists(path):
+                    continue
+                stream = stack.enter_context(path.open("rb"))
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, FileNotFoundError):
+            return False
+        # Always execute locally, including on the Air worker.
+        matches = locate(fleet, dict(item, host="mini"))
+        if len(matches) != 1 or matches[0]["state"] != "Shutdown":
+            return False
+        fleet.call("mini", "delete", item["udid"])
+        return True
+
+
 def wait(reason, **fields):
     return dict(state="wait", reason=reason, **fields)
 
@@ -107,6 +142,8 @@ def manage(root, fleet, request, now=None):
         entries = json.loads(file.read_text()) if file.exists() else {}
         key = request["task"]
         item = entries.get(key)
+        if item and item.get("owner") and request.get("owner") != item["owner"]:
+            return wait("This key belongs to another conversation")
         if request["action"] == "status":
             return dict(state="assigned", **item) if item else dict(state="unassigned")
         if request["action"] in ("release", "forget"):
@@ -120,18 +157,20 @@ def manage(root, fleet, request, now=None):
                 return dict(state="forgotten", host=host)
             if not fleet.free(host):
                 return wait("Wait for the assigned Mac to be available")
-            matches = locate(fleet, item)
-            if len(matches) != 1 or matches[0]["state"] != "Shutdown" or not item.get("udid"):
-                return wait("The recorded simulator must match and be shut down")
-            if not valid_id(item["udid"]):
-                raise ValueError("invalid identifier")
-            if not fleet.free(host):
-                return wait("Simulator slot changed during release")
-            fleet.call(host, "delete", item["udid"])
+            if not item.get("udid"):
+                return wait("Recover the pending assignment before release")
+            item["releasing"] = True
+            save(root, entries)
+            if not fleet.retire(item):
+                item.pop("releasing")
+                save(root, entries)
+                return wait("Need a free simulator lock and the matching shutdown device")
             del entries[key]
             save(root, entries)
             return dict(state="released", host=host)
 
+        if item and item.get("releasing"):
+            return wait("Release interrupted. Verify the device and retry release or forget.")
         if item and any(request.get(k) != item.get(k) for k in ("runtime", "device", "project")):
             return wait("Task already has a different configuration. Check status.")
         why = fleet.reasons(request)
@@ -186,12 +225,21 @@ def manage(root, fleet, request, now=None):
             return wait(why)
         if not valid_id(udid):
             raise ValueError("invalid simulator response")
-        item.update(udid=udid, until=(time.time() if now is None else now) + HOLD)
+        if request.get("owner"):
+            item.update(owner=request["owner"], attached=time.time() if now is None else now)
+            if request.get("underway"):
+                item["underway"] = request["underway"]
+        item.update(udid=udid, lease=uuid.uuid4().hex, until=(time.time() if now is None else now) + HOLD)
         save(root, entries)
         return dict(state="ready", destination="id=" + udid, **item)
 
 
 def main():
+    if sys.argv[1:] == ["_retire"]:
+        if json.loads((HOME / ".config/little-herd-observe/config.json").read_text())["role"] != "air":
+            raise ValueError("not a worker")
+        print(json.dumps(dict(released=retire_local(Fleet(), json.load(sys.stdin), HOME))))
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["acquire", "status", "release", "forget"])
     parser.add_argument("task", nargs="?", help="opaque task key, defaults to this agent conversation")
@@ -200,17 +248,28 @@ def main():
     parser.add_argument("--project", help="registered simulator project")
     parser.add_argument("--local", action="store_true", help="work must stay on this Mac")
     parser.add_argument("--lease", help="exact lease returned by acquire, required to release")
+    parser.add_argument("--underway", help="task ID printed by underway start, for parallel tasks in one conversation")
+    parser.add_argument("--owner", help=argparse.SUPPRESS)
     parser.add_argument("--origin", choices=HOSTS, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not re.fullmatch(r"(iOS|tvOS|watchOS|visionOS)-[0-9.]{2,12}(@[0-9]{1,3}[A-Z][0-9]{1,6}[a-z]?)?", args.runtime):
         parser.error("use a runtime such as iOS-27.3@24C64")
     if args.project and not re.fullmatch("[a-z0-9-]{1,64}", args.project):
         parser.error("invalid project alias")
+    session = next((prefix + ":" + os.environ[name] for prefix, name in
+                    [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID")]
+                    if os.getenv(name)), None)
+    owner = hashlib.sha256(session.encode()).hexdigest() if session else None
+    if args.origin:
+        owner = args.owner
+    if owner and not re.fullmatch("[a-f0-9]{64}", owner):
+        parser.error("invalid session digest")
     if not args.task:
-        session = os.getenv("CODEX_THREAD_ID") or os.getenv("CLAUDE_CODE_SESSION_ID")
-        if not session:
+        if not owner:
             parser.error("supply a task key outside an agent conversation")
-        args.task = hashlib.sha256(session.encode()).hexdigest()
+        args.task = owner
+    if args.underway and (len(args.underway) > 60 or not all(c.isalnum() or c == "-" for c in args.underway)):
+        parser.error("use the task ID printed by underway start")
     if not re.fullmatch("[a-zA-Z0-9_.-]{1,128}", args.task):
         parser.error("use a short opaque key")
     if args.action in ("release", "forget") and not args.lease:
@@ -220,6 +279,10 @@ def main():
         # Fixed command, quoted options. Never forward a shell command or checkout.
         words = [args.action, args.task, "--origin", "air", "--device", args.device,
                  "--runtime", args.runtime]
+        if owner:
+            words.extend(["--owner", owner])
+        if args.underway:
+            words.extend(["--underway", args.underway])
         if args.lease:
             words.extend(["--lease", args.lease])
         if args.project:
@@ -230,10 +293,11 @@ def main():
         os.execv(SSH[0], [*SSH, "malpern@mini", cmd])
     if role != "mini":
         parser.error("use the Mini or Air")
-    request = dict(action=args.action, task=hashlib.sha256(args.task.encode()).hexdigest(),
+    request = dict(action=args.action, owner=owner, underway=args.underway, task=hashlib.sha256(args.task.encode()).hexdigest(),
                    device=args.device, runtime=args.runtime, project=args.project,
                    local=(args.origin or role) if args.local else None, lease=args.lease)
     result = manage(ROOT, Fleet(), request)
+    result.pop("owner", None)
     print(json.dumps(result, sort_keys=True))
     return 75 if result["state"] == "wait" else 0
 
