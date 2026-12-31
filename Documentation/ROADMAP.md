@@ -377,6 +377,8 @@ Docs to re-read on the same occasions:
 
 ## Done
 
+- 30 Dec 2026 · Task simulators. The Little Herd CLI assigns a dedicated destination on an eligible Mac, keeps it across edits and releases only a matching, stopped device. See [the workflow](../scripts/observation/README.md#one-simulator-per-task).
+
 - 15 Nov 2026 · A Claude session with no running process is no longer "waiting"; the phone's reads time out and its search restarts (`9792ff6`, Mac 0.1.78, iPhone build 5).
 - 15 Nov 2026 · A moved Claude session stays on the destination as a background session, with the whole conversation (`4fe7a6e`, `9a90b30`, Mac 0.1.77).
 - 15 Nov 2026 · The phone keeps hearing about a finished move for 15 minutes, so its sheet reaches the landing (`78f1164`, iPhone build 4).

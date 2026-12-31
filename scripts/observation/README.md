@@ -604,3 +604,46 @@ or tool results. They never approve, deny or run a request.
 removes these entries and keeps unrelated hooks. Without hooks, the watcher
 uses Codex’s thread index and recent rollout events. A quiet conversation
 can be stalled without needing anyone’s permission.
+
+## One simulator per task
+
+Install the optional Little Herd helper beside the existing `herd` and
+`build-slot` commands on both Macs from a reviewed checkout. Install only
+to a free path or to update this helper.
+
+```sh
+install -m 755 scripts/observation/herd-sim ~/.local/bin/herd-sim
+herd-sim acquire layout-42 --runtime iOS-27.3@24C64 --device "iPhone 18 Pro"
+herd-sim status layout-42
+```
+
+Use a unique, opaque key for each task. Omitting the key uses the current
+Codex or Claude conversation. Reuse the same key and options across edits.
+On the Mini, Underway matches active assignments to the originating conversation.
+Use `--underway <id>` with the ID printed by `underway start` to distinguish
+tasks in one conversation. Repeat it on status and release when using the default key. The label includes the Mac, model and runtime.
+Use the latest lease for cleanup. Each successful acquire renews it.
+For a registered simulator profile add `--project <alias>`. Use `--local`
+for local changes or other work that cannot run on the other Mac.
+
+A ready response gives the host, Xcode destination and lease. Run on that
+host in the correct checkout, with `build-slot xcodebuild test -destination
+"id=<udid>"` and the project's existing test options. Use a separate derived
+data directory per task. Xcode can still create temporary parallel test clones.
+The command never sends code or starts a build. Remote work needs a clean,
+trusted pushed revision checked on both sides.
+
+The Mini serializes assignments, checks the existing simulator plan and probes
+the actual slot and runtime. Idle Simulator processes alone do not block a free
+slot. It prefers the Mini when both qualify. A two-minute start window spreads
+simultaneous requests across the Macs. The device stays assigned afterward.
+Only build-slot controls actual test concurrency. Exit 75 means wait. A busy
+assigned host can produce an alternative. To use it without losing state,
+start a separate key for a clean trial and release both when finished.
+
+After the last run, use `herd-sim release layout-42 --lease <lease>`. Release
+requires a free slot and verifies the exact shutdown device, name, model and
+runtime. Never target a shared device. After an interrupted create, acquire
+again to recover the original device. If the device is missing or was renamed,
+inspect it first. `herd-sim forget layout-42 --lease <lease>` removes only the
+record and leaves the simulator untouched.

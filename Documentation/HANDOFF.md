@@ -1,5 +1,7 @@
 # Little Herd — handoff
 
+**Dec 30 · Task simulators.** The optional herd-sim command uses the simulator plan and live build-slot status. The Air had two simulator processes with its test lock free. It accepted a fresh Underway destination while the Mini was testing. The Mini holds the ledger. A short start window spreads simultaneous tasks, while build-slot remains the execution lock. No remote checkout or build is dispatched.
+
 **Task continuation.** Both directions retain the sequence of reads and accepted
 edits inside the broker. A proposed finish triggers another provider turn to
 compare the selected requests with the working copies. It can continue work
@@ -3041,6 +3043,8 @@ nothing where the animal should be. The phone catalog carries `universal`
 imagesets that symlink the same PNGs; there is one copy of each picture.
 
 ## First-party first: our own protocols, and what could replace them
+
+Apple simctl owns creation and deletion. Xcode owns test clones. Retire the small assignment ledger if Xcode gains persistent per-task destinations across Macs.
 
 **The rule (Micah, 15 November 2026):** use first-party APIs from Apple,
 Anthropic or OpenAI wherever they exist. Build our own protocol only when
