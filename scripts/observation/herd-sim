@@ -159,16 +159,20 @@ def manage(root, fleet, request, now=None):
                 return wait("Wait for the assigned Mac to be available")
             if not item.get("udid"):
                 return wait("Recover the pending assignment before release")
+            was_releasing = item.get("releasing", False)
             item["releasing"] = True
             save(root, entries)
             if not fleet.retire(item):
-                item.pop("releasing")
+                if not was_releasing:
+                    item.pop("releasing")
                 save(root, entries)
                 return wait("Need a free simulator lock and the matching shutdown device")
             del entries[key]
             save(root, entries)
             return dict(state="released", host=host)
 
+        if item and item.get("underway") and request.get("underway") not in (None, item["underway"]):
+            return wait("That key already belongs to another Underway task")
         if item and item.get("releasing"):
             return wait("Release interrupted. Verify the device and retry release or forget.")
         if item and any(request.get(k) != item.get(k) for k in ("runtime", "device", "project")):
@@ -218,6 +222,7 @@ def manage(root, fleet, request, now=None):
                         runtimeID=runtime, typeID=device, runtime=request["runtime"],
                         device=request["device"], project=request.get("project"), until=stamp + HOLD)
             # A dropped SSH response must not cause a second create on retry.
+            item.update(owner=request.get("owner"), underway=request.get("underway"))
             entries[key] = item
             save(root, entries)
             udid = fleet.call(host, "create", item["name"], device, runtime)
@@ -232,6 +237,10 @@ def manage(root, fleet, request, now=None):
         item.update(udid=udid, lease=uuid.uuid4().hex, until=(time.time() if now is None else now) + HOLD)
         save(root, entries)
         return dict(state="ready", destination="id=" + udid, **item)
+
+
+def default_key(owner, underway):
+    return hashlib.sha256((owner + "/" + underway).encode()).hexdigest() if underway else owner
 
 
 def main():
@@ -267,7 +276,7 @@ def main():
     if not args.task:
         if not owner:
             parser.error("supply a task key outside an agent conversation")
-        args.task = owner
+        args.task = default_key(owner, args.underway)
     if args.underway and (len(args.underway) > 60 or not all(c.isalnum() or c == "-" for c in args.underway)):
         parser.error("use the task ID printed by underway start")
     if not re.fullmatch("[a-zA-Z0-9_.-]{1,128}", args.task):

@@ -621,7 +621,7 @@ Use a unique, opaque key for each task. Omitting the key uses the current
 Codex or Claude conversation. Reuse the same key and options across edits.
 On the Mini, Underway matches active assignments to the originating conversation.
 Use `--underway <id>` with the ID printed by `underway start` to distinguish
-tasks in one conversation. The label includes the Mac, model and runtime.
+tasks in one conversation. Repeat it on status and release when using the default key. The label includes the Mac, model and runtime.
 Use the latest lease for cleanup. Each successful acquire renews it.
 For a registered simulator profile add `--project <alias>`. Use `--local`
 for local changes or other work that cannot run on the other Mac.

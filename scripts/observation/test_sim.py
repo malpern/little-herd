@@ -103,16 +103,19 @@ def scenario(case):
         if case == "lost":
             fleet.lost = True
             try:
-                act()
+                act(owner="one")
                 assert False
             except TimeoutError:
                 pass
-            assert act()["udid"] == fleet.devices["mini"][0]["udid"]
+            assert act(owner="two")["state"] == "wait"
+            assert act(owner="one")["udid"] == fleet.devices["mini"][0]["udid"]
             assert len(fleet.devices["mini"]) == 1
         if case == "owner":
+            assert sim["default_key"]("one", "layout") != sim["default_key"]("one", "render")
             current = act(owner="one", underway="layout")
             assert current["attached"] == 100 and current["underway"] == "layout"
             assert act(owner="two")["state"] == "wait"
+            assert act(owner="one", underway="other")["state"] == "wait"
             assert act(owner="one", now=150)["attached"] == 150
         if case == "renew":
             old, current = act(), act()
