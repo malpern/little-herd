@@ -530,7 +530,7 @@ def source_evidence(session, directory, accounts):
         text = excerpt(role, raw)
         if text and not SENSITIVE.search(text):
             entries.append(text)
-    selected = list(dict.fromkeys(entries[:1] + entries[-5:]))
+    selected = list(dict.fromkeys(reversed(entries[:1] + entries[-5:])))[::-1]
     check(any(e.startswith("Request\n") for e in selected),
           "No short, shareable request was found in this conversation.")
     return selected, fingerprint.hexdigest()

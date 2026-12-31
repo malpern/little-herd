@@ -165,6 +165,14 @@ def test_report():
         assert len(waits)==count
 
 
+def test_last_request():
+    evidence = runpy.run_path(str(Path(__file__).with_name("herd-isolated")))["source_evidence"]
+    evidence.__globals__["from_codex"] = lambda *args: [("Request", v) for v in ("Fix units", "Change layout", "Fix units")]
+    with tempfile.TemporaryDirectory() as tmp:
+        notes, _ = evidence("codex:"+str(uuid.uuid4()), str(Path(tmp).resolve()), {"codex": "test"})
+        assert notes == ["Request\nChange layout", "Request\nFix units"]
+
+
 def test_unfinished():
     dialog = runpy.run_path(str(Path(__file__).with_name("herd-isolated")))["task_dialog"]
     answers = iter([dict(read=["a.py","b.py"]),
@@ -186,6 +194,7 @@ def test_unfinished():
 
 
 if __name__ == "__main__":
+    test_last_request()
     test_unfinished()
     test_report()
     cases = "ok stale stale-final stale-resume stale-stop expired identity version resume cancel busy wrong consent drift hostile failure timeout".split()
