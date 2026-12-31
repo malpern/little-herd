@@ -3,11 +3,29 @@ import os
 import subprocess
 import sys
 import time
+import tempfile
 from pathlib import Path
 import runpy
 from types import SimpleNamespace
 
 h = runpy.run_path(str(Path(__file__).with_name("herd-isolated")))
+
+
+def test_private_server():
+    # A GUI child can block opening a marketplace manifest before turn/started.
+    # Verify the actual argv at the executable boundary without an account.
+    with tempfile.TemporaryDirectory() as work:
+        home = Path(work)
+        binary = home / ".local/bin/codex"
+        binary.parent.mkdir(parents=True)
+        binary.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        binary.chmod(0o700)
+        local = runpy.run_path(str(Path(__file__).with_name("herd-isolated")))
+        local["Codex"].run.__globals__.update(home=home, env={"HOME": work})
+        with local["client"](work, "codex", "app-server", "--forced-login-method", "chatgpt") as proc:
+            assert proc.stdout.read().splitlines() == [
+                "app-server", "--forced-login-method", "chatgpt", "--disable", "plugins"
+            ]
 
 
 def test_pipe():
@@ -61,5 +79,6 @@ for line in sys.stdin:
 
 
 if __name__ == "__main__":
+    test_private_server()
     test_pipe()
     test_early_completion()

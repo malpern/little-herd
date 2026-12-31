@@ -97,6 +97,10 @@ def events(process):
 
 @contextmanager
 def client(work, name, *args):
+    # GUI-launched Codex can block reading plugin marketplaces before
+    # turn/started. This private server has no use for plugin tools.
+    if name == "codex" and args[:1] == ("app-server",):
+        args += ("--disable", "plugins")
     proc = sp.Popen([str(home / ".local/bin" / name), *args], stdin=-1,
                     stdout=-1, stderr=-3, cwd=work, env=env, text=True, encoding="utf-8")
     try:
@@ -991,8 +995,10 @@ def run_task(folder, root, origin, request, plan, files, invoke, sessions, curre
     brief=[plan["excerpts"][i] for i in indices]
     check(any(s.startswith("Request\n") for s in brief))
     end=request["issued"]+600
-    with (folder/"task.lock").open("a") as lock:
+    from contextlib import ExitStack
+    with (folder/"task.lock").open("a") as lock, ExitStack() as stack:
         fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        stack.callback(fcntl.flock, lock, fcntl.LOCK_UN)
         check(not journal.exists(),"This task was already accepted. Inspect the receipt before retrying.")
         state=dict(state="review",session=request["session"],scope=plan["scope"],started=time.time(),
                    approval=key,changed=[],written=[],edits=[],selection=digest([indices,excluded]))
