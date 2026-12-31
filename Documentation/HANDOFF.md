@@ -1,5 +1,13 @@
 # Little Herd — handoff
 
+**Task continuation.** Both directions retain the sequence of reads and accepted
+edits inside the broker. A proposed finish triggers another provider turn to
+compare the selected requests with the working copies. It can continue work
+without a new grant. Only a reviewed result proceeds to guarded writes. This
+is a model review, not a test run. Existing time, file and turn limits include
+the review. A limit or incomplete review leaves staged edits unapplied.
+The original desktop conversation remains independent.
+
 **Dec 30 · Task freshness.** A live watcher report can age past 15 seconds
 mid-edit. Wait at most 25 seconds for a new observation, within the original
 task deadline. Never retry a model call or file operation. Stop on a non-live

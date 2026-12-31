@@ -63,6 +63,8 @@ def case(provider):
                 return json.dumps(dict(read=[name]))
             if len(calls)==2:
                 return json.dumps(dict(edits=[dict(file=name,old="# Pending",new="# Checked")]))
+            if len(calls)==4:
+                return json.dumps(dict(verified="Checked all working copies"))
             return json.dumps(dict(done="Updated sample"))
         result=h["run_task"](home/"tasks",root,root,request,plan,files,invoke,
                              lambda:[row],lambda:h["sample_root"](sid,str(root))==root)
