@@ -79,6 +79,8 @@ def case(mode):
                 return json.dumps(dict(edits=[dict(file="units.py",old="value = 2",new="value = 3"),
                     dict(file="checks.py",old="value = 1",new="value = 3")],
                     create=[dict(file="more.py",body="value = 3\n")]))
+            if len(calls)==4:
+                return json.dumps(dict(verified="Checked all working copies"))
             return json.dumps(dict(done="Updated the conversion and checks."))
         delays = []
         if mode == "stale-final":
@@ -90,7 +92,7 @@ def case(mode):
             local["time"] = ticks
             local["task_report"] = lambda *args: h["task_report"](*args, clock=ticks.monotonic)
         def read_sessions():
-            if mode.startswith("stale") and len(calls)==3 and not delays:
+            if mode.startswith("stale") and len(calls)==4 and not delays:
                 # Match an expiry between preparing a member receipt and
                 # exchanging its file. Never call a provider to retry a read.
                 stage = "applying" if mode=="stale-final" else "ready"
@@ -127,20 +129,20 @@ def case(mode):
             except h["Refusal"]:
                 assert len(calls)==1
         if mode.startswith("stale"):
-            assert delays and len(calls)==3
+            assert delays and len(calls)==4
         if mode in ("stale-stop","stale-resume"):
             assert not result["finished"] and result["changed"] == []
             assert (root/"checks.py").read_text()=="value = 1\n"
         if mode in ("ok","stale","stale-final"):
             assert sorted(result["changed"]) == ["checks.py","more.py","units.py"]
-            assert len(calls)==3
+            assert len(calls)==4
             for file in result["changed"]:
                 assert (root/file).read_text()=="value = 3\n"
             try:
                 run()
             except h["Refusal"]:
                 pass
-            assert len(calls)==3
+            assert len(calls)==4
         else:
             assert (root/"units.py").read_text()=="value = 2\n"
             assert not (root/"more.py").exists()
@@ -163,7 +165,41 @@ def test_report():
         assert len(waits)==count
 
 
+def test_last_request():
+    evidence = runpy.run_path(str(Path(__file__).with_name("herd-isolated")))["source_evidence"]
+    evidence.__globals__["from_codex"] = lambda *args: [("Request", v) for v in ("Fix units", "Change layout", "Fix units")]
+    with tempfile.TemporaryDirectory() as tmp:
+        notes, _ = evidence("codex:"+str(uuid.uuid4()), str(Path(tmp).resolve()), {"codex": "test"})
+        assert notes == ["Request\nChange layout", "Request\nFix units"]
+        evidence.__globals__["from_codex"] = lambda *args: [("Request","Start"), ("Request","Finish")] + [
+            ("Response", "Progress "+str(n)) for n in range(8)]
+        notes, _ = evidence("codex:"+str(uuid.uuid4()), str(Path(tmp).resolve()), {"codex":"test"})
+        assert notes[:2] == ["Request\nStart","Request\nFinish"] and len(notes)==6
+
+
+def test_unfinished():
+    dialog = runpy.run_path(str(Path(__file__).with_name("herd-isolated")))["task_dialog"]
+    answers = iter([dict(read=["a.py","b.py"]),
+        dict(edits=[dict(file="a.py",old="1",new="2")]),
+        dict(done="First part complete"),
+        dict(edits=[dict(file="b.py",old="1",new="3")]),
+        dict(done="Both complete"),dict(verified="Both working copies checked")])
+    history = []
+    def invoke(prompt, deadline):
+        history.append(json.loads(prompt.split("Task data (JSON):\n")[1]))
+        return json.dumps(next(answers))
+    summary, updates, ok = dialog(["Request\nChange both"], {"a.py":"1","b.py":"1"},
+        invoke, lambda:None, time.time()+60, lambda i:None)
+    assert ok and updates=={"a.py":"2","b.py":"3"}
+    assert history[3]["candidate"]=="First part complete"
+    assert history[-1]["changed"]==["a.py","b.py"]
+    assert history[4]["candidate"] is None
+    assert "Both working copies checked" in summary
+
+
 if __name__ == "__main__":
+    test_last_request()
+    test_unfinished()
     test_report()
     cases = "ok stale stale-final stale-resume stale-stop expired identity version resume cancel busy wrong consent drift hostile failure timeout".split()
     random.shuffle(cases)
