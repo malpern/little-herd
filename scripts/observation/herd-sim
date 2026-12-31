@@ -144,6 +144,8 @@ def manage(root, fleet, request, now=None):
         item = entries.get(key)
         if item and item.get("owner") and request.get("owner") != item["owner"]:
             return wait("This key belongs to another conversation")
+        if item and item.get("underway") and request.get("underway") not in (None, item["underway"]):
+            return wait("That key already belongs to another Underway task")
         if request["action"] == "status":
             return dict(state="assigned", **item) if item else dict(state="unassigned")
         if request["action"] in ("release", "forget"):
@@ -171,8 +173,6 @@ def manage(root, fleet, request, now=None):
             save(root, entries)
             return dict(state="released", host=host)
 
-        if item and item.get("underway") and request.get("underway") not in (None, item["underway"]):
-            return wait("That key already belongs to another Underway task")
         if item and item.get("releasing"):
             return wait("Release interrupted. Verify the device and retry release or forget.")
         if item and any(request.get(k) != item.get(k) for k in ("runtime", "device", "project")):

@@ -115,6 +115,8 @@ def scenario(case):
             current = act(owner="one", underway="layout")
             assert current["attached"] == 100 and current["underway"] == "layout"
             assert act(owner="two")["state"] == "wait"
+            for action in ("status", "release", "forget"):
+                assert act(verb=action, owner="one", underway="other", lease=current["lease"])["state"] == "wait"
             assert act(owner="one", underway="other")["state"] == "wait"
             assert act(owner="one", now=150)["attached"] == 150
         if case == "renew":
