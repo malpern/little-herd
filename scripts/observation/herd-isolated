@@ -97,6 +97,10 @@ def events(process):
 
 @contextmanager
 def client(work, name, *args):
+    # GUI-launched Codex can block reading plugin marketplaces before
+    # turn/started. This private server has no use for plugin tools.
+    if name == "codex" and args[:1] == ("app-server",):
+        args += ("--disable", "plugins")
     proc = sp.Popen([str(home / ".local/bin" / name), *args], stdin=-1,
                     stdout=-1, stderr=-3, cwd=work, env=env, text=True, encoding="utf-8")
     try:
