@@ -1,6 +1,9 @@
 """Synthetic, isolated multi-turn task grants. No provider, user files or system actions."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from contextlib import ExitStack
+import fcntl
+import os
 import json
 import random
 import runpy
@@ -9,11 +12,23 @@ import tempfile
 import time
 import uuid
 
-h = runpy.run_path(str(Path(__file__).with_name("herd-isolated")))
-
 
 def case(mode):
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as inherited:
+        h = runpy.run_path(str(Path(__file__).with_name("herd-isolated")))
+        if mode == "timeout":
+            # Model an unrelated child retaining a descriptor across the
+            # parent's close until exec. Replay must still reach the receipt.
+            class Locks:
+                def __getattr__(self, name):
+                    return getattr(fcntl, name)
+
+                def flock(self, file, flags):
+                    fcntl.flock(file, flags)
+                    if flags & fcntl.LOCK_EX and Path(file.name).name == "task.lock":
+                        inherited.callback(os.close, os.dup(file.fileno()))
+
+            h["run_task"].__globals__["fcntl"] = Locks()
         base = Path(tmp).resolve()
         root, vault = base/"demo", base/"state"
         root.mkdir()

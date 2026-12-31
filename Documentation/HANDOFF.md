@@ -6,6 +6,9 @@ a thread, then block opening a plugin marketplace manifest before the first
 turn. A terminal-only check missed it. Repeat the disposable task from a
 Mac app when changing this launch path. Leave desktop settings untouched.
 
+Release the task lock explicitly after recording the result. A duplicate
+descriptor held across fork can outlive close and mask the replay refusal.
+
 **Dec 30 · Waiting on a provider.** Each whole-task provider step has a 90-second
 limit within the existing ten minutes. Progress identifies the destination and
 reports elapsed time in ten-second intervals. Stop is checked even on partial
