@@ -1,0 +1,246 @@
+#!/usr/bin/python3 -IB
+"""Little Herd task simulators. The Mini owns assignments, build-slot owns execution."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+HOSTS = ("mini", "air")
+HOME = Path.home()
+BIN = HOME / ".local/bin"
+ROOT = HOME / ".local/state/little-herd-sim"
+SSH = ["/usr/bin/ssh", "-T", "-oBatchMode=yes", "-oConnectTimeout=4",
+       "-oStrictHostKeyChecking=yes", "-oControlPath=none", "-oForwardAgent=no",
+       "-oClearAllForwardings=yes"]
+HOLD = 120
+
+
+def run(*args, timeout=12):
+    return subprocess.check_output(args, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL).strip()
+
+
+def available(status):
+    lines = status.splitlines()
+    return (bool(lines) and any(re.fullmatch(r"  slot [0-9]+: free", line) for line in lines)
+            and lines[-1].strip() == "simulators: free")
+
+
+class Fleet:
+    def reasons(self, request):
+        args = [BIN / "herd", "plan", "simulator", "--json", "--runtime", request["runtime"]]
+        if request.get("project"):
+            args.extend(["--project", request["project"]])
+        plan = json.loads(run(*args))
+        reasons = {}
+        for host in HOSTS:
+            # The process count includes idle Simulator services. Require the
+            # actual shared lock to be free before discounting that one hint.
+            why = plan["plans"]["simulator"]["reasons"][host]
+            reasons[host] = [r for r in why if r != "simulator processes present"]
+        return reasons
+
+    def free(self, host):
+        try:
+            return available(run(BIN / "build-slot", "status") if host == "mini" else
+                             run(*SSH, "air", "~/.local/bin/build-slot status"))
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def call(self, host, *args):
+        command = ["/usr/bin/xcrun", "simctl", *args]
+        output = run(*(command if host == "mini" else SSH + ["air", shlex.join(command)]),
+                     timeout=60 if args[0] in ("create", "delete") else 15)
+        return json.loads(output) if args[0] == "list" else output
+
+
+def compatible(fleet, host, request):
+    for runtime in fleet.call(host, "list", "runtimes", "-j")["runtimes"]:
+        version = runtime["platform"] + "-" + runtime["version"]
+        if not runtime["isAvailable"] or request["runtime"] not in (
+                version, version + "@" + runtime["buildversion"]):
+            continue
+        for device in runtime["supportedDeviceTypes"]:
+            if device["name"] == request["device"]:
+                return runtime["identifier"], device["identifier"]
+    return None
+
+
+def valid_id(value):
+    return isinstance(value, str) and str(uuid.UUID(value)).upper() == value
+
+
+def save(root, entries):
+    with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as file:
+        json.dump(entries, file)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(file.name, root / "assignments.json")
+
+
+def locate(fleet, item):
+    devices = fleet.call(item["host"], "list", "devices", "-j")["devices"]
+    return [d for runtime, rows in devices.items() for d in rows
+            if runtime == item["runtimeID"] and d["name"] == item["name"]
+            and d.get("deviceTypeIdentifier") == item["typeID"]
+            and (not item.get("udid") or item["udid"] == d["udid"])]
+
+
+def wait(reason, **fields):
+    return dict(state="wait", reason=reason, **fields)
+
+
+def manage(root, fleet, request, now=None):
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (root / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        file = root / "assignments.json"
+        entries = json.loads(file.read_text()) if file.exists() else {}
+        key = request["task"]
+        item = entries.get(key)
+        if request["action"] == "status":
+            return dict(state="assigned", **item) if item else dict(state="unassigned")
+        if request["action"] in ("release", "forget"):
+            if not item or item["lease"] != request["lease"]:
+                return wait("No matching assignment")
+            host = item["host"]
+            if request["action"] == "forget":
+                # Explicit recovery for a lost device or failed creation. Never delete.
+                del entries[key]
+                save(root, entries)
+                return dict(state="forgotten", host=host)
+            if not fleet.free(host):
+                return wait("Wait for the assigned Mac to be available")
+            matches = locate(fleet, item)
+            if len(matches) != 1 or matches[0]["state"] != "Shutdown" or not item.get("udid"):
+                return wait("The recorded simulator must match and be shut down")
+            if not valid_id(item["udid"]):
+                raise ValueError("invalid identifier")
+            if not fleet.free(host):
+                return wait("Simulator slot changed during release")
+            fleet.call(host, "delete", item["udid"])
+            del entries[key]
+            save(root, entries)
+            return dict(state="released", host=host)
+
+        if item and any(request.get(k) != item.get(k) for k in ("runtime", "device", "project")):
+            return wait("Task already has a different configuration. Check status.")
+        why = fleet.reasons(request)
+        stamp = time.time() if now is None else now
+        for other, value in entries.items():
+            if other != key and value["until"] > stamp:
+                why[value["host"]].append("another task is starting")
+        choices = {}
+        order = (item["host"],) if item else HOSTS
+        for host in dict.fromkeys((*order, *HOSTS)):
+            if request.get("local") and host != request["local"]:
+                why[host].append("local only")
+            if why[host]:
+                continue
+            if not fleet.free(host):
+                why[host].append("simulator or build slot unavailable")
+                continue
+            try:
+                pair = compatible(fleet, host, request)
+                if pair and fleet.free(host):
+                    choices[host] = pair
+                elif pair:
+                    why[host].append("slot changed during probe")
+                else:
+                    why[host].append("device or runtime unavailable")
+            except (OSError, subprocess.SubprocessError, KeyError, ValueError):
+                why[host].append("probe failed")
+            if choices and (not item or item["host"] in choices):
+                break
+        if item:
+            host = item["host"]
+            if host not in choices:
+                return wait(why[host], host=host, alternative=next(iter(choices), None))
+            if choices[host] != (item["runtimeID"], item["typeID"]):
+                return wait("Assigned runtime changed")
+            matches = locate(fleet, item)
+            if len(matches) != 1 or not matches[0]["isAvailable"]:
+                return wait("Could not verify the assigned device. No replacement created.")
+            udid = matches[0]["udid"]
+        elif choices:
+            host = next(iter(choices))
+            runtime, device = choices[host]
+            lease = uuid.uuid4().hex
+            item = dict(host=host, lease=lease, name="LittleHerd-" + lease,
+                        runtimeID=runtime, typeID=device, runtime=request["runtime"],
+                        device=request["device"], project=request.get("project"), until=stamp + HOLD)
+            # A dropped SSH response must not cause a second create on retry.
+            entries[key] = item
+            save(root, entries)
+            udid = fleet.call(host, "create", item["name"], device, runtime)
+        else:
+            return wait(why)
+        if not valid_id(udid):
+            raise ValueError("invalid simulator response")
+        item.update(udid=udid, until=(time.time() if now is None else now) + HOLD)
+        save(root, entries)
+        return dict(state="ready", destination="id=" + udid, **item)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["acquire", "status", "release", "forget"])
+    parser.add_argument("task", nargs="?", help="opaque task key, defaults to this agent conversation")
+    parser.add_argument("--runtime", default="iOS-27.3@24C64")
+    parser.add_argument("--device", default="iPhone 18 Pro")
+    parser.add_argument("--project", help="registered simulator project")
+    parser.add_argument("--local", action="store_true", help="work must stay on this Mac")
+    parser.add_argument("--lease", help="exact lease returned by acquire, required to release")
+    parser.add_argument("--origin", choices=HOSTS, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if not re.fullmatch(r"(iOS|tvOS|watchOS|visionOS)-[0-9.]{2,12}(@[0-9]{1,3}[A-Z][0-9]{1,6}[a-z]?)?", args.runtime):
+        parser.error("use a runtime such as iOS-27.3@24C64")
+    if args.project and not re.fullmatch("[a-z0-9-]{1,64}", args.project):
+        parser.error("invalid project alias")
+    if not args.task:
+        session = os.getenv("CODEX_THREAD_ID") or os.getenv("CLAUDE_CODE_SESSION_ID")
+        if not session:
+            parser.error("supply a task key outside an agent conversation")
+        args.task = hashlib.sha256(session.encode()).hexdigest()
+    if not re.fullmatch("[a-zA-Z0-9_.-]{1,128}", args.task):
+        parser.error("use a short opaque key")
+    if args.action in ("release", "forget") and not args.lease:
+        parser.error("supply the exact --lease from acquire or status")
+    role = json.loads((HOME / ".config/little-herd-observe/config.json").read_text())["role"]
+    if role == "air" and not args.origin:
+        # Fixed command, quoted options. Never forward a shell command or checkout.
+        words = [args.action, args.task, "--origin", "air", "--device", args.device,
+                 "--runtime", args.runtime]
+        if args.lease:
+            words.extend(["--lease", args.lease])
+        if args.project:
+            words.extend(["--project", args.project])
+        if args.local:
+            words.append("--local")
+        cmd = "~/.local/bin/herd-sim " + shlex.join(words)
+        os.execv(SSH[0], [*SSH, "malpern@mini", cmd])
+    if role != "mini":
+        parser.error("use the Mini or Air")
+    request = dict(action=args.action, task=hashlib.sha256(args.task.encode()).hexdigest(),
+                   device=args.device, runtime=args.runtime, project=args.project,
+                   local=(args.origin or role) if args.local else None, lease=args.lease)
+    result = manage(ROOT, Fleet(), request)
+    print(json.dumps(result, sort_keys=True))
+    return 75 if result["state"] == "wait" else 0
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        sys.exit(main())
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        sys.exit("Simulator request incomplete (%s). Check status before retrying." % type(exc).__name__)
